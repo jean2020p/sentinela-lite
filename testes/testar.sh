@@ -55,6 +55,8 @@ if [ "$MODO" = externo ]; then
   confere "/reset"                                        bloqueia GET  /reset
   confere "/RESET (caixa alta)"                           bloqueia GET  /RESET
   confere "/reset/qualquer"                               bloqueia GET  /reset/x
+  confere "/;x/reset (parâmetro de matriz)"               bloqueia GET  "/;x/reset" "" "" --path-as-is
+  confere "/x/..;/reset (travessia com ;)"                bloqueia GET  "/x/..;/reset" "" "" --path-as-is
   confere "GraphQL validateResetAdmin"                    bloqueia POST /api/graphql "$SENS"
   confere "GraphQL denifinirNovoAdministrador (lote)"     bloqueia POST /api/graphql '[{"query":"mutation A($input: ValidateNovoAdminInput!) { denifinirNovoAdministrador(input: $input) }"}]'
   confere "GraphQL redefinirSenhaAdminInstalacao (alias)" bloqueia POST /api/graphql '{"query":"mutation { x: redefinirSenhaAdminInstalacao(input: {}) }"}'

@@ -31,11 +31,15 @@ O e-SUS PEC tem uma tela, **`/reset`**, que permite trocar o administrador da in
 
 **Windows:** baixe o `sentinela-lite_setup_v<versão>_Windows.exe` em [Releases](https://github.com/jean2020p/sentinela-lite/releases) e execute como administrador. O instalador traz tudo de que precisa.
 
-**Linux** (Ubuntu, Debian, AlmaLinux), na pasta do projeto:
+**Linux** (Ubuntu, Debian, AlmaLinux): baixe o `sentinela-lite_v<versão>_Linux.tar.gz` em [Releases](https://github.com/jean2020p/sentinela-lite/releases) e, no servidor:
 
 ```bash
+tar -xzf sentinela-lite_v<versão>_Linux.tar.gz
+cd sentinela-lite-<versão>
 sudo ./instalar-linux.sh
 ```
+
+O agente das UBS (opcional) também está em Releases, para Windows e Linux.
 
 Os detalhes de cada tela e de cada pergunta estão no **[Guia passo a passo](docs/GUIA.md)**.
 

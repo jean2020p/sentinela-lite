@@ -111,12 +111,14 @@ Na **área de trabalho** fica a pasta **"Backup nginx-acesso-restrito"**: é uma
 
 Funciona em Ubuntu, Debian e AlmaLinux.
 
-1. Baixe o projeto no servidor. Na página do repositório, clique em **Code → Download ZIP** e descompacte. Ou, com o `git`:
+1. Baixe o **`sentinela-lite_v<versão>_Linux.tar.gz`** na página **Releases** do repositório e descompacte no servidor:
 
    ```bash
-   git clone https://github.com/jean2020p/sentinela-lite.git
-   cd sentinela-lite
+   tar -xzf sentinela-lite_v<versão>_Linux.tar.gz
+   cd sentinela-lite-<versão>
    ```
+
+   Ou, com o `git`: `git clone https://github.com/jean2020p/sentinela-lite.git && cd sentinela-lite`.
 
 2. Rode o instalador guiado:
 
@@ -288,7 +290,7 @@ Um agente é um programa pequeno, instalado num computador da UBS, que avisa o S
 
 **2. Num computador da UBS, instale o agente**
 - **Windows:** rode `sentinela-lite-agente_setup_v<versão>_Windows.exe` e informe o endereço do e-SUS, o nome da unidade e o token.
-- **Linux:** `sudo ./agente-ubs/instalar-agente.sh https://<endereço do e-SUS> UBS_CENTRO <token>`
+- **Linux:** baixe o `sentinela-lite-agente_v<versão>_Linux.tar.gz` em **Releases**, descompacte (`tar -xzf ...`), entre na pasta e rode `sudo ./instalar-agente.sh https://<endereço do e-SUS> UBS_CENTRO <token>`
 
 O agente confere o IP a cada minuto e avisa na hora quando ele muda. A unidade fica liberada sozinha.
 
@@ -344,7 +346,7 @@ Se trocar a porta depois, repita os passos 3 e 4 com a porta nova. Detalhes: [Pr
 O **nginx** (o motor da proteção) se atualiza **sozinho** todos os dias, conferindo a assinatura oficial de cada versão nova. Para atualizar o **Sentinela Lite**:
 
 - **Windows:** baixe o instalador novo em **Releases** e rode como administrador. A configuração, os certificados e os backups são mantidos.
-- **Linux:** baixe a versão nova do projeto, entre na pasta e rode `sudo ./instalar-linux.sh`, respondendo **S** para usar a configuração existente. Se você baixou com `git`, use `git pull`.
+- **Linux:** baixe o pacote novo em **Releases** e descompacte. Copie o `.env` da pasta antiga para a nova, entre nela e rode `sudo ./instalar-linux.sh`, respondendo **S** para usar a configuração existente. Se você baixou com `git`, basta `git pull` e rodar o instalador.
 
 ### 5.2 Voltar uma configuração anterior
 

@@ -47,7 +47,48 @@ function Get-Estado {
     }
     return $e
 }
-function Save-Estado($e) { [IO.File]::WriteAllText($EST, (ConvertTo-Json $e -Compress), $utf8) }
+function Save-Estado($e) { Write-TextoAtomico $EST (ConvertTo-Json $e -Compress) }
+function Write-TextoAtomico([string]$caminho, [string]$conteudo) {
+    $dir = Split-Path $caminho -Parent
+    if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Force $dir | Out-Null }
+    $tmp = "$caminho.tmp.$PID.$([Guid]::NewGuid().ToString('N'))"
+    try {
+        [IO.File]::WriteAllText($tmp, $conteudo, $utf8)
+        if (Test-Path $caminho) { [IO.File]::Replace($tmp, $caminho, [NullString]::Value, $true) }
+        else { [IO.File]::Move($tmp, $caminho) }
+    } finally {
+        if (Test-Path $tmp) { Remove-Item $tmp -Force -ErrorAction SilentlyContinue }
+    }
+}
+function Get-NomeTrava {
+    $norm = [IO.Path]::GetFullPath($L).TrimEnd('\').ToLowerInvariant()
+    $hash = Get-Hex ([Security.Cryptography.SHA256]::Create().ComputeHash($utf8.GetBytes($norm)))
+    return ('Global\nginx-acesso-restrito-agentes-' + $hash.Substring(0, 16))
+}
+function Invoke-ComTrava([scriptblock]$bloco) {
+    $nome = Get-NomeTrava
+    $criado = $false
+    $sec = New-Object Security.AccessControl.MutexSecurity
+    foreach ($sid in 'S-1-5-18', 'S-1-5-32-544') {
+        $regra = New-Object Security.AccessControl.MutexAccessRule((New-Object Security.Principal.SecurityIdentifier($sid)), 'FullControl', 'Allow')
+        $sec.AddAccessRule($regra)
+    }
+    $mtx = $null
+    try {
+        $mtx = New-Object Threading.Mutex($false, $nome, [ref]$criado, $sec)
+    } catch [Management.Automation.MethodException] {
+        $mtx = New-Object Threading.Mutex($false, $nome)
+    }
+    $preso = $false
+    try {
+        try { $preso = $mtx.WaitOne(60000) } catch [Threading.AbandonedMutexException] { $preso = $true }
+        if (-not $preso) { throw "tempo esgotado aguardando trava dos agentes ($nome)" }
+        return (& $bloco)
+    } finally {
+        if ($preso) { try { $mtx.ReleaseMutex() } catch { } }
+        $mtx.Dispose()
+    }
+}
 function Get-Hex([byte[]]$b) { -join ($b | ForEach-Object { $_.ToString('x2') }) }
 function Get-HexBytes([string]$h) { [byte[]]($(for ($i = 0; $i -lt $h.Length; $i += 2) { [Convert]::ToByte($h.Substring($i, 2), 16) })) }
 function Test-Igual([string]$a, [string]$b) {   # comparacao em tempo constante
@@ -60,13 +101,13 @@ function Set-Dinamicas($e) {
         $desde = [DateTimeOffset]::FromUnixTimeSeconds($e[$un].desde).ToLocalTime().ToString('dd/MM/yyyy HH:mm')
         '{0,-40} {1};   # agente: desde {2}' -f $e[$un].ip, $un, $desde
     }
-    [IO.File]::WriteAllText($DIN, ((@($cab) + @($linhas)) -join "`n") + "`n", $utf8)
+    Write-TextoAtomico $DIN (((@($cab) + @($linhas)) -join "`n") + "`n")
 }
 function Invoke-Aplicar($e) {   # grava e recarrega; volta a lista se o nginx recusar
     $anterior = $(if (Test-Path $DIN) { [IO.File]::ReadAllText($DIN, $utf8) } else { '' })
     Set-Dinamicas $e
     if (-not (Update-ArNginx $Pasta)) {
-        [IO.File]::WriteAllText($DIN, $anterior, $utf8); Write-Log 'ERRO	nginx recusou a lista dinamica; mantida a anterior'; return $false
+        Write-TextoAtomico $DIN $anterior; Write-Log 'ERRO	nginx recusou a lista dinamica; mantida a anterior'; return $false
     }
     $rem = Join-Path $Pasta 'redes-confiaveis.ps1'
     if (Test-Path $rem) { & powershell -NoProfile -ExecutionPolicy Bypass -File $rem aplicar -Automatico | Out-Null }
@@ -102,40 +143,47 @@ function Invoke-Sinal($ctx) {
         return Send-Resposta $ctx 404 "nao encontrado`n"
     }
     # horario sempre crescente por unidade (gravado: vale mesmo depois de reiniciar o servico)
-    $e = Get-Estado
-    if ($e.ContainsKey($un) -and [int64]$ts -le [int64]$e[$un].ts) { return Send-Resposta $ctx 404 "nao encontrado`n" }
-    # Unidade VINCULADA a maquina do primeiro sinal valido: token copiado para outro
-    # computador e recusado (alerta). Trocar o PC da UBS: acesso-restrito agente desvincular
-    $nome = ([string]$d.nome -replace '[^A-Za-z0-9_.-]', ''); if (-not $nome) { $nome = '?' }; if ($nome.Length -gt 40) { $nome = $nome.Substring(0, 40) }
-    $placa = ([string]$d.placa -replace '[^A-Za-z0-9 *]', ''); if (-not $placa) { $placa = '?' }; if ($placa.Length -gt 24) { $placa = $placa.Substring(0, 24) }
-    $v = @{}; if (Test-Path $VIN) { try { $o = [IO.File]::ReadAllText($VIN, $utf8) | ConvertFrom-Json; foreach ($p in $o.PSObject.Properties) { $v[$p.Name] = $p.Value } } catch { } }
-    $idV = $(if ($v[$un] -is [string]) { $v[$un] } elseif ($v[$un]) { [string]$v[$un].maquina } else { '' })
-    if (-not $idV) {
-        $v[$un] = @{ maquina = $maquina; nome = $nome; placa = $placa; desde = $agora }
-        [IO.File]::WriteAllText($VIN, (ConvertTo-Json $v -Compress -Depth 3), $utf8); Write-Log "VINCULADO`t$un`tmaquina $($maquina.Substring(0,12)) ($nome, placa $placa)"
-    } elseif ($idV -ne $maquina) {
-        Write-Log "ALERTA`t$un`toutra maquina ($($maquina.Substring(0,12)), $nome, placa $placa) usou o token da unidade, vinda de $origem; recusado"
-        return Send-Resposta $ctx 404 "nao encontrado`n"
+    $res = Invoke-ComTrava {
+        $tokAtual = (Get-Tokens)[$un]
+        if (-not $tokAtual -or -not (Test-Igual $tokAtual $tok)) { return @{ cod = 404; texto = "nao encontrado`n"; tipo = 'text/plain' } }
+        $e = Get-Estado
+        if ($e.ContainsKey($un) -and [int64]$ts -le [int64]$e[$un].ts) { return @{ cod = 404; texto = "nao encontrado`n"; tipo = 'text/plain' } }
+        # Unidade VINCULADA a maquina do primeiro sinal valido: token copiado para outro
+        # computador e recusado (alerta). Trocar o PC da UBS: acesso-restrito agente desvincular
+        $nome = ([string]$d.nome -replace '[^A-Za-z0-9_.-]', ''); if (-not $nome) { $nome = '?' }; if ($nome.Length -gt 40) { $nome = $nome.Substring(0, 40) }
+        $placa = ([string]$d.placa -replace '[^A-Za-z0-9 *]', ''); if (-not $placa) { $placa = '?' }; if ($placa.Length -gt 24) { $placa = $placa.Substring(0, 24) }
+        $v = @{}; if (Test-Path $VIN) { try { $o = [IO.File]::ReadAllText($VIN, $utf8) | ConvertFrom-Json; foreach ($p in $o.PSObject.Properties) { $v[$p.Name] = $p.Value } } catch { } }
+        $idV = $(if ($v[$un] -is [string]) { $v[$un] } elseif ($v[$un]) { [string]$v[$un].maquina } else { '' })
+        if (-not $idV) {
+            $v[$un] = @{ maquina = $maquina; nome = $nome; placa = $placa; desde = $agora }
+            Write-TextoAtomico $VIN (ConvertTo-Json $v -Compress -Depth 3); Write-Log "VINCULADO`t$un`tmaquina $($maquina.Substring(0,12)) ($nome, placa $placa)"
+        } elseif ($idV -ne $maquina) {
+            Write-Log "ALERTA`t$un`toutra maquina ($($maquina.Substring(0,12)), $nome, placa $placa) usou o token da unidade, vinda de $origem; recusado"
+            return @{ cod = 404; texto = "nao encontrado`n"; tipo = 'text/plain' }
+        }
+        $mudou = $false
+        if ($e.ContainsKey($un) -and $e[$un].ip -eq $origem) {
+            $e[$un].ultimo = $agora; $e[$un].ts = [int64]$ts; Save-Estado $e   # nada muda no nginx
+        } else {
+            $velho = $(if ($e.ContainsKey($un)) { $e[$un].ip } else { $null })
+            $e[$un] = @{ ip = $origem; desde = $agora; ultimo = $agora; ts = [int64]$ts }
+            if (-not (Invoke-Aplicar $e)) { return @{ cod = 503; texto = "indisponivel`n"; tipo = 'text/plain' } }
+            Save-Estado $e; $mudou = $true
+            if ($velho) { Write-Log "MUDOU`t$un`tde $velho para $origem" } else { Write-Log "NOVO`t$un`t$origem" }
+        }
+        $json = '{"ok": true, "unidade": "' + $un + '", "ip": "' + $origem + '", "mudou": ' + $(if ($mudou) { 'true' } else { 'false' }) + ', "expira_em": ' + $Expira + '}'
+        return @{ cod = 200; texto = "$json`n"; tipo = 'application/json' }
     }
-    $mudou = $false
-    if ($e.ContainsKey($un) -and $e[$un].ip -eq $origem) {
-        $e[$un].ultimo = $agora; $e[$un].ts = [int64]$ts; Save-Estado $e   # nada muda no nginx
-    } else {
-        $velho = $(if ($e.ContainsKey($un)) { $e[$un].ip } else { $null })
-        $e[$un] = @{ ip = $origem; desde = $agora; ultimo = $agora; ts = [int64]$ts }
-        if (-not (Invoke-Aplicar $e)) { return Send-Resposta $ctx 503 "indisponivel`n" }
-        Save-Estado $e; $mudou = $true
-        if ($velho) { Write-Log "MUDOU`t$un`tde $velho para $origem" } else { Write-Log "NOVO`t$un`t$origem" }
-    }
-    $json = '{"ok": true, "unidade": "' + $un + '", "ip": "' + $origem + '", "mudou": ' + $(if ($mudou) { 'true' } else { 'false' }) + ', "expira_em": ' + $Expira + '}'
-    Send-Resposta $ctx 200 "$json`n" 'application/json'
+    Send-Resposta $ctx $res.cod $res.texto $res.tipo
 }
 function Invoke-Varredura {
-    $e = Get-Estado; $agora = Get-Unix
-    $vencidos = @($e.Keys | Where-Object { $agora - $e[$_].ultimo -gt $Expira })
-    if (-not $vencidos) { return }
-    foreach ($un in $vencidos) { Write-Log "EXPIROU`t$un`t$($e[$un].ip) (sem sinal ha mais de $([int]($Expira / 60)) min)"; $e.Remove($un) }
-    if (Invoke-Aplicar $e) { Save-Estado $e }
+    Invoke-ComTrava {
+        $e = Get-Estado; $agora = Get-Unix
+        $vencidos = @($e.Keys | Where-Object { $agora - $e[$_].ultimo -gt $Expira })
+        if (-not $vencidos) { return }
+        foreach ($un in $vencidos) { Write-Log "EXPIROU`t$un`t$($e[$un].ip) (sem sinal ha mais de $([int]($Expira / 60)) min)"; $e.Remove($un) }
+        if (Invoke-Aplicar $e) { Save-Estado $e }
+    }
 }
 
 New-Item -ItemType Directory -Force $L | Out-Null

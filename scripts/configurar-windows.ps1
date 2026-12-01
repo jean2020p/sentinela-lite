@@ -50,7 +50,7 @@ function Copy-BackupAreaDeTrabalho {
         $pd = Join-Path $env:ProgramData 'nginx-acesso-restrito-ip'
         $bk = Join-Path $Pasta 'backup-acesso-restrito'
         foreach ($par in @(@($pd, 'maquina-e-esus'), @($bk, 'configuracao-da-proxy'))) {
-            if (Test-Path $par[0]) { & robocopy $par[0] (Join-Path $dst $par[1]) /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP /XD ssl quarentena /XF agentes.conf *.key *-key.pem privkey.pem remover-pasta.bat | Out-Null }
+            if (Test-Path $par[0]) { & robocopy $par[0] (Join-Path $dst $par[1]) /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP /XD ssl quarentena certmgr-config /XF agentes.conf *.key *-key.pem privkey.pem *.p12 *.pfx *.jks remover-pasta.bat | Out-Null }
         }
         $leia = "Copia de seguranca (redundante) dos backups da proxy nginx-acesso-restrito-ip.`r`n" +
                 "Atualizada a cada instalacao, reaplicacao e desinstalacao. Ultima: $(Get-Date -Format 'dd/MM/yyyy HH:mm:ss')`r`n`r`n" +
@@ -147,16 +147,30 @@ try {
     Write-Passo 'Ajustando permissoes da pasta...'
     foreach ($d in 'logs', 'temp', 'ssl') { New-Item -ItemType Directory -Force (Join-Path $Pasta $d) | Out-Null }
     & icacls $Pasta /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-19:(OI)(CI)RX' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
-    foreach ($d in 'logs', 'temp') { & icacls (Join-Path $Pasta $d) /grant '*S-1-5-19:(OI)(CI)M' | Out-Null }
+    foreach ($d in 'logs', 'temp') { & icacls (Join-Path $Pasta $d) /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-19:(OI)(CI)M' | Out-Null }
     & icacls (Join-Path $Pasta 'ssl') /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-19:(OI)(CI)R' | Out-Null
-    # Segredos (tokens dos agentes, estado, chaves nos backups): usuarios comuns nao leem.
-    # O nginx (LocalService) so precisa LER as listas; backups e saida, nem isso.
+    # Segredos (tokens dos agentes, estado, .env, chaves nos backups): usuarios comuns nao leem.
+    # O nginx (LocalService) so precisa LER as listas de rede (nao agentes.conf nem os JSONs).
     $soAdm = @('*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F')
+    $soAdmArq = @('*S-1-5-32-544:F', '*S-1-5-18:F')
+    if (Test-Path $envArq) { & icacls $envArq /inheritance:r /grant:r @soAdmArq | Out-Null }
     foreach ($d in 'backup-acesso-restrito', 'proxy\saida') {
         $p = Join-Path $Pasta $d; if (Test-Path $p) { & icacls $p /inheritance:r /grant:r @soAdm | Out-Null }
     }
     $p = Join-Path $Pasta 'conf\acesso-restrito\listas'
-    if (Test-Path $p) { & icacls $p /inheritance:r /grant:r @soAdm '*S-1-5-19:(OI)(CI)RX' | Out-Null }
+    if (Test-Path $p) {
+        & icacls $p /inheritance:r /grant:r @soAdm '*S-1-5-19:RX' | Out-Null
+        foreach ($arqNginx in 'zonas.conf', 'bloqueados.conf', 'zonas-dinamicas.conf') {
+            $fp = Join-Path $p $arqNginx
+            if (Test-Path $fp) { & icacls $fp /inheritance:r /grant:r @soAdmArq '*S-1-5-19:R' | Out-Null }
+        }
+        foreach ($arqSec in 'agentes.conf', 'agentes-estado.json', 'agentes-maquinas.json', 'agentes.log', 'alteracoes.log') {
+            $fp = Join-Path $p $arqSec
+            if (Test-Path $fp) { & icacls $fp /inheritance:r /grant:r @soAdmArq | Out-Null }
+        }
+        $hist = Join-Path $p 'historico'
+        if (Test-Path $hist) { & icacls $hist /inheritance:r /grant:r @soAdm | Out-Null }
+    }
 
     # 5) servico Windows (NSSM), conta LocalService (sem privilegios)
     $nssm = Join-Path $Pasta 'nssm.exe'

@@ -169,7 +169,7 @@ begin
     Sem segredos: chaves dos certificados e tokens dos agentes ficam só no ProgramData. }
   WizardForm.StatusLabel.Caption := 'Copiando os backups para a área de trabalho...';
   RunHidden(ExpandConstant('{sys}\robocopy.exe'), '"' + ExpandConstant('{commonappdata}\nginx-acesso-restrito-ip') + '" "' +
-    ExpandConstant('{userdesktop}\Backup nginx-acesso-restrito\maquina-e-esus') + '" /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP /XD ssl quarentena /XF agentes.conf *.key *-key.pem privkey.pem remover-pasta.bat');
+    ExpandConstant('{userdesktop}\Backup nginx-acesso-restrito\maquina-e-esus') + '" /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP /XD ssl quarentena certmgr-config /XF agentes.conf *.key *-key.pem privkey.pem *.p12 *.pfx *.jks remover-pasta.bat');
   SaveStringToFile(ExpandConstant('{userdesktop}\Backup nginx-acesso-restrito\LEIA-ME-desinstalacao.txt'),
     'O Sentinela Lite (proxy de proteção do e-SUS) foi desinstalado em ' + GetDateTimeString('dd/mm/yyyy hh:nn', '/', ':') + '.' + #13#10#13#10 +
     'maquina-e-esus\ é a cópia de C:\ProgramData\nginx-acesso-restrito-ip, com o backup desta desinstalação' + #13#10 +

@@ -1,0 +1,13 @@
+[Unit]
+Description=nginx-acesso-restrito-ip: bloqueia acesso direto as portas internas dos sistemas
+After=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/nginx/acesso-restrito/firewall.nft
+ExecStop=/usr/sbin/nft delete table inet acesso_restrito
+
+[Install]
+WantedBy=multi-user.target

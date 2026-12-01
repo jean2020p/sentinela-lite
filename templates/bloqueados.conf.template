@@ -1,0 +1,7 @@
+# =====================================================================
+#  IPs BLOQUEADOS - nunca acessam nenhum sistema da proxy (nem de dentro de
+#  uma zona). Formato:   <IP ou faixa>  1;   # comentário
+#     ex.:  198.51.100.7   1;   # 30/11/2026 jean: tentativas no /reset
+#  Mantenha com a ferramenta:  acesso-restrito  (Linux)  ou
+#  acesso-restrito.ps1  (Windows). NÃO é recriado pelo gerador.
+# =====================================================================

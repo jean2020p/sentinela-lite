@@ -1,0 +1,27 @@
+
+# Porta dos agentes das UBS (FIREWALL_PROXY_RESTRITA=1): com a proxy fechada no
+# firewall, é a ÚNICA porta que qualquer rede alcança. Só responde ao sinal e ao
+# "qual é o meu IP"; qualquer outra coisa fecha a conexão sem resposta. O e-SUS
+# NÃO é servido aqui.
+server {
+    listen {{PORTA_AGENTES}} ssl;
+    listen [::]:{{PORTA_AGENTES}} ssl;
+    server_name {{DOMINIO}};
+    server_tokens off;
+
+    ssl_certificate     {{SSL_CERT}};
+    ssl_certificate_key {{SSL_KEY}};
+    ssl_protocols       {{TLS_PROTOCOLOS}};
+    ssl_session_tickets {{TLS_SESSION_TICKETS}};
+    ssl_early_data      {{TLS_EARLY_DATA}};
+
+    access_log {{LOG_DIR}}/acesso-restrito-access.log ar_auditoria;
+    error_log  {{LOG_DIR}}/acesso-restrito-error.log warn;
+    include {{CONF_DIR}}/erro-paginas.conf;
+    if ($ar_bloqueado) { return 444; }        # IP bloqueado: fecha sem resposta
+
+{{OUVINTE_LOC}}
+    location / {
+        return 444;
+    }
+}

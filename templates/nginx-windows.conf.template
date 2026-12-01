@@ -1,0 +1,23 @@
+# =====================================================================
+#  nginx para Windows - GERADO por gerar.ps1/gerar.sh.
+#  Copie o conteúdo de saida\windows\ por cima da pasta do nginx.
+#  Atenção: "include" e "ssl_certificate" relativos = relativos a conf\ ;
+#  "root" e logs relativos = relativos à pasta do nginx.
+# =====================================================================
+worker_processes 1;          # no Windows apenas 1 worker trabalha (select)
+pid logs/nginx.pid;
+
+events {
+    worker_connections 1000; # teto do binário oficial: FD_SETSIZE=1024
+}
+
+http {
+    include       mime.types;
+    default_type  application/octet-stream;
+    sendfile      off;
+    keepalive_timeout 65;
+
+    include acesso-restrito/comum.conf;
+    include acesso-restrito/apenas-dominio.conf;
+    include acesso-restrito/sistemas/*.conf;
+}

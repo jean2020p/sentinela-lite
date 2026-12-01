@@ -1,0 +1,9 @@
+.env
+saida/
+*.key
+*.crt
+*.pem
+logs/
+temp/
+releases/
+instalador-windows/build/

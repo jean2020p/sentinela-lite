@@ -1,0 +1,13 @@
+﻿Sentinela Lite: proteção gratuita para o e-SUS PEC
+
+Desenvolvido e mantido pela Jean Informática (https://jeaninformatica.com.br/).
+
+Software livre e gratuito, distribuído pela Licença Pública da União Europeia (EUPL) v. 1.2. Você pode usar, estudar, modificar e redistribuir o programa. Quem distribuir uma versão modificada deve mantê-la nos mesmos termos, com o código-fonte aberto.
+
+Código-fonte e documentação: https://github.com/jean2020p/sentinela-lite
+
+O programa é fornecido "como está", sem garantia de qualquer natureza. A proteção reduz riscos, mas não garante a mitigação de todas as vulnerabilidades e não protege contra ataques vindos de dentro das redes liberadas.
+
+O texto completo da licença fica no arquivo LICENSE, na pasta de instalação, e no menu Iniciar, em "Licença (EUPL)".
+
+© 2026 Jean Informática. Licenciada nos termos da EUPL.

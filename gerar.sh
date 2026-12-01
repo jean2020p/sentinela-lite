@@ -1,0 +1,347 @@
+#!/usr/bin/env bash
+# Gera as configurações do nginx (Linux e Windows) a partir de variáveis de
+# ambiente ou do arquivo .env.        Uso:  ./gerar.sh [caminho/.env]
+set -euo pipefail
+DIR="$(cd "$(dirname "$0")" && pwd)"
+ENV_FILE="${1:-$DIR/.env}"
+T="$DIR/templates"
+SAIDA="$DIR/saida"
+
+# ---- leitura: variável de ambiente > .env > padrão -----------------------
+if [ -f "$ENV_FILE" ]; then
+  declare -A _ARQ=()   # no .env, se a variável se repete, vale a última linha
+  while IFS= read -r linha || [ -n "$linha" ]; do
+    linha="${linha%$'\r'}"
+    if [[ "$linha" =~ ^[[:space:]]*([A-Z_][A-Z0-9_]*)[[:space:]]*=(.*)$ ]]; then
+      _ARQ["${BASH_REMATCH[1]}"]="$(printf '%s' "${BASH_REMATCH[2]}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; s/^"*//; s/"*$//')"
+    fi
+  done < "$ENV_FILE"
+  for k in "${!_ARQ[@]}"; do [ -n "${!k:-}" ] || export "$k=${_ARQ[$k]}"; done
+fi
+val() { local n="$1" p="${2:-}"; local v="${!n:-}"; printf '%s' "${v:-$p}"; }
+
+falha() { echo "ERRO: $*" >&2; exit 1; }
+exige() { [ -n "$2" ] || falha "Defina $1 (variável de ambiente ou .env)."; [[ "$2" =~ $3 ]] || falha "Valor inválido em $1: '$2'"; }
+html()  { local t="$1"; t="${t//"&"/"&amp;"}"; t="${t//"<"/"&lt;"}"; t="${t//">"/"&gt;"}"; t="${t//'"'/"&quot;"}"; printf '%s' "$t"; }
+troca() { local c="$1"; printf '%s' "${c//"{{$2}}"/"$3"}"; }
+grava() { mkdir -p "$(dirname "$1")"; printf '%s\n' "$2" > "$1"; }
+lista() { local IFS=',; '; read -r -a _L <<< "$1"; for x in "${_L[@]}"; do [ -n "$x" ] && printf '%s\n' "$x"; done; return 0; }
+
+RX_DOM='^[A-Za-z0-9.-]+$'
+RX_UPS='^https?://[]A-Za-z0-9.:[-]+/?$'
+RX_IP='^[0-9A-Fa-f:.]+(/[0-9]{1,3})?$'
+RX_ROTA='^/[A-Za-z0-9/_.-]+$'
+RX_EMAIL='^[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$'
+RX_CAMINHO='^/[A-Za-z0-9/_.-]+$'
+RX_ARQ='^[A-Za-z0-9/_.:-]+$'   # certificado próprio (sem espaço, aspas, ; ou $)
+
+INSPECAO_PORTA="$(val INSPECAO_PORTA 18089)"; exige INSPECAO_PORTA "$INSPECAO_PORTA" '^[0-9]{2,5}$'
+TLS_PROTOCOLOS="$(val TLS_PROTOCOLOS "TLSv1.2 TLSv1.3")"; exige TLS_PROTOCOLOS "$TLS_PROTOCOLOS" '^TLSv1.[23]( TLSv1.3)?$'
+LE_EMAIL="$(val LETSENCRYPT_EMAIL)"
+# tudo que vai para arquivos lidos como root (letsencrypt.conf, instalar.env) ou para o
+# nginx é validado aqui: nada de $( ), aspas, ; ou quebra de linha
+[ -z "$LE_EMAIL" ] || exige LETSENCRYPT_EMAIL "$LE_EMAIL" "$RX_EMAIL"
+for k in CONF_DIR WWW_DIR LOG_DIR; do [ -z "$(val "$k")" ] || exige "$k" "$(val "$k")" "$RX_CAMINHO"; done
+sem_quebra() { case "$2" in *$'\n'*|*$'\r'*) falha "Valor inválido em $1: não pode ter quebra de linha";; esac; }
+sem_quebra ORG_NOME "$(val ORG_NOME)"
+
+# ---- endurecimento: tudo desativável, padrão = mais seguro -----------------
+liga() { exige "$1" "$(val "$1" "$2")" '^[01]$'; [ "$(val "$1" "$2")" = 1 ] && printf on || printf off; }
+HTTP2="$(liga HTTP2 0)"; TLS_SESSION_TICKETS="$(liga TLS_SESSION_TICKETS 0)"; TLS_EARLY_DATA="$(liga TLS_EARLY_DATA 0)"
+for k in LIMITE_REQ_POR_SEGUNDO:50 LIMITE_REQ_RAJADA:500 LIMITE_CONEXOES_POR_IP:300 TEMPO_LIMITE_CLIENTE:15; do
+  exige "${k%%:*}" "$(val "${k%%:*}" "${k#*:}")" '^[0-9]{1,5}$'; printf -v "${k%%:*}" '%s' "$(val "${k%%:*}" "${k#*:}")"
+done
+for k in ATUALIZACAO_AUTOMATICA CONFINAR_NGINX BLOQUEAR_ACESSO_DIRETO OCULTAR_ERROS_DO_SISTEMA APENAS_DOMINIO; do exige "$k" "$(val "$k" 1)" '^[01]$'; done
+exige ESUS_PREPARAR "$(val ESUS_PREPARAR auto)" '^(auto|0|1)$'; exige ESUS_ESCUTAR_LOCAL "$(val ESUS_ESCUTAR_LOCAL 0)" '^[01]$'
+
+# ---- ouvinte dos agentes das UBS e firewall restrito ---------------------------
+OUVINTE="$(val OUVINTE 0)"; exige OUVINTE "$OUVINTE" '^[01]$'
+OUVINTE_PORTA="$(val OUVINTE_PORTA 18090)"; exige OUVINTE_PORTA "$OUVINTE_PORTA" '^[0-9]{2,5}$'
+exige AGENTE_EXPIRA "$(val AGENTE_EXPIRA 1800)" '^[0-9]{2,6}$'
+exige FIREWALL_RESTRITO "$(val FIREWALL_RESTRITO 0)" '^[01]$'
+exige PORTAS_PUBLICAS "$(val PORTAS_PUBLICAS 80,443)" '^[0-9]{1,5}(,[0-9]{1,5})*$'
+while read -r ip; do exige IPS_GESTAO "$ip" "$RX_IP"; done < <(lista "$(val IPS_GESTAO)")
+# FIREWALL_PROXY_RESTRITA=1: a proxy (80/443) também fecha no firewall; só redes confiáveis e
+# unidades com agente ativo chegam. O sinal dos agentes passa a ir pela PORTA_AGENTES.
+PROXY_RESTRITA="$(val FIREWALL_PROXY_RESTRITA 0)"; exige FIREWALL_PROXY_RESTRITA "$PROXY_RESTRITA" '^[01]$'
+PORTA_AGENTES="$(val PORTA_AGENTES 8443)"; exige PORTA_AGENTES "$PORTA_AGENTES" '^[0-9]{2,5}$'
+if [ "$PROXY_RESTRITA" = 1 ]; then
+  [ "$(val FIREWALL_RESTRITO 0)" = 1 ] || falha "FIREWALL_PROXY_RESTRITA=1 exige FIREWALL_RESTRITO=1 (e IPS_GESTAO)."
+  # pela Cloudflare as conexões chegam dos IPs dela, não das unidades: o firewall barraria todos
+  [ "$(val USAR_CLOUDFLARE 0)" != 1 ] || falha "FIREWALL_PROXY_RESTRITA=1 não funciona com USAR_CLOUDFLARE=1 (o firewall veria só os IPs da Cloudflare)."
+  case "$PORTA_AGENTES" in 80|443|"$OUVINTE_PORTA"|"$INSPECAO_PORTA") falha "PORTA_AGENTES não pode ser $PORTA_AGENTES (use outra, ex.: 8443).";; esac
+fi
+ouv_zona="# ouvinte dos agentes das UBS desativado (OUVINTE=0)"; ouv_loc=""; ouv_exc=""
+if [ "$OUVINTE" = 1 ]; then
+  ouv_zona="# --- Ouvinte dos agentes das UBS (OUVINTE=1) ---------------------"$'\n'"limit_req_zone \$binary_remote_addr zone=ar_sinal:1m rate=30r/m;"
+  ouv_loc="$(troca "$(<"$T/ouvinte.loc.template")" OUVINTE_PORTA "$OUVINTE_PORTA")"$'\n'
+  # só com o ouvinte ligado: sem ele, a exceção deixaria /__ar/* chegar ao sistema
+  ouv_exc="$(<"$T/ouvinte-excecao.template")"$'\n'
+fi
+ag_srv=""; ag_padrao=""   # servidor da porta dos agentes (proxy fechada no firewall + ouvinte)
+if [ "$PROXY_RESTRITA" = 1 ] && [ "$OUVINTE" = 1 ]; then
+  ag_srv="$(troca "$(troca "$(<"$T/porta-agentes.conf.template")" OUVINTE_LOC "$ouv_loc")" PORTA_AGENTES "$PORTA_AGENTES")"
+  ag_padrao="$(troca "$(<"$T/porta-agentes-padrao.conf.template")" PORTA_AGENTES "$PORTA_AGENTES")"
+fi
+zonas="# --- Limites por IP (a rede interna nunca e limitada) ----------------"; limites=""
+z() { zonas+=$'\n'"$1"; }; l() { limites+=$'\n'"    $1"; }
+if [ "$LIMITE_REQ_POR_SEGUNDO" != 0 ] || [ "$LIMITE_CONEXOES_POR_IP" != 0 ]; then
+  z 'map $rede_interna $ar_limite_chave {'; z '    default $binary_remote_addr;'; z '    1       "";'; z '}'
+  z 'limit_req_status  429;'; z 'limit_conn_status 429;'
+fi
+if [ "$LIMITE_REQ_POR_SEGUNDO" != 0 ]; then
+  z "limit_req_zone  \$ar_limite_chave zone=ar_req:10m rate=${LIMITE_REQ_POR_SEGUNDO}r/s;"
+  l "limit_req  zone=ar_req burst=$LIMITE_REQ_RAJADA nodelay;   # LIMITE_REQ_POR_SEGUNDO / LIMITE_REQ_RAJADA"
+else z "# limite de requisicoes desativado (LIMITE_REQ_POR_SEGUNDO=0)"; fi
+if [ "$LIMITE_CONEXOES_POR_IP" != 0 ]; then
+  z "limit_conn_zone \$ar_limite_chave zone=ar_conn:10m;"
+  l "limit_conn ar_conn $LIMITE_CONEXOES_POR_IP;   # LIMITE_CONEXOES_POR_IP"
+else z "# limite de conexoes desativado (LIMITE_CONEXOES_POR_IP=0)"; fi
+if [ "$TEMPO_LIMITE_CLIENTE" != 0 ]; then
+  l "client_header_timeout ${TEMPO_LIMITE_CLIENTE}s;   # TEMPO_LIMITE_CLIENTE: corta conexoes lentas"
+  l "client_body_timeout   ${TEMPO_LIMITE_CLIENTE}s;"
+fi
+
+# ---- IPs liberados e Cloudflare ------------------------------------------
+geo="127.0.0.1 1;"
+while read -r ip; do
+  exige IPS_LIBERADOS "$ip" "$RX_IP"
+  [ "$ip" = "127.0.0.1" ] || geo+=$'\n'"$ip 1;"
+done < <(lista "$(val IPS_LIBERADOS)")
+[ "$geo" != "127.0.0.1 1;" ] || falha "Defina IPS_LIBERADOS (IP público da rede interna)."
+
+real_ip="# Cloudflare desativada (USAR_CLOUDFLARE=0)"
+if [ "$(val USAR_CLOUDFLARE 0)" = "1" ]; then
+  real_ip="real_ip_header CF-Connecting-IP;"
+  # API oficial da Cloudflare para programas (a página www.cloudflare.com/ips-* às vezes
+  # recusa programas com 403); até 3 tentativas. Ordem: IPv4 e depois IPv6.
+  faixas_cf=""
+  for t in 1 2 3; do
+    faixas_cf="$(curl -fsS -m 30 https://api.cloudflare.com/client/v4/ips 2>/dev/null | grep -oE '"[0-9a-fA-F:.]+/[0-9]+"' | tr -d '"')" && [ -n "$faixas_cf" ] && break
+    sleep 3
+  done
+  [ -n "$faixas_cf" ] || falha "Não consegui obter as faixas de IP da Cloudflare (api.cloudflare.com/client/v4/ips). Confira a internet e tente de novo."
+  for f in $faixas_cf; do
+    real_ip+=$'\n'"set_real_ip_from $f;"
+  done
+fi
+
+# ---- página de bloqueio ---------------------------------------------------
+rodape=""
+[ -n "$(val ORG_NOME)" ]    && rodape+=$'\n'"  <div class=\"a\">$(html "$(val ORG_NOME)")</div>"
+[ -n "$(val ORG_SETOR)" ]   && rodape+=$'\n'"  <div class=\"b\">$(html "$(val ORG_SETOR)")</div>"
+[ -n "$(val RESPONSAVEL)" ] && rodape+=$'\n'"  <div>Desenvolvimento e responsabilidade t&eacute;cnica:<br>$(html "$(val RESPONSAVEL)")</div>"
+[ -n "$rodape" ] && rodape="<footer>$rodape"$'\n'"</footer>"
+pagina="$(<"$T/404.html.template")"
+pagina="$(troca "$pagina" TITULO    "$(html "$(val TITULO 'Acesso restrito')")")"
+pagina="$(troca "$pagina" SUBTITULO "$(html "$(val SUBTITULO 'Acesso restrito aos sistemas internos da instituição')")")"
+pagina="$(troca "$pagina" RODAPE    "$rodape")"
+# Sem SSI: a página inteira vai num "return" e o código/ID entram como variáveis.
+# Dentro das aspas do nginx, \ ' e $ têm significado: viram entidades HTML.
+bs='\'; sq="'"; dl='$'
+pagina="${pagina//"$bs"/"&#92;"}"; pagina="${pagina//"$sq"/"&#39;"}"; pagina="${pagina//"$dl"/"&#36;"}"
+pagina="$(troca "$pagina" AR_ID '$ar_id')"; pagina="$(troca "$pagina" STATUS '$status')"
+tam="$(printf '%s' "$pagina" | wc -c | tr -d ' ')"   # o nginx limita cada parâmetro a 4096 bytes
+[ "$tam" -le 3800 ] || falha "Página de bloqueio grande demais ($tam bytes; máx. 3800, limite do nginx). Encurte TITULO/SUBTITULO/ORG_*/RESPONSAVEL."
+erro_paginas="$(troca "$(<"$T/erro-paginas.conf.template")" PAGINA "$pagina")"
+erros_sistema=""
+if [ "$(val OCULTAR_ERROS_DO_SISTEMA 1)" = 1 ]; then erros_sistema=$'\n'"$(<"$T/erros-sistema.conf.template")"; fi
+
+# ---- certificado PROVISÓRIO (só para o nginx subir até o Let's Encrypt emitir) --
+OPENSSL="$(command -v openssl || true)"
+autoassinado() { # dominio destino_cert destino_key
+  [ -s "$2" ] && [ -s "$3" ] && return 0
+  [ -n "$OPENSSL" ] || { echo "AVISO: openssl não encontrado; crie $2 e $3 manualmente." >&2; return 0; }
+  mkdir -p "$(dirname "$2")" "$(dirname "$3")"
+  local subj="/CN=$1"
+  case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) subj="//CN=$1";; esac   # Git Bash no Windows
+  local erro
+  erro="$("$OPENSSL" req -x509 -newkey rsa:2048 -nodes -days 825 -subj "$subj" \
+    -addext "subjectAltName=DNS:$1" -keyout "$3" -out "$2" 2>&1)" || falha "openssl: $erro"
+  chmod 600 "$3" 2>/dev/null || true
+}
+
+# ---- geração por plataforma -----------------------------------------------
+gera_alvo() { # linux | windows
+  local alvo="$1" base conf_dir acme_root log_dir ssl_ref ssl_out
+  if [ "$alvo" = linux ]; then
+    base="$SAIDA/linux"; conf_dir="$(val CONF_DIR /etc/nginx/acesso-restrito)"
+    local www; www="$(val WWW_DIR /var/www/acesso-restrito)"
+    acme_root="$www/acme"; log_dir="$(val LOG_DIR /var/log/nginx)"
+    ssl_ref="$conf_dir/ssl"; ssl_out="$base/acesso-restrito/ssl"; local cfg_out="$base/acesso-restrito"
+    grava "$base/www/acme/.well-known/acme-challenge/.mantido" ""
+    grava "$base/conf.d/acesso-restrito.conf" "# GERADO - inclui a proxy de acesso restrito no contexto http
+include $conf_dir/comum.conf;
+include $conf_dir/apenas-dominio.conf;
+include $conf_dir/sistemas/*.conf;"
+  else
+    base="$SAIDA/windows"; conf_dir="acesso-restrito"; acme_root="html/acme"; log_dir="logs"
+    ssl_ref="../ssl"; ssl_out="$base/ssl"; local cfg_out="$base/conf/acesso-restrito"
+    grava "$base/html/acme/.well-known/acme-challenge/.mantido" ""
+    grava "$base/conf/nginx.conf" "$(<"$T/nginx-windows.conf.template")"
+    cp "$DIR/scripts/recarregar-nginx.bat" "$DIR/scripts/acesso-restrito.bat" "$base/"
+  fi
+  rm -rf "$cfg_out/sistemas"
+
+  local c
+  c="$(<"$T/comum.conf.template")"
+  for k in CONF_DIR:$conf_dir INSPECAO_PORTA:$INSPECAO_PORTA; do
+    c="$(troca "$c" "${k%%:*}" "${k#*:}")"
+  done
+  c="$(troca "$c" LIMITES_ZONAS "$zonas")"; c="$(troca "$c" OUVINTE_ZONA "$ouv_zona")"
+  grava "$cfg_out/comum.conf" "$c"
+  grava "$cfg_out/erro-paginas.conf" "$erro_paginas"
+  # listas iniciais (vazias): o instalador só copia se ainda não existirem
+  grava "$cfg_out/listas/zonas.conf" "$(<"$T/zonas.conf.template")"
+  grava "$cfg_out/listas/bloqueados.conf" "$(<"$T/bloqueados.conf.template")"
+  grava "$cfg_out/listas/zonas-dinamicas.conf" "$(<"$T/zonas-dinamicas.conf.template")"
+  grava "$cfg_out/listas/agentes.conf" "$(<"$T/agentes.conf.template")"
+  if [ "$(val APENAS_DOMINIO 1)" = 1 ]; then
+    grava "$cfg_out/apenas-dominio.conf" "$(troca "$(<"$T/apenas-dominio.conf.template")" LOG_DIR "$log_dir")"
+  else
+    grava "$cfg_out/apenas-dominio.conf" "# APENAS_DOMINIO=0: acesso pelo IP ou por domínio desconhecido segue o padrão do nginx."
+  fi
+  grava "$cfg_out/proxy-comum.conf" "$(<"$T/proxy-comum.conf.template")"
+  grava "$cfg_out/ips-liberados.conf" "$geo"
+  grava "$cfg_out/real-ip.conf" "$real_ip"
+
+  local le_lista="" guardas=0 ativos=0 portas=""
+  while read -r P; do
+    exige SISTEMAS "$P" '^[A-Z][A-Z0-9_]*$'
+    [ "$(val "${P}_ATIVO" 0)" = "1" ] || { [ "$alvo" = linux ] && echo "  - $P: inativo"; continue; }
+    ativos=$((ativos+1))
+    local nome dom ups modo cert key
+    nome="$(val "${P}_NOME" "$P")"; dom="$(val "${P}_DOMINIO")"; ups="$(val "${P}_UPSTREAM")"
+    modo="$(val "${P}_SSL" letsencrypt)"; sem_quebra "${P}_NOME" "$nome"
+    exige "${P}_DOMINIO" "$dom" "$RX_DOM"; exige "${P}_UPSTREAM" "$ups" "$RX_UPS"; ups="${ups%/}"
+    # porta interna local (ex.: e-SUS :8080) -> bloqueada para acesso direto de fora
+    local hp="${ups#*://}" h pt; h="${hp%:*}"; pt="${hp##*:}"
+    if [ "$h" = "$hp" ]; then h="$hp"; case "$ups" in https:*) pt=443;; *) pt=80;; esac; fi
+    case "$h" in 127.0.0.1|localhost|"[::1]") portas+=" $pt";; esac
+    case "$modo" in
+      autoassinado) # não é mais aceito: o navegador avisaria "não seguro" a todos
+                    falha "${P}_SSL=autoassinado não é mais aceito (o navegador mostra 'não seguro'). Use ${P}_SSL=letsencrypt (padrão) ou ${P}_SSL=arquivo (certificado válido próprio)." ;;
+      letsencrypt)  [ -n "$LE_EMAIL" ] || falha "Defina LETSENCRYPT_EMAIL (${P}_SSL=letsencrypt)."
+                    le_lista+="$dom"$'\n'
+                    if [ "$alvo" = windows ]; then  # nomes gerados pelo win-acme (pemfiles)
+                      cert="$ssl_ref/$dom/$dom-chain.pem"; key="$ssl_ref/$dom/$dom-key.pem"
+                      autoassinado "$dom" "$ssl_out/$dom/$dom-chain.pem" "$ssl_out/$dom/$dom-key.pem"
+                    else
+                      cert="$ssl_ref/$dom/fullchain.pem"; key="$ssl_ref/$dom/privkey.pem"
+                      autoassinado "$dom" "$ssl_out/$dom/fullchain.pem" "$ssl_out/$dom/privkey.pem"
+                    fi ;;
+      arquivo)      cert="$(val "${P}_SSL_CERT")"; key="$(val "${P}_SSL_KEY")"
+                    [ -n "$cert" ] && [ -n "$key" ] || falha "Defina ${P}_SSL_CERT e ${P}_SSL_KEY (modo arquivo)."
+                    exige "${P}_SSL_CERT" "$cert" "$RX_ARQ"; exige "${P}_SSL_KEY" "$key" "$RX_ARQ" ;;
+      *) falha "${P}_SSL deve ser letsencrypt (padrão) ou arquivo." ;;
+    esac
+
+    local rotas="" r rx bloco
+    while read -r r; do
+      exige "${P}_ROTAS_RESTRITAS" "$r" "$RX_ROTA"; r="${r%/}"; rx="${r//./\\.}"
+      bloco="$(<"$T/rota-restrita.conf.template")"
+      bloco="$(troca "$bloco" ROTA_REGEX "$rx")"; rotas+="$bloco"$'\n\n'
+    done < <(lista "$(val "${P}_ROTAS_RESTRITAS")")
+
+    local guarda="" inspecao=""
+    if [ "$(val "${P}_PROTEGER_GRAPHQL_RESET" 0)" = "1" ]; then
+      guardas=$((guardas+1)); [ "$guardas" -le 1 ] || falha "Só um sistema pode usar *_PROTEGER_GRAPHQL_RESET=1."
+      guarda="$(<"$T/graphql-guarda.conf.template")"$'\n'
+      inspecao="$(<"$T/servidor-inspecao.conf.template")"
+    fi
+
+    # Zonas de segurança: <P>_ZONAS vazio = livre; TODAS = qualquer zona; ou lista.
+    # Bloqueado sempre vence (mesmo na rede interna ou numa zona).
+    local zonas zm rx z
+    zonas="$(val "${P}_ZONAS" | tr 'a-z' 'A-Z' | tr -d ' ')"
+    if [ -z "$zonas" ]; then
+      zm="$(troca "$(<"$T/zonas-livre.map.template")" P "$P")"
+    else
+      if [ "$zonas" = TODAS ]; then rx='[A-Z0-9_]+'; else
+        while read -r z; do exige "${P}_ZONAS" "$z" '^[A-Z][A-Z0-9_]{1,30}$'; done < <(lista "$zonas")
+        rx="(?:$(lista "$zonas" | paste -sd'|' -))"
+      fi
+      zm="$(<"$T/zonas-restrito.map.template")"
+      zm="$(troca "$zm" P "$P")"; zm="$(troca "$zm" ZONAS_TEXTO "${zonas//,/, }")"
+      zm="$(troca "$zm" ZONAS "$zonas")"; zm="$(troca "$zm" RX "$rx")"
+    fi
+
+    c="$(<"$T/sistema.conf.template")"
+    c="$(troca "$c" ZONAS_MAP "$zm")"; c="$(troca "$c" OUVINTE_LOC "$ouv_loc")"; c="$(troca "$c" OUVINTE_EXCECAO "$ouv_exc")"
+    c="$(troca "$c" ROTAS_RESTRITAS "$rotas")"; c="$(troca "$c" GRAPHQL_GUARDA "$guarda")"
+    c="$(troca "$c" SERVIDOR_INSPECAO "$inspecao")"; c="$(troca "$c" LIMITES "$limites")"; c="$(troca "$c" ERROS_SISTEMA "$erros_sistema")"
+    c="$(troca "$c" SERVIDOR_AGENTES "$ag_srv")"
+    local n; n="$(printf '%s' "$P" | tr 'A-Z' 'a-z')"
+    for k in ACME_ROOT NOME DOMINIO UPSTREAM SSL_CERT SSL_KEY CONF_DIR LOG_DIR INSPECAO_PORTA TLS_PROTOCOLOS HTTP2 TLS_SESSION_TICKETS TLS_EARLY_DATA SISTEMA; do
+      case $k in ACME_ROOT) v="$acme_root";; NOME) v="$nome";; DOMINIO) v="$dom";; UPSTREAM) v="$ups";; SSL_CERT) v="$cert";; SSL_KEY) v="$key";;
+                 CONF_DIR) v="$conf_dir";; LOG_DIR) v="$log_dir";; INSPECAO_PORTA) v="$INSPECAO_PORTA";; TLS_PROTOCOLOS) v="$TLS_PROTOCOLOS";;
+                 HTTP2) v="$HTTP2";; TLS_SESSION_TICKETS) v="$TLS_SESSION_TICKETS";; TLS_EARLY_DATA) v="$TLS_EARLY_DATA";; SISTEMA) v="$n";; esac
+      c="$(troca "$c" "$k" "$v")"
+    done
+    grava "$cfg_out/sistemas/$n.conf" "$c"
+    [ "$alvo" = linux ] && echo "  + $P: $nome  https://$dom -> $ups  (ssl=$modo, rotas restritas: $(val "${P}_ROTAS_RESTRITAS" nenhuma), graphql-reset=$(val "${P}_PROTEGER_GRAPHQL_RESET" 0))"
+  done < <(lista "$(val SISTEMAS ESUS,SAIS)")
+  [ "$ativos" -gt 0 ] || falha "Nenhum sistema ativo (defina <SISTEMA>_ATIVO=1)."
+  [ -z "$ag_padrao" ] || grava "$cfg_out/sistemas/00-porta-agentes.conf" "$(troca "$ag_padrao" LOG_DIR "$log_dir")"
+
+  grava "$cfg_out/letsencrypt.conf" "EMAIL=$LE_EMAIL
+ACME_ROOT=$acme_root
+SSL_DIR=$ssl_ref
+DOMINIOS=$(printf '%s' "$le_lista" | paste -sd, -)"
+  if [ "$alvo" = linux ]; then
+    grava "$base/instalar.env" "CONF_DIR=$conf_dir
+WWW_DIR=$(val WWW_DIR /var/www/acesso-restrito)
+# variavel de ambiente na hora de instalar tem prioridade sobre estes valores
+BLOQUEAR_ACESSO_DIRETO=\"\${BLOQUEAR_ACESSO_DIRETO:-$(val BLOQUEAR_ACESSO_DIRETO 1)}\"
+ATUALIZACAO_AUTOMATICA=\"\${ATUALIZACAO_AUTOMATICA:-$(val ATUALIZACAO_AUTOMATICA 1)}\"
+CONFINAR_NGINX=\"\${CONFINAR_NGINX:-$(val CONFINAR_NGINX 1)}\"
+ESUS_PREPARAR=\"\${ESUS_PREPARAR:-$(val ESUS_PREPARAR auto)}\"
+ESUS_ESCUTAR_LOCAL=\"\${ESUS_ESCUTAR_LOCAL:-$(val ESUS_ESCUTAR_LOCAL 0)}\"
+OUVINTE=\"\${OUVINTE:-$OUVINTE}\"
+OUVINTE_PORTA=\"\${OUVINTE_PORTA:-$OUVINTE_PORTA}\"
+AGENTE_EXPIRA=\"\${AGENTE_EXPIRA:-$(val AGENTE_EXPIRA 1800)}\"
+FIREWALL_RESTRITO=\"\${FIREWALL_RESTRITO:-$(val FIREWALL_RESTRITO 0)}\"
+IPS_GESTAO=\"\${IPS_GESTAO:-$(val IPS_GESTAO)}\"
+PORTAS_PUBLICAS=\"\${PORTAS_PUBLICAS:-$(val PORTAS_PUBLICAS 80,443)}\"
+FIREWALL_PROXY_RESTRITA=\"\${FIREWALL_PROXY_RESTRITA:-$PROXY_RESTRITA}\"
+PORTA_AGENTES=\"\${PORTA_AGENTES:-$PORTA_AGENTES}\"
+INSPECAO_PORTA=$INSPECAO_PORTA"
+    install -m 755 "$DIR/scripts/esus-preparar.sh" "$base/esus-preparar.sh"
+    install -m 755 "$DIR/scripts/ouvinte.py" "$DIR/scripts/redes-confiaveis.sh" "$cfg_out/"
+    install -m 755 "$DIR/scripts/pos-atualizacao.sh" "$cfg_out/pos-atualizacao.sh"
+    cp "$DIR/scripts/nginx-confinamento.conf" "$cfg_out/nginx-confinamento.conf"
+    install -m 755 "$DIR/scripts/instalar.sh" "$base/instalar.sh"
+    install -m 755 "$DIR/scripts/letsencrypt.sh" "$cfg_out/letsencrypt.sh"
+    install -m 755 "$DIR/scripts/verificar-nginx.sh" "$cfg_out/verificar-nginx.sh"
+    install -m 755 "$DIR/scripts/instalar-nginx-oficial.sh" "$base/instalar-nginx-oficial.sh"
+    install -m 755 "$DIR/scripts/reverter.sh" "$base/reverter.sh"
+    install -m 755 "$DIR/scripts/acesso-restrito-backup.sh" "$base/acesso-restrito-backup.sh"
+    install -m 755 "$DIR/scripts/acesso-restrito-ferramenta.sh" "$base/acesso-restrito-ferramenta.sh"
+  else
+    cp "$DIR/scripts/letsencrypt.ps1" "$base/letsencrypt.ps1"
+    cp "$DIR/scripts/verificar-nginx.ps1" "$base/verificar-nginx.ps1"
+    cp "$DIR/scripts/atualizar-nginx.ps1" "$base/atualizar-nginx.ps1"
+    cp "$DIR/scripts/assinatura-pgp.ps1" "$base/assinatura-pgp.ps1"
+  fi
+  cp "$DIR/versoes-seguras.conf" "$cfg_out/versoes-seguras.conf"
+  portas="$(printf '%s
+' $portas | sort -un)"
+  grava "$cfg_out/portas-internas.conf" "$portas"
+  if [ "$alvo" = linux ]; then
+    rm -f "$cfg_out/firewall.nft"
+    if [ -n "$portas" ]; then
+      c="$(<"$T/firewall.nft.template")"
+      grava "$cfg_out/firewall.nft" "$(troca "$c" PORTAS "$(printf '%s' "$portas" | paste -sd, - | sed 's/,/, /g')")"
+    fi
+    cp "$DIR/scripts/acesso-restrito-firewall.service" "$cfg_out/acesso-restrito-firewall.service"
+  else
+    cp "$DIR/scripts/proteger-portas.ps1" "$base/proteger-portas.ps1"
+    for f in instalar.ps1 reverter.ps1 acesso-restrito-backup.ps1 acesso-restrito.ps1 ouvinte.ps1 redes-confiaveis.ps1 configurador.ps1; do cp "$DIR/scripts/$f" "$base/$f"; done
+  fi
+}
+
+echo "Sistemas:"
+gera_alvo linux
+gera_alvo windows
+echo "Gerado em $SAIDA"
+echo "IPs da rede interna:"; echo "$geo" | sed 's/^/  /'

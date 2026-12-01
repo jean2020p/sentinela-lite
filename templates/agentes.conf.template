@@ -1,0 +1,6 @@
+# =====================================================================
+#  AGENTES DAS UBS - tokens (segredo!) por unidade. Formato:
+#     <UNIDADE>  <token hex>   # criado em ..., por ...
+#  Use a ferramenta:  acesso-restrito agente novo <UNIDADE>
+#  Revogar:           acesso-restrito agente revogar <UNIDADE>
+# =====================================================================

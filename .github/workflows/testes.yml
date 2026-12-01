@@ -1,0 +1,95 @@
+name: Testes
+
+# Roda a cada envio e em cada pull request:
+#   estatico  - sintaxe de todos os scripts, shellcheck, codificação (Ubuntu)
+#   paridade  - gerar.sh e gerar.ps1 geram a MESMA configuração; inválidos são recusados (Windows)
+#   linux     - instalação de ponta a ponta num Ubuntu limpo: /reset, erros genéricos, só
+#               domínio, bloqueios, zonas, agentes (sinais válidos e adulterados), firewall
+#               restrito, reversão e remoção (Ubuntu 22.04 e 24.04)
+#   windows   - compila o instalador e testa de ponta a ponta num Windows limpo: instalação
+#               silenciosa, proteção, janela de configuração, zonas, agentes, instalador do
+#               agente, firewall restrito, assinatura do nginx, desinstalação e restauração
+# "Fora da rede" é simulado saindo de 127.0.0.2 (a proxy só confia em 127.0.0.1).
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  estatico:
+    name: Estático
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sintaxe, shellcheck e codificação
+        run: bash testes/ci/estatico.sh
+
+  paridade:
+    name: Paridade dos geradores
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: gerar.sh x gerar.ps1
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File testes\ci\paridade.ps1
+
+  linux:
+    name: Linux de ponta a ponta (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-22.04, ubuntu-24.04 ]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cenários
+        run: sudo --preserve-env=GITHUB_ACTIONS bash testes/ci/cenarios-linux.sh
+      - name: Logs (se falhar)
+        if: failure()
+        run: |
+          sudo tail -n 60 /tmp/sentinela-ci/instalar.log || true
+          sudo tail -n 40 /var/log/nginx/error.log || true
+          sudo tail -n 20 /etc/nginx/acesso-restrito/listas/agentes.log || true
+
+  windows:
+    name: Windows de ponta a ponta (instalador)
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Inno Setup
+        shell: powershell
+        run: choco install innosetup -y --no-progress
+      - name: Compilar os instaladores
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File instalador-windows\compilar.ps1
+      - name: Cenários
+        shell: powershell
+        run: |
+          $inst = (Get-ChildItem releases\sentinela-lite_setup_v*_Windows.exe | Select-Object -First 1).FullName
+          $agente = (Get-ChildItem releases\sentinela-lite-agente_setup_v*_Windows.exe | Select-Object -First 1).FullName
+          $zip = (Get-ChildItem instalador-windows\build\cache\nginx-*.zip | Select-Object -First 1).FullName
+          powershell -NoProfile -ExecutionPolicy Bypass -File testes\ci\cenarios-windows.ps1 -Instalador $inst -Agente $agente -CacheNginx $zip
+          exit $LASTEXITCODE
+      - name: Logs (se falhar)
+        if: failure()
+        shell: powershell
+        run: |
+          Get-Content 'C:\Program Files\nginx-acesso-restrito\logs\instalacao.log' -Tail 60 -ErrorAction SilentlyContinue
+          Get-Content 'C:\Program Files\nginx-acesso-restrito\logs\error.log' -Tail 30 -ErrorAction SilentlyContinue
+      - name: Guardar os instaladores compilados
+        uses: actions/upload-artifact@v4
+        with:
+          name: instaladores-windows
+          path: releases/*
+          retention-days: 14

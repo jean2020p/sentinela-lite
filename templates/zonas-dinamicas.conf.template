@@ -1,0 +1,6 @@
+# =====================================================================
+#  ZONAS DINÂMICAS - GERADO pelo ouvinte dos agentes das UBS. NÃO EDITE.
+#  Cada unidade com agente ativo aparece aqui com o IP público atual; sem
+#  sinal pelo tempo de AGENTE_EXPIRA, a linha sai sozinha.
+#  Gerencie com:  acesso-restrito agente novo|listar|revogar
+# =====================================================================

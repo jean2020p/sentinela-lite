@@ -1,0 +1,16 @@
+# GERADO - bloqueia o acesso DIRETO às portas internas dos sistemas
+# (ex.: e-SUS em :8080). Sem isso, quem acessa IP:8080 contorna a proxy.
+# Só conexões NOVAS vindas de fora são descartadas; a proxy (127.0.0.1)
+# e conexões já abertas seguem normalmente. Carregado por
+# acesso-restrito-firewall.service.
+table inet acesso_restrito
+delete table inet acesso_restrito
+
+table inet acesso_restrito {
+    chain input {
+        type filter hook input priority filter - 5; policy accept;
+        iif "lo" accept
+        ct state established,related accept
+        tcp dport { {{PORTAS}} } ct state new drop
+    }
+}

@@ -1,0 +1,68 @@
+# Testes
+
+Como testar uma instalação e o que os testes automáticos conferem a cada mudança.
+
+## Testar uma instalação
+
+```bash
+# de uma máquina FORA da rede da Secretaria: tudo do reset deve ser bloqueado
+./testes/testar.sh esus.seumunicipio.uf.gov.br externo
+# de DENTRO da rede: deve liberar
+./testes/testar.sh esus.seumunicipio.uf.gov.br interno
+```
+
+O script confere:
+- as rotas comuns liberadas (sem erro 5xx);
+- o redirecionamento HTTP → HTTPS, **sem corpo**;
+- um erro do próprio nginx (400) saindo com a página genérica;
+- `/reset` e variações;
+- as operações GraphQL de reset, incluindo tentativas de evasão (lote, alias, escape `\u`, GET, Content-Type, Content-Encoding, corpo vazio);
+- que a página de bloqueio traz o ID e **não cita "nginx"**;
+- que a porta interna não responde de fora;
+- com `TESTAR_LIMITE=1`, uma rajada de 1500 requisições para conferir o **429** (só em homologação).
+
+## Testes automáticos (GitHub Actions)
+
+A cada envio e a cada pull request, o GitHub Actions roda a suíte completa ([`.github/workflows/testes.yml`](../../.github/workflows/testes.yml)) em máquinas limpas. **Fora da rede** é simulado saindo do endereço `127.0.0.2`: a proxy só confia em `127.0.0.1` e nos IPs liberados. Assim, um único servidor testa os dois lados.
+
+| Etapa | Onde | O que confere |
+|---|---|---|
+| **Estático** | Ubuntu 24.04 | Sintaxe de todos os scripts (bash, PowerShell, Python), `shellcheck`, caracteres de controle e codificação dos `.ps1` |
+| **Paridade** | Windows Server 2022 | `gerar.sh` e `gerar.ps1` geram a **mesma** configuração, byte a byte, em 4 cenários; e os dois **recusam** 5 cenários inválidos (autoassinado, domínio com `https://`, endereço interno com caminho, sem e-mail, opção inválida) |
+| **Linux de ponta a ponta** | Ubuntu 22.04 e 24.04 | Instalação do zero (com o nginx oficial instalado sozinho); `/reset` e GraphQL de fora e de dentro; erros genéricos (500, 502, 413) sem citar o nginx; limite por IP (429); acesso só pelo domínio; bloqueio de IP; zonas; agentes das UBS (sinal válido e sinais adulterados, com horário velho, replay e token errado; revogação; agente real); firewall restrito; instalação quebrada voltando sozinha com `/etc/nginx` idêntico; reversão e remoção |
+| **Windows de ponta a ponta** | Windows Server 2022 | Compila o instalador e instala em modo silencioso numa máquina sem nada; proteção do `/reset`; erros genéricos; só domínio; bloqueio; janela "Alterar configuração"; zonas; agentes; instalador do agente; firewall restrito; assinatura do nginx sem gpg (original aceito, 1 byte alterado recusado); desinstalação com backup no ProgramData e na área de trabalho; reinstalação restaurando a configuração idêntica |
+
+Os mesmos roteiros rodam à mão, **só em máquina descartável** (eles instalam, quebram de propósito e removem):
+
+```bash
+sudo bash testes/ci/cenarios-linux.sh                                           # Linux
+powershell -ExecutionPolicy Bypass -File testes\ci\paridade.ps1                 # Windows (Git Bash instalado)
+powershell -ExecutionPolicy Bypass -File testes\ci\cenarios-windows.ps1 -Instalador releases\sentinela-lite_setup_v1.0.0_Windows.exe
+```
+
+Para localizar um ID informado por um usuário:
+
+```bash
+grep "id=0521f1a8efa4319780413b35c83a47fa" /var/log/nginx/acesso-restrito-access.log
+```
+```powershell
+findstr "id=0521f1a8efa4319780413b35c83a47fa" C:\nginx\logs\acesso-restrito-access.log
+```
+
+## Testado em
+
+| Ambiente | nginx | Resultado |
+|---|---|---|
+| **Ubuntu 22.04 (homologação real) + e-SUS PEC 5.6.5 real** (treinamento, instalado pelo instalador oficial), domínio real com Let's Encrypt | **1.30.8 oficial** (nginx.org), instalado com `instalar-nginx-oficial.sh` a partir do 1.18 da distribuição | **Externo 20/20 (com rajada), interno 6/6.** Acesso pelo IP: TLS recusado sem certificado. Reversão: `--ultimo` devolveu o estado anterior; instalação com configuração quebrada voltou sozinha (28 arquivos com conteúdo idêntico ao de antes); `--remover` tirou tudo (o nginx seguiu ativo para os outros sites) e a remoção foi desfeita com o backup automático. Zonas (`ESUS_ZONAS=UBS_TESTE`): fora da zona 404 genérico, na zona 200, bloqueado (mesmo na zona ou com a faixa /24 bloqueada) 404, porta 80 fechada para bloqueado; listas preservadas na reinstalação. A tela do PEC e o GraphQL funcionam pela proxy. O reset de dentro chega ao e-SUS; de fora, recebe 404. Porta 8080 fechada para fora. Confinamento ativo; atualização automática conferida (reinstalação do pacote → troca a quente; binário trocado à força → `pos-atualizacao.sh` reiniciou e registrou). Rajada de 1500 → ~950 respostas 429 com a página genérica. Renovação do certificado OK |
+| Windows 10 | 1.24.0 | Externo 14/14, interno 5/5 (versão anterior do projeto). Serve só para validar a configuração: **versão vulnerável**. `atualizar-nginx.ps1 -Simular`: download e assinatura PGP conferidos; zip adulterado é recusado. `instalar.ps1`/`reverter.ps1` testados com um `nginx.exe` simulado: instalar, reinstalar, reverter, instalação quebrada (volta sozinha, arquivos idênticos), remover (volta o `nginx.conf` de fábrica) e desfazer a remoção. Instalador gráfico: compilado com nginx 1.30.8 (assinatura conferida) e NSSM 2.24 (hash conferido) |
+| **Windows 10 Pro 64 bits, máquina limpa** (sem Git, sem OpenSSL) | **1.30.8 oficial**, pelo instalador gráfico (`/VERYSILENT`) | Instalou, gerou o certificado via .NET, serviço como **LocalService**, firewall e tarefa criados. **Externo 19/20 com rajada** (429 ok): a única falha foi a porta 8080, porque o **Firewall do Windows estava desligado** nessa máquina; com o firewall ligado, 8080 ficou fechada de fora e a proxy seguiu respondendo. O instalador passou a **detectar e avisar** esse caso. Atualização (`.env` preservado), `reverter.ps1 -Ultimo` com o serviço no ar e desinstalador (remove serviço, firewall, tarefas, registro e pasta; backup em ProgramData) testados. Zonas e bloqueios pelo `acesso-restrito.bat`: fora da zona 404, na zona 200, bloqueado 404, removido 404, tudo registrado no log |
+| **Agentes das UBS + firewall restrito** (homologação Ubuntu e Windows 10) | 1.30.8 | <ul><li>**Sinal:** fora da zona 404; depois do sinal do agente 200. Mesmo IP não toca o nginx nem o log; troca de IP sob 300 requisições simultâneas, todas 200.</li><li>**Recusados:** replay, token errado, horário fora da janela e corpo adulterado. Revogar tira o IP na hora (volta a 404).</li><li>**Vínculo:** vínculo da máquina e `ALERTA` para outro PC.</li><li>**Firewall restrito**, com a origem fora das redes confiáveis: SSH, RDP, WinRM, SMB, LDAP, Postgres e 8080 **fechados**; 80/443 abertos (e-SUS 200 para a unidade); ping responde. Reaplicar devolveu o acesso.</li><li>**Agente Windows:** instalador, tarefa a cada minuto, atalho de emergência e diagnóstico OK.</li></ul> |
+| Ubuntu 22.04 (VM) | 1.18.0 da distribuição | Externo 14/14, interno 5/5. **Tem CVEs pendentes**: o `instalar.sh` recusa essa versão |
+
+Frontends analisados: e-SUS PEC **5.6.1** e **5.6.5**. Valide no seu ambiente com `testes/testar.sh` e `testes/operacoes-reset-esus.py`.
+
+**Lições da migração real (já tratadas no `instalar-nginx-oficial.sh`):**
+- Mantém o mesmo `include` de `sites-enabled` do `nginx.conf` antigo. Exemplo: `*.conf` não carrega backups `*.disabled`.
+- Desativa o `default.conf` do pacote oficial.
+- Reinstala o `python3-certbot-nginx`, que a remoção dos módulos da distribuição levaria junto.
+- Se outro site usa `listen ... http2` (sintaxe obsoleta), o HTTP/2 vale para todos na porta. Troque por `http2 on;` no server daquele site.

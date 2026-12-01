@@ -1,0 +1,9 @@
+    # Rota restrita: só a rede interna. Inclui /rota/..., /rota;x, /rota.x e variações de caixa.
+    location ~* "^{{ROTA_REGEX}}(?:[/;.]|$)" {
+        if ($rede_interna = 0) {
+            return 404;
+        }
+        proxy_pass {{UPSTREAM}};
+        include {{CONF_DIR}}/proxy-comum.conf;
+    }
+

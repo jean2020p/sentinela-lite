@@ -1,0 +1,2 @@
+    # agentes das UBS: o sinal chega de redes ainda desconhecidas (só bloqueado fica de fora)
+    if ($uri ~ ^/__ar/(?:sinal|ip)$) { set $ar_negar $ar_bloqueado; }

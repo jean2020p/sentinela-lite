@@ -1,0 +1,22 @@
+    # GraphQL do e-SUS: o corpo é lido aqui e encaminhado à porta de
+    # inspeção, que bloqueia as operações do fluxo /reset para quem é externo.
+    # client_body_buffer_size = client_max_body_size garante corpo em memória
+    # (corpo maior recebe 413; corpo fora da memória seria bloqueado como vazio).
+    # QUALQUER caminho com "graphql" passa por aqui, não só /api/graphql exato: o
+    # backend Java ignora ";x", aceita barra final e resolve "/x/..;/api/graphql",
+    # então variações do caminho chegariam ao mesmo endpoint sem inspeção.
+    # O $uri já vem decodificado (%67raphql = graphql) e sem diferença de caixa.
+    location ~* "graphql" {
+        if ($ar_gql_formato_bloqueado) {
+            return 404;
+        }
+        client_max_body_size        10m;
+        client_body_buffer_size     10m;
+        client_body_in_single_buffer on;
+
+        proxy_pass http://127.0.0.1:{{INSPECAO_PORTA}};
+        include {{CONF_DIR}}/proxy-comum.conf;
+        proxy_set_header X-AR-Bloquear    $ar_gql_bloquear;
+        proxy_set_header X-AR-Request-Id  $request_id;
+    }
+

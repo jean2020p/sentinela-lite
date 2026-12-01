@@ -1,0 +1,8 @@
+# =====================================================================
+#  ZONAS DE SEGURANÇA - IPs públicos autorizados por zona (ex.: unidades
+#  de saúde). Formato:   <IP ou faixa>  <ZONA>;   # comentário
+#     ex.:  200.10.20.30     UBS_CENTRO;   # 30/11/2026 jean: link da UBS
+#  Um sistema com <SISTEMA>_ZONAS no .env só aceita a rede interna e as
+#  zonas listadas. Mantenha com a ferramenta:  acesso-restrito
+#  (Linux)  ou  acesso-restrito.ps1  (Windows). NÃO é recriado pelo gerador.
+# =====================================================================

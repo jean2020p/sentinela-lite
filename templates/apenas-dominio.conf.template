@@ -1,0 +1,25 @@
+# =====================================================================
+#  APENAS_DOMINIO=1 - GERADO. Só atende pelos domínios configurados.
+#  Quem chega pelo IP (https://IP) ou por um domínio desconhecido:
+#   - HTTPS: o TLS é recusado (ssl_reject_handshake) e nem o certificado,
+#     que revelaria o domínio, é enviado;
+#   - HTTP: a conexão é fechada sem resposta (444).
+# =====================================================================
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+    server_name _;
+    server_tokens off;
+    access_log {{LOG_DIR}}/acesso-restrito-access.log ar_auditoria;
+    return 444;
+}
+
+server {
+    listen 443 ssl default_server;
+    listen [::]:443 ssl default_server;
+    server_name _;
+    server_tokens off;
+    ssl_reject_handshake on;
+    access_log {{LOG_DIR}}/acesso-restrito-access.log ar_auditoria;
+    return 444;
+}

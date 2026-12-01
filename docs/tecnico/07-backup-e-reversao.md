@@ -1,0 +1,35 @@
+# Backup e reversão
+
+O que entra no backup, onde fica (duas cópias) e como voltar a qualquer estado anterior.
+
+## Como funciona o backup
+
+**Toda instalação é reversível.** Antes de mudar qualquer coisa, o instalador guarda o estado de **tudo** que a proxy altera. Se qualquer passo falhar, ele volta sozinho a esse estado.
+
+Os backups ficam em **dois lugares permanentes**: a pasta protegida do sistema e uma cópia à vista, para o caso de alguém apagar uma delas. No Windows, se o `ProgramData` tiver sido apagado, o instalador encontra o backup na área de trabalho e devolve tudo, inclusive o estado original da máquina e o backup original do e-SUS. As duas cópias contêm as chaves dos certificados: não compartilhe.
+
+| | Linux | Windows |
+|---|---|---|
+| O que entra no backup | configuração (`/etc/nginx/acesso-restrito`), página/ACME, arquivo de include, serviços e timer do systemd, confinamento, configuração do apt | `conf\nginx.conf`, `conf\acesso-restrito\`, `html\acme`, `ssl\`, `recarregar-nginx.bat` |
+| Onde ficam | `/var/backups/acesso-restrito/` (os 15 mais recentes) | `C:\Program Files\nginx-acesso-restrito\backup-acesso-restrito\` (os 15 mais recentes) + o `nginx.conf` original de fábrica; estado original da máquina e backup do e-SUS em `C:\ProgramData\nginx-acesso-restrito-ip\` |
+| Cópia redundante | `~/backup-nginx-acesso-restrito/`, na pasta pessoal de quem rodou o `sudo`, atualizada a cada instalação e reversão. A pasta é do **root** (só `sudo` lê), porque tem as chaves dos certificados | pasta **`Backup nginx-acesso-restrito`** na **área de trabalho** de quem instalou, atualizada a cada instalação, reaplicação e desinstalação, com um `LEIA-ME.txt`. **Sem** as chaves dos certificados e os tokens dos agentes: restaurando dela, o certificado é emitido de novo e cada agente precisa de token novo |
+| Listar | `sudo /var/backups/acesso-restrito/reverter.sh` | `.\reverter.ps1` |
+| Voltar ao estado antes da última instalação | `sudo .../reverter.sh --ultimo` | `.\reverter.ps1 -Ultimo` |
+| Voltar a um backup específico | `sudo .../reverter.sh <nome>` | `.\reverter.ps1 -Backup <nome>` |
+| Remover a proxy por completo | `sudo .../reverter.sh --remover` (tira também firewall, confinamento, timer e atualização automática) | `.\reverter.ps1 -Remover` (volta o `nginx.conf` original e tira a regra de firewall e a tarefa de atualização) |
+
+**Estado original da máquina (antes da primeira instalação), guardado uma única vez e nunca apagado:**
+
+| | Linux (`/var/backups/acesso-restrito/estado-original`) | Windows (`C:\ProgramData\nginx-acesso-restrito-ip\estado-original`) |
+|---|---|---|
+| O que guarda | `/etc/nginx` inteiro, regras nftables/iptables, serviços, portas em uso, repositórios e pacotes do nginx | Política completa do Firewall do Windows (`netsh advfirewall export`), serviços, tarefas agendadas e portas em uso |
+| Quando | 1ª execução do `instalar.sh` ou do `instalar-nginx-oficial.sh` (antes de trocar o nginx) | 1ª execução do instalador gráfico |
+| Voltar a ele | `sudo .../reverter.sh --original --confirmar`: remove a proxy e devolve o `/etc/nginx` **inteiro** (pede confirmação porque desfaz também mudanças feitas depois em outros sites; essas ficam no backup de segurança) | Firewall: `netsh advfirewall import firewall.wfw` |
+
+**Desfazer uma desinstalação no Windows:** o desinstalador guarda a configuração (`.env`, certificados, backups, rotas extras) em `C:\ProgramData\nginx-acesso-restrito-ip\backup-desinstalacao-*`. Ao rodar o instalador de novo, ele encontra esse backup e **pergunta se quer restaurar** (em modo silencioso: `/RESTAURAR=1`). No Linux, `reverter.sh <backup>` desfaz o `--remover`.
+
+- **A própria reversão faz backup antes**: dá para desfazer uma reversão (o nome aparece na mensagem final).
+- Se o nginx não aceitar o estado revertido, o script volta ao estado anterior sozinho.
+- **Certificados não voltam no tempo**: ao reverter, os certificados atuais são mantidos (exceto em `--remover`).
+- Trava de segurança: a reversão se recusa a apagar pastas do sistema (ex.: `CONF_DIR=/etc/nginx` por engano).
+- Fora do escopo do backup: os pacotes instalados (`nginx` oficial, `unattended-upgrades`). A troca do nginx da distribuição pelo oficial tem backup próprio de `/etc/nginx` em `/var/backups/nginx-antes-oficial-*`.

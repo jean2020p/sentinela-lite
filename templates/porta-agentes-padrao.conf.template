@@ -1,0 +1,15 @@
+# =====================================================================
+#  Porta dos agentes das UBS ({{PORTA_AGENTES}}) - GERADO (FIREWALL_PROXY_RESTRITA=1).
+#  Quem chega pelo IP ou por um domínio desconhecido: o TLS é recusado e
+#  nem o certificado é enviado. Os servidores de cada sistema ficam em
+#  sistemas/<sistema>.conf.
+# =====================================================================
+server {
+    listen {{PORTA_AGENTES}} ssl default_server;
+    listen [::]:{{PORTA_AGENTES}} ssl default_server;
+    server_name _;
+    server_tokens off;
+    ssl_reject_handshake on;
+    access_log {{LOG_DIR}}/acesso-restrito-access.log ar_auditoria;
+    return 444;
+}

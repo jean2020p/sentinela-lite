@@ -1,0 +1,5 @@
+        # OCULTAR_ERROS_DO_SISTEMA=1: erros 5xx do próprio sistema também saem com
+        # a página genérica (os 4xx do sistema passam intactos: o app depende deles).
+        proxy_intercept_errors on;
+        error_page 404 =404 /__erro/pagina;
+        error_page 413 429 500 502 503 504 /__erro/pagina;

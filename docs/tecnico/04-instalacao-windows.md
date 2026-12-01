@@ -1,0 +1,100 @@
+# Instalação no Windows
+
+O instalador gráfico, a instalação manual, a compilação do instalador e as limitações do nginx para Windows.
+
+## Instalador gráfico (recomendado)
+
+Um único `sentinela-lite_setup_v<versão>_Windows.exe`, com **tudo embutido**:
+- nginx oficial (assinatura PGP conferida no build);
+- NSSM;
+- **win-acme**, para o certificado Let's Encrypt (já traz o próprio runtime .NET);
+- as chaves PGP do nginx, para a atualização automática;
+- gerador, templates e scripts.
+
+Não depende de Git, Python, OpenSSL, gpg nem de nada instalado antes: usa só o que já vem no Windows (PowerShell e .NET).
+
+| Etapa | O que acontece |
+|---|---|
+| Pasta | `C:\Program Files\nginx-acesso-restrito` (o agente da UBS vai para `C:\Program Files\nginx-acesso-restrito-agente`). Em `C:\`, qualquer usuário consegue criar pastas e arquivos; em `Program Files`, só Administradores alteram. Os dados em `C:\ProgramData\nginx-acesso-restrito-ip` (estado original, backups com as chaves dos certificados, backup do e-SUS) ficam restritos a SYSTEM e Administradores |
+| Configurações adicionais | Tela própria, com as opções **desmarcadas**: zonas de segurança, agentes das UBS, firewall restrito e proxy fechada no firewall, cada uma explicada. Com o firewall restrito ou a proxy fechada, uma tela a mais pede os **IPs da equipe de TI**. Veja [Configurações adicionais](06-recursos-adicionais.md#configurações-adicionais-opcionais) |
+| Assistente (1ª instalação) | Pergunta os **IPs liberados**, o **domínio** e o **endereço interno** do e-SUS, o **e-mail do Let's Encrypt** e os **textos da página**. Vira o `proxy\.env` |
+| Configuração | `configurar-windows.ps1`: gera e instala com **backup e reversão automática** (se o `nginx -t` falhar, nada muda) |
+| Serviço | `nginx-acesso-restrito` via NSSM, início automático, conta **LocalService** (sem privilégios; volta para SYSTEM só se não subir) |
+| Permissões | Só administradores alteram a pasta; o serviço escreve apenas em `logs\` e `temp\`; certificados legíveis só pelo serviço |
+| Firewall | Libera 80/443 para o `nginx.exe` (e a `PORTA_AGENTES`, padrão 8443, com a proxy fechada no firewall) e **fecha para fora a porta interna** do e-SUS (8080). **Só funciona com o Firewall do Windows ligado**: se estiver desligado na rede em uso, o instalador avisa (a proxy seria contornada pela 8080) |
+| Certificado | Emitido **na própria instalação**, com o win-acme embutido, e renovado sozinho. Se não puder ser emitido, por exemplo porque o domínio ainda não aponta para o servidor ou a porta 80 está fechada, o instalador explica o motivo e a proteção segue no ar com um certificado provisório. Para tentar de novo: menu Iniciar → *Emitir certificado HTTPS* |
+| Rede local | Opção marcada por padrão: a faixa local do servidor (ex.: `192.168.0.0/24`) é detectada sozinha e liberada. Com o servidor dentro da Secretaria, os computadores chegam por ela, não pelo IP público |
+| Tarefas | Verificação diária de CVEs (Log de Eventos), conferência diária ("Verificar se está tudo certo") e atualização automática do nginx. A assinatura de cada versão nova é conferida pelo próprio .NET (`assinatura-pgp.ps1`) |
+| Atualização | Rodar o instalador novo: detecta a versão, **bloqueia downgrade**, preserva `.env`, certificados, logs e backups. Mantém a pasta da instalação anterior. Para levar uma instalação antiga de `C:\nginx-acesso-restrito` para `Program Files`: desinstale (o backup vai para o `ProgramData`) e instale de novo com `/RESTAURAR=1`. Zonas, bloqueios, agentes e certificados voltam |
+| Menu Iniciar | **Alterar configuração** (janela com os campos; valida, salva e aplica; se falhar, volta a anterior), **Verificar se está tudo certo**, **Emitir certificado HTTPS**, **Zonas e bloqueios de IP** (menu com bloqueios, unidades e agentes), Backups e reversão, Configuração avançada (`.env`), Log da instalação, Licença, Desinstalar |
+| Desinstalador | Ícone próprio. Faz backup da configuração em `C:\ProgramData\nginx-acesso-restrito-ip`, remove serviço, firewall, tarefas e a pasta |
+
+**Instalação sem perguntas (em lote):**
+
+```bat
+sentinela-lite_setup_v<versão>_Windows.exe /VERYSILENT /IPS=203.0.113.10 /DOMINIO=esus.seumunicipio.uf.gov.br /EMAIL=ti@seumunicipio.uf.gov.br
+```
+
+| Parâmetro | Obrigatório | O que define |
+|---|---|---|
+| `/IPS=` | sim (ou `/REDELOCAL=1`) | IP público da Secretaria e outras redes internas, separados por vírgula |
+| `/DOMINIO=` | sim | Domínio do e-SUS |
+| `/EMAIL=` | sim | E-mail do certificado Let's Encrypt |
+| `/UPSTREAM=` | não (`http://127.0.0.1:8080`) | Endereço interno do e-SUS |
+| `/MUNICIPIO=` | não | Município, na página de bloqueio |
+| `/REDELOCAL=0` | não (padrão `1`) | Não liberar a rede local do servidor |
+| `/ZONAS=1`, `/AGENTES=1`, `/FIREWALL=1`, `/PROXYRESTRITA=1` | não (desligados) | [Recursos adicionais](06-recursos-adicionais.md#configurações-adicionais-opcionais). `/AGENTES` liga junto as zonas; `/PROXYRESTRITA` liga os outros três |
+| `/GESTAO=` | com `/FIREWALL` ou `/PROXYRESTRITA` | IPs fixos da equipe de TI |
+| `/PORTAAGENTES=` | não (`8443`) | Porta do sinal dos agentes com a proxy fechada |
+| `/RESTAURAR=1` | não | Restaurar o backup de uma instalação anterior |
+
+Os parâmetros só valem na **primeira** instalação; numa atualização, a configuração existente é mantida.
+
+**Compilar o instalador** (código aberto: tudo é reproduzível a partir do repositório). Requer só o [Inno Setup 6](https://jrsoftware.org/isinfo.php):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File instalador-windows\compilar.ps1   # saída em releases\
+```
+
+O script:
+1. baixa a última versão *stable* do nginx e **confere a assinatura PGP** com as chaves publicadas pelo nginx.org, usando o verificador próprio em .NET (`scripts/assinatura-pgp.ps1`, sem gpg);
+2. baixa o NSSM 2.24 e o win-acme 2.4.1 e **confere o SHA-256** fixado de cada um;
+3. compila o desinstalador (`desinstalador.iss`) e o instalador (`nginx-acesso-restrito.iss`). Nenhum binário fica no repositório. Os ícones são gerados por `instalador-windows/icones/gerar_icones.py`.
+
+## Instalação manual
+
+1. Baixe o nginx **stable** mais recente em <https://nginx.org/en/download.html>, confira a assinatura (veja [Segurança do próprio nginx](08-seguranca.md#segurança-do-próprio-nginx-cves)) e extraia na pasta escolhida (de preferência dentro de `C:\Program Files`, que só Administradores alteram) (ex.: `C:\nginx`).
+2. Rode `.\gerar.ps1` e instale (PowerShell como Administrador). O instalador faz backup completo, roda `nginx -t` e, se falhar, volta sozinho:
+   ```powershell
+   cd saida\windows; .\instalar.ps1 -Pasta C:\nginx
+   ```
+3. Se o nginx ainda não estiver rodando: `cd C:\nginx; start nginx`.
+4. Recarregar depois de mudanças manuais: `C:\nginx\recarregar-nginx.bat`.
+5. Para rodar como serviço, use **NSSM** ou **WinSW** (veja as limitações abaixo).
+6. **Atualização automática** (PowerShell como Administrador; copie também o `assinatura-pgp.ps1` e a pasta `chaves-nginx` com as chaves de <https://nginx.org/en/pgp_keys.html>):
+   ```powershell
+   cd C:\nginx; .\atualizar-nginx.ps1 -Simular     # baixa e confere a assinatura, sem trocar nada
+   .\atualizar-nginx.ps1 -Agendar                   # tarefa diária às 04:00 (SYSTEM)
+   # se o nginx roda como serviço: .\atualizar-nginx.ps1 -Agendar -Servico nginx
+   ```
+   O script pega a última versão do mesmo ramo no nginx.org, **confere a assinatura PGP** com as chaves publicadas pelo nginx.org (recusa se não bater), troca só o `nginx.exe`, roda `nginx -t` e sobe de novo. Se algo falhar, volta o `nginx.exe` anterior. Resultado no Log de Eventos (Aplicativo, origem `nginx-acesso-restrito`).
+
+## Limitações do nginx para Windows
+
+O nginx funciona no Windows, mas o próprio projeto classifica essa versão como **beta** ([nginx.org/en/docs/windows.html](https://nginx.org/en/docs/windows.html)). Atende bem a uma secretaria com uso moderado. Para alto volume, prefira Linux, ou nginx numa VM/container Linux dentro do host Windows.
+
+| Limitação | Impacto | O que fazer |
+|---|---|---|
+| **Só usa `select()`**. Vários workers podem subir, mas **só um trabalha** | Desempenho bem menor que no Linux (`epoll`) | `worker_processes 1` (já configurado) |
+| **Máximo de ~1024 conexões simultâneas** (binário compilado com `FD_SETSIZE=1024`) | Acima disso, recusa conexões. O e-SUS usa WebSocket, que mantém conexões abertas | `worker_connections` ≤ 1000. Muitos usuários simultâneos → Linux |
+| **Binário oficial de 32 bits** | Pouca memória por processo | Suficiente para proxy |
+| **Não roda como serviço** nativamente | Não sobe sozinho após reiniciar | **NSSM** ou **WinSW** |
+| **Conjunto fixo de módulos**, sem módulos dinâmicos, **sem njs/Lua** | Sem ModSecurity/GeoIP2. Inspeção de corpo só via `map` (a técnica usada aqui) | Confira com `nginx -V`: `geo`, `map`, `realip`, `limit_req` e `ssl` estão incluídos |
+| **Proxy UDP não suportado** | – | Não afeta este uso |
+| **OpenSSL embutido envelhece** (ex.: 1.24.0 traz OpenSSL 1.1.1, fora de suporte) | Correções de TLS dependem de trocar o nginx | Use sempre a versão *stable* mais recente |
+| **Sem atualização automática nativa** (não há repositório nem `unattended-upgrades`) | Sem ajuda, instalações Windows ficam semanas ou meses vulneráveis | `atualizar-nginx.ps1 -Agendar` (baixa, confere a assinatura PGP, troca e volta se falhar). Para produção exposta, prefira Linux com o repositório oficial |
+| **Sem confinamento equivalente ao systemd** | Uma falha explorada roda com as permissões da conta do nginx | Rode o serviço (NSSM/WinSW) com uma conta **sem privilégios**, nunca como Administrador |
+| **Sem logrotate**, e logs ficam travados enquanto o nginx roda | Log cresce sem limite | Tarefa agendada: renomear o log + `nginx -s reopen` |
+| **Caminhos**: `include` e `ssl_certificate` relativos à pasta **`conf\`**; `root` e logs relativos à pasta do nginx | Erro `BIO_new_file() failed` / include não encontrado | O gerador já escreve os caminhos certos (`../ssl/...`) |
+| **Let's Encrypt**: o Certbot deixou de suportar Windows | – | `letsencrypt.ps1` usa o **win-acme** |
+| **Firewall do Windows** bloqueia 80/443 por padrão | Ninguém acessa de fora | O instalador gráfico já cria a regra. Na instalação manual, libere as portas no Windows Defender Firewall |

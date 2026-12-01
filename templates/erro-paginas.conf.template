@@ -1,0 +1,17 @@
+# GERADO - respostas de erro genéricas (incluído em cada server).
+# Nenhuma página padrão do nginx aparece: quem sonda o servidor não vê
+# "nginx", versão nem qual proteção está em uso. Sem SSI.
+error_page 403 404 =404 /__erro/pagina;   # 403 vira 404: não confirma que a rota existe
+error_page 400 401 405 406 408 409 410 411 412 413 414 415 416 421 429 494 495 496 497 500 501 502 503 504 505 507 /__erro/pagina;
+error_page 301 302 303 307 308 /__erro/vazio;   # redirecionamento sem o corpo padrão do nginx
+location = /__erro/pagina {
+    internal;
+    types { }
+    default_type "text/html; charset=utf-8";
+    add_header Cache-Control "no-store" always;
+    return 200 '{{PAGINA}}';   # o código original (404, 502...) é mantido
+}
+location = /__erro/vazio {
+    internal;
+    return 200 '';
+}

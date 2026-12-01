@@ -1,0 +1,34 @@
+
+# Porta de inspeção (somente 127.0.0.1): decide com base no cabeçalho
+# calculado pelo servidor externo depois de ler o corpo do GraphQL.
+server {
+    listen 127.0.0.1:{{INSPECAO_PORTA}};
+    server_name _;
+    server_tokens off;
+    access_log off;
+
+    include {{CONF_DIR}}/erro-paginas.conf;
+
+    location / {
+        if ($http_x_ar_bloquear = "1") {
+            return 404;
+        }
+        proxy_pass {{UPSTREAM}};{{ERROS_SISTEMA}}
+        proxy_http_version      1.1;
+        proxy_set_header        Host               $host;
+        proxy_set_header        X-Real-IP          $http_x_real_ip;
+        proxy_set_header        X-Forwarded-For    $http_x_forwarded_for;
+        proxy_set_header        X-Forwarded-Proto  $http_x_forwarded_proto;
+        proxy_set_header        X-Forwarded-Host   $http_x_forwarded_host;
+        proxy_set_header        X-Forwarded-Port   $http_x_forwarded_port;
+        proxy_set_header        X-Request-Id       $http_x_request_id;
+        proxy_set_header        X-AR-Bloquear      "";
+        proxy_set_header        X-AR-Request-Id    "";
+        proxy_set_header        Connection         "";
+        proxy_buffer_size       16k;
+        proxy_buffers           8 16k;
+        proxy_busy_buffers_size 32k;
+        proxy_read_timeout      300s;
+        proxy_ssl_verify        off;
+    }
+}

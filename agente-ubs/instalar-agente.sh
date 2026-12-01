@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Instala o agente da UBS (Linux): roda a cada minuto e no boot (systemd timer).
+# Uso (root):
+#   sudo ./instalar-agente.sh <SERVIDOR> <UNIDADE> <TOKEN> [--inseguro]
+#     ex.: sudo ./instalar-agente.sh https://esus.seumunicipio.uf.gov.br UBS_CENTRO 3f9a...
+#     (o token é gerado na máquina principal: sudo acesso-restrito agente novo UBS_CENTRO)
+#     --inseguro: aceita certificado autoassinado (SÓ para teste)
+#   sudo ./instalar-agente.sh --remover
+set -euo pipefail
+cd "$(dirname "$0")"
+[ "$(id -u)" = 0 ] || { echo "Execute como root (sudo)."; exit 1; }
+DIRC=/etc/nginx-acesso-restrito-agente; BIN=/usr/local/sbin/nginx-acesso-restrito-agente
+U=/etc/systemd/system/nginx-acesso-restrito-agente
+
+if [ "${1:-}" = --remover ]; then
+  systemctl disable --now nginx-acesso-restrito-agente.timer >/dev/null 2>&1 || true
+  rm -f "$U.service" "$U.timer" "$BIN" /etc/sudoers.d/nginx-acesso-restrito-agente /usr/local/bin/verificar-conexao-esus /usr/share/applications/verificar-conexao-esus.desktop
+  rm -rf "$DIRC" /var/lib/nginx-acesso-restrito-agente; systemctl daemon-reload
+  echo "Agente removido (o log /var/log/nginx-acesso-restrito-agente.log foi mantido)."; exit 0
+fi
+SERVIDOR="${1:?informe o servidor, ex.: https://esus.seumunicipio.uf.gov.br}"; UNIDADE="${2:?informe a unidade}"; TOKEN="${3:?informe o token}"
+SERVIDOR="${SERVIDOR%/}"; UNIDADE="$(printf '%s' "$UNIDADE" | tr 'a-z' 'A-Z')"
+[[ "$SERVIDOR" =~ ^https://[A-Za-z0-9.:-]+$ ]] || { echo "Servidor inválido: $SERVIDOR (use https://dominio; o sinal não pode ir sem criptografia)"; exit 1; }
+[[ "$UNIDADE" =~ ^[A-Z][A-Z0-9_]{1,30}$ ]] || { echo "Unidade inválida: $UNIDADE"; exit 1; }
+[[ "$TOKEN" =~ ^[0-9a-f]{64}$ ]] || { echo "Token inválido (64 caracteres hexadecimais)."; exit 1; }
+for c in curl openssl; do command -v $c >/dev/null || { apt-get install -y -q $c >/dev/null 2>&1 || dnf install -y -q $c >/dev/null 2>&1; }; done
+
+mkdir -p "$DIRC"; chmod 700 "$DIRC"
+printf 'SERVIDOR=%q\nUNIDADE=%q\nTOKEN=%q\nINTERVALO=300\nINSEGURO=%s\n' "$SERVIDOR" "$UNIDADE" "$TOKEN" "$([ "${4:-}" = --inseguro ] && echo 1 || echo 0)" > "$DIRC/agente.conf"
+chmod 600 "$DIRC/agente.conf"
+install -m 755 agente-ubs.sh "$BIN"
+printf '[Unit]\nDescription=Agente da UBS: informa o IP publico a proxy (nginx-acesso-restrito-ip)\nWants=network-online.target\nAfter=network-online.target\n[Service]\nType=oneshot\nExecStart=%s\n' "$BIN" > "$U.service"
+printf '[Unit]\nDescription=Agente da UBS a cada minuto\n[Timer]\nOnBootSec=30s\nOnUnitActiveSec=60s\nAccuracySec=5s\n[Install]\nWantedBy=timers.target\n' > "$U.timer"
+systemctl daemon-reload; systemctl enable --now nginx-acesso-restrito-agente.timer >/dev/null 2>&1
+
+# Verificação de EMERGÊNCIA para qualquer usuário (depois de queda de energia/reinício):
+# só ESTE comando pode ser rodado como root sem senha; o token continua inacessível.
+# env_reset + always_set_home: pelo sudo, nada do ambiente do usuário chega ao agente
+printf 'Defaults!%s env_reset,always_set_home\nALL ALL=(root) NOPASSWD: %s --agora\n' "$BIN" "$BIN" > /etc/sudoers.d/nginx-acesso-restrito-agente
+chmod 440 /etc/sudoers.d/nginx-acesso-restrito-agente
+visudo -cf /etc/sudoers.d/nginx-acesso-restrito-agente >/dev/null || rm -f /etc/sudoers.d/nginx-acesso-restrito-agente
+printf '#!/bin/sh\n# Verificar conexão com o e-SUS (agente da UBS): confere e avisa a troca de IP na hora\nexec sudo -n %s --agora\n' "$BIN" > /usr/local/bin/verificar-conexao-esus
+chmod 755 /usr/local/bin/verificar-conexao-esus
+printf '[Desktop Entry]\nType=Application\nName=Verificar conexão com o e-SUS\nComment=Depois de queda de energia ou reinício: confere a conexão e avisa a troca de IP na hora\nExec=sh -c "verificar-conexao-esus; echo; read -p \\"Enter para fechar\\" x"\nTerminal=true\nIcon=network-transmit-receive\nCategories=Network;\n' > /usr/share/applications/verificar-conexao-esus.desktop
+rm -f /var/lib/nginx-acesso-restrito-agente/estado
+if "$BIN"; then echo "OK: agente da unidade $UNIDADE instalado e o primeiro sinal foi aceito."; else
+  echo "ATENÇÃO: agente instalado, mas o primeiro sinal falhou. Veja /var/log/nginx-acesso-restrito-agente.log"; fi
+echo "Emergência (qualquer usuário): verificar-conexao-esus   (ou no menu: Verificar conexão com o e-SUS)"
+echo "Log: /var/log/nginx-acesso-restrito-agente.log   Remover: sudo $0 --remover"

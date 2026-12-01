@@ -1,0 +1,349 @@
+#!/usr/bin/env bash
+# acesso-restrito - zonas de segurança e bloqueio de IPs da proxy (Linux).
+# Instalado como /usr/local/sbin/acesso-restrito.
+#
+# Uso (como root):
+#   acesso-restrito                                  menu interativo
+#   acesso-restrito consultar <IP>                   bloqueado? zona? acessa quais sistemas?
+#   acesso-restrito liberar  <IP|faixa> <ZONA> [comentário]   exceção: coloca o IP numa zona
+#   acesso-restrito bloquear <IP|faixa> [motivo]     bloqueia (vence zona e rede interna)
+#   acesso-restrito remover  <IP|faixa>              tira o IP das zonas e dos bloqueios
+#   acesso-restrito listar                           mostra zonas, bloqueios e sistemas
+#   acesso-restrito diagnostico                      confere se tudo consegue rodar (tambem diario)
+#   acesso-restrito agente novo <UNIDADE>            token para o agente de uma UBS (OUVINTE=1)
+#   acesso-restrito agente listar                    unidades, IP atual, último sinal
+#   acesso-restrito agente revogar <UNIDADE>         corta o acesso da unidade na hora
+#   acesso-restrito agente desvincular <UNIDADE>     a UBS trocou de computador (vincula o próximo)
+#
+# Cada alteração: guarda as listas anteriores em listas/historico/, roda
+# "nginx -t" e recarrega; se falhar, volta as listas. Tudo fica registrado em
+# listas/alteracoes.log (data, usuário, ação, IP, motivo).
+set -uo pipefail
+AR_BACKUPS="${AR_BACKUPS:-/var/backups/acesso-restrito}"
+CONF_DIR=/etc/nginx/acesso-restrito
+if [ -f "$AR_BACKUPS/estado.env" ]; then
+  c="$(sed -n 's/^CONF_DIR=//p' "$AR_BACKUPS/estado.env" | head -1)"; [ -n "$c" ] && CONF_DIR="$c"
+fi
+L="$CONF_DIR/listas"; ZON="$L/zonas.conf"; BLQ="$L/bloqueados.conf"; LOG="$L/alteracoes.log"
+DIN="$L/zonas-dinamicas.conf"; AGT="$L/agentes.conf"; EST="$L/agentes-estado.json"
+QUEM="${SUDO_USER:-$(id -un)}"
+
+erro() { echo "ERRO: $*" >&2; return 1; }
+[ "$(id -u)" = 0 ] || { echo "Execute como root: sudo acesso-restrito"; exit 1; }
+[ -f "$ZON" ] && [ -f "$BLQ" ] || { echo "Listas não encontradas em $L. A proxy está instalada?"; exit 1; }
+
+# ---- IPs --------------------------------------------------------------------------
+eh_v4() { [[ "$1" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})(/([0-9]{1,2}))?$ ]] || return 1
+  local i; for i in 1 2 3 4; do [ "${BASH_REMATCH[$i]}" -le 255 ] || return 1; done
+  [ -z "${BASH_REMATCH[6]}" ] || [ "${BASH_REMATCH[6]}" -le 32 ]; }
+eh_v6() { [[ "$1" =~ ^[0-9a-fA-F:]*:[0-9a-fA-F:]*(/([0-9]{1,3}))?$ ]] || return 1; [ -z "${BASH_REMATCH[2]}" ] || [ "${BASH_REMATCH[2]}" -le 128 ]; }
+valida_ip() { # IP ou faixa válida, sem /0
+  local ip="$1"
+  eh_v4 "$ip" || eh_v6 "$ip" || { erro "IP ou faixa inválida: '$ip' (ex.: 200.10.20.30 ou 200.10.20.0/24)"; return 1; }
+  case "$ip" in */0) erro "faixa /0 (a internet inteira) não é permitida"; return 1;; esac
+  # a proxy usa 127.0.0.1 (e ::1) por dentro: entrada que os inclua quebraria a proxy.
+  # Outros 127.x (ex.: 127.0.0.2) não são usados e podem ser cadastrados (os testes usam).
+  if contem "$ip" 127.0.0.1 || [[ "$ip" =~ ^::1(/128)?$ ]] || [ "$ip" = ::/0 ]; then
+    erro "$ip inclui o próprio servidor (a proxy usa 127.0.0.1 internamente)"; return 1
+  fi
+}
+num4() { local IFS=.; set -- $1; echo $(( ($1<<24) + ($2<<16) + ($3<<8) + $4 )); }
+# contem <rede[/n]> <ip> : 0 se o IP está na rede (IPv4 por máscara; IPv6 só exato)
+contem() {
+  local rede="${1%/*}" n=32 ip="$2"
+  if eh_v4 "$ip" && eh_v4 "$rede"; then
+    [ "$1" != "$rede" ] && n="${1#*/}"
+    local m=$(( n == 0 ? 0 : (0xFFFFFFFF << (32 - n)) & 0xFFFFFFFF ))
+    [ $(( $(num4 "$rede") & m )) -eq $(( $(num4 "$ip") & m )) ]
+  else
+    [ "${1,,}" = "${ip,,}" ] || [ "${rede,,}" = "${ip,,}" ]
+  fi
+}
+# entradas <arquivo> -> "rede valor" (ignora comentários)
+entradas() { sed -n 's/^[[:space:]]*\([0-9A-Fa-f:.\/]\{2,\}\)[[:space:]]\{1,\}\([A-Za-z0-9_]\{1,\}\)[[:space:]]*;.*$/\1 \2/p' "$1"; }
+comentario() { grep -E "^[[:space:]]*${1//./\\.}[[:space:]]" "$2" | head -1 | sed -n 's/^[^#]*#[[:space:]]*//p'; }
+
+# ---- aplicar com segurança ------------------------------------------------------------
+aplicar() { # <acao> <ip> <arquivo-zonas-novo> <arquivo-bloqueados-novo> [motivo]
+  local acao="$1" ip="$2" nz="$3" nb="$4" motivo="${5:-}" h
+  h="$L/historico/$(date +%Y%m%d-%H%M%S)-$acao"; mkdir -p "$h"; cp -a "$ZON" "$BLQ" "$h/"
+  cp "$nz" "$ZON"; cp "$nb" "$BLQ"; rm -f "$nz" "$nb"
+  if ! nginx -t >/dev/null 2>&1; then
+    cp -a "$h/zonas.conf" "$ZON"; cp -a "$h/bloqueados.conf" "$BLQ"
+    erro "o nginx recusou a alteração; listas restauradas. Detalhe: $(nginx -t 2>&1 | tail -2 | head -1)"; return 1
+  fi
+  systemctl reload nginx 2>/dev/null || nginx -s reload
+  sleep 1   # o reload é assíncrono: espera os processos novos assumirem
+  [ -x "$CONF_DIR/redes-confiaveis.sh" ] && "$CONF_DIR/redes-confiaveis.sh" aplicar --automatico >/dev/null 2>&1
+  printf '%s\t%s\t%s\t%s\t%s\n' "$(date '+%d/%m/%Y %H:%M:%S')" "$QUEM" "$acao" "$ip" "$motivo" >> "$LOG"
+  ls -1d "$L"/historico/*/ 2>/dev/null | sort | head -n -50 | xargs -r rm -rf   # guarda as 50 últimas
+  echo "OK: $acao $ip aplicado e nginx recarregado. (anterior em $h)"
+}
+sem_ip() { # <arquivo> <ip> -> cópia sem as linhas desse IP/faixa
+  local t; t="$(mktemp)"; awk -v ip="$2" '{ s=$0; sub(/^[ \t]+/, "", s); split(s, a, /[ \t]+/); if (tolower(a[1]) != tolower(ip)) print }' "$1" > "$t"; echo "$t"
+}
+limpa() { printf '%s' "$1" | tr -d '\000-\037;{}' | cut -c1-120; }
+
+cmd_liberar() {
+  local ip="${1:-}" zona="${2:-}" com; com="$(limpa "${3:-}")"
+  valida_ip "$ip" || return 1
+  zona="$(printf '%s' "$zona" | tr 'a-z' 'A-Z')"
+  [[ "$zona" =~ ^[A-Z][A-Z0-9_]{1,30}$ ]] || { erro "nome de zona inválido: '$zona' (letras, números e _; ex.: UBS_CENTRO)"; return 1; }
+  local nz nb; nz="$(sem_ip "$ZON" "$ip")"; nb="$(mktemp)"; cp "$BLQ" "$nb"
+  printf '%-22s %s;   # %s %s: %s\n' "$ip" "$zona" "$(date +%d/%m/%Y)" "$QUEM" "${com:-sem comentário}" >> "$nz"
+  entradas "$BLQ" | while read -r r _; do contem "$r" "${ip%/*}" && echo "AVISO: $ip também está BLOQUEADO ($r); o bloqueio vence a zona."; done
+  aplicar liberar "$ip" "$nz" "$nb" "$zona ${com}"
+}
+cmd_bloquear() {
+  local ip="${1:-}" com; com="$(limpa "${2:-}")"
+  valida_ip "$ip" || return 1
+  local r; while read -r r _; do contem "$r" "${ip%/*}" && echo "AVISO: $ip está na rede interna ($r): o bloqueio vale mesmo assim."; done < <(entradas "$CONF_DIR/ips-liberados.conf")
+  local nz nb; nz="$(mktemp)"; cp "$ZON" "$nz"; nb="$(sem_ip "$BLQ" "$ip")"
+  printf '%-22s 1;   # %s %s: %s\n' "$ip" "$(date +%d/%m/%Y)" "$QUEM" "${com:-sem motivo}" >> "$nb"
+  aplicar bloquear "$ip" "$nz" "$nb" "$com"
+}
+cmd_remover() {
+  local ip="${1:-}"; valida_ip "$ip" || return 1
+  if ! entradas "$ZON" | awk '{print tolower($1)}' | grep -qx "${ip,,}" && ! entradas "$BLQ" | awk '{print tolower($1)}' | grep -qx "${ip,,}"; then
+    erro "$ip não está cadastrado (nem em zona, nem bloqueado). Veja: acesso-restrito listar"; return 1
+  fi
+  aplicar remover "$ip" "$(sem_ip "$ZON" "$ip")" "$(sem_ip "$BLQ" "$ip")"
+}
+cmd_consultar() {
+  local ip="${1:-}" r v bloq="" zona="" melhor=-1 interna="" n
+  [[ "$ip" == */* ]] && { erro "consulte um IP (sem /faixa)"; return 1; }
+  eh_v4 "$ip" || eh_v6 "$ip" || { erro "IP inválido: '$ip'"; return 1; }
+  while read -r r v; do contem "$r" "$ip" && bloq="$r"; done < <(entradas "$BLQ")
+  while read -r r v; do
+    if contem "$r" "$ip"; then n=32; [[ "$r" == */* ]] && n="${r#*/}"; [ "$n" -gt "$melhor" ] && { melhor="$n"; zona="$v"; }; fi
+  done < <(entradas "$ZON"; [ -f "$DIN" ] && entradas "$DIN")
+  while read -r r v; do contem "$r" "$ip" && interna="$r"; done < <(entradas "$CONF_DIR/ips-liberados.conf")
+  echo "IP $ip"
+  if [ -n "$bloq" ]; then echo "  bloqueado:     SIM ($bloq: $(comentario "$bloq" "$BLQ"))"; else echo "  bloqueado:     não"; fi
+  echo "  zona:          ${zona:-nenhuma}"
+  if [ -n "$interna" ]; then echo "  rede interna:  sim ($interna)"; else echo "  rede interna:  não"; fi
+  echo "  acesso aos sistemas:"
+  local f dom z ok
+  for f in "$CONF_DIR"/sistemas/*.conf; do
+    dom="$(grep -m1 -oE 'server_name [^_][^;]*' "$f" | awk '{print $2}')"
+    z="$(sed -n 's/^# ar-zonas: //p' "$f" | head -1)"
+    if [ -n "$bloq" ]; then ok="NEGADO (bloqueado)"
+    elif [ -z "$z" ] || [ "$z" = livre ]; then ok="PERMITIDO (acesso livre)"
+    elif [ -n "$interna" ]; then ok="PERMITIDO (rede interna)"
+    elif [ -n "$zona" ] && { [ "$z" = TODAS ] || [[ ",$z," == *",$zona,"* ]]; }; then ok="PERMITIDO (zona $zona)"
+    else ok="NEGADO (fora das zonas $z)"; fi
+    printf '    %-40s %s\n' "$dom" "$ok"
+  done
+}
+cmd_listar() {
+  echo "ZONAS ($ZON):"
+  if [ -z "$(entradas "$ZON")" ]; then echo "  (nenhuma)"; else
+    entradas "$ZON" | sort -k2,2 -k1,1 | while read -r r v; do printf '  %-14s %-22s %s\n' "$v" "$r" "$(comentario "$r" "$ZON")"; done; fi
+  if [ -f "$DIN" ] && [ -n "$(entradas "$DIN")" ]; then
+    echo "ZONAS DINÂMICAS (agentes das UBS):"
+    entradas "$DIN" | while read -r r v; do printf '  %-14s %-22s %s
+' "$v" "$r" "$(comentario "$r" "$DIN")"; done
+  fi
+  echo "BLOQUEADOS ($BLQ):"
+  if [ -z "$(entradas "$BLQ")" ]; then echo "  (nenhum)"; else
+    entradas "$BLQ" | while read -r r v; do printf '  %-22s %s\n' "$r" "$(comentario "$r" "$BLQ")"; done; fi
+  echo "SISTEMAS:"
+  local f; for f in "$CONF_DIR"/sistemas/*.conf; do
+    printf '  %-40s zonas: %s\n' "$(grep -m1 -oE 'server_name [^_][^;]*' "$f" | awk '{print $2}')" "$(sed -n 's/^# ar-zonas: //p' "$f" | head -1)"
+  done
+  echo "  (zonas exigidas por sistema: <SISTEMA>_ZONAS no .env; vazio = livre)"
+}
+
+# ---- agentes das UBS (OUVINTE=1) ---------------------------------------------------
+dominio() { grep -h -m1 -oE 'server_name [^_][^;]*' "$CONF_DIR"/sistemas/*.conf 2>/dev/null | head -1 | awk '{print $2}'; }
+cmd_agente() {
+  local sub="${1:-listar}" un="${2:-}"
+  un="$(printf '%s' "$un" | tr 'a-z' 'A-Z')"
+  # nome entra em regex do grep/sed: só o formato de unidade (".*" apagaria todas)
+  case "$sub" in novo|revogar|desvincular)
+    [[ "$un" =~ ^[A-Z][A-Z0-9_]{1,30}$ ]] || { erro "nome de unidade inválido: '$un' (ex.: UBS_CENTRO)"; return 1; } ;;
+  esac
+  command -v python3 >/dev/null || { erro "python3 é necessário para os agentes"; return 1; }
+  [ -f "$AGT" ] || { erro "lista de agentes não encontrada ($AGT). OUVINTE=1 está ativo?"; return 1; }
+  case "$sub" in
+    novo)
+      un="$(printf '%s' "$un" | tr 'a-z' 'A-Z')"
+      [[ "$un" =~ ^[A-Z][A-Z0-9_]{1,30}$ ]] || { erro "nome de unidade inválido: '$un' (ex.: UBS_CENTRO)"; return 1; }
+      grep -qE "^[[:space:]]*${un}[[:space:]]" "$AGT" && { erro "a unidade $un já tem token (revogue antes para gerar outro)"; return 1; }
+      local tok; tok="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+      printf '%-14s %s   # criado em %s por %s
+' "$un" "$tok" "$(date '+%d/%m/%Y %H:%M')" "$QUEM" >> "$AGT"; chmod 600 "$AGT"
+      printf '%s	%s	agente-novo	%s	
+' "$(date '+%d/%m/%Y %H:%M:%S')" "$QUEM" "$un" >> "$LOG"
+      local d; d="$(dominio)"
+      # proxy fechada no firewall: o sinal vai pela porta dos agentes (a 443 está fechada para a UBS até o 1º sinal)
+      d+="$(. "$CONF_DIR/redes-confiaveis.env" 2>/dev/null; [ "${FIREWALL_PROXY_RESTRITA:-0}" = 1 ] && printf ':%s' "${PORTA_AGENTES:-8443}")"
+      echo "Agente criado para a unidade $un. Guarde o token (só aparece agora):"
+      echo; echo "  $tok"; echo
+      echo "Instalar na máquina da UBS:"
+      echo "  Windows:  sentinela-lite-agente_setup_v1.0.0_Windows.exe /VERYSILENT /SERVIDOR=https://$d /UNIDADE=$un /TOKEN=$tok"
+      echo "  Linux:    sudo ./instalar-agente.sh https://$d $un $tok"
+      echo "Para o sistema aceitar a unidade: <SISTEMA>_ZONAS=TODAS (ou incluir $un) no .env."
+      ;;
+    listar)
+      python3 - "$AGT" "$EST" "${AGENTE_EXPIRA:-1800}" "$L/agentes-maquinas.json" <<'PY'
+import json, re, sys, time
+agt, est, exp, vin = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
+def ler(a):
+    try: return json.load(open(a))
+    except Exception: return {}
+e, v = ler(est), ler(vin)
+uns = [m.group(1) for m in (re.match(r"^\s*([A-Z][A-Z0-9_]{1,30})\s+[0-9a-f]{64}", l) for l in open(agt)) if m]
+if not uns: print("  (nenhum agente cadastrado)")
+for u in uns:
+    x = v.get(u); x = x if isinstance(x, dict) else ({"maquina": x} if x else None)
+    maq = (f"máquina {x['maquina'][:12]}, {x.get('nome', '?')}, placa {x.get('placa', '?')}") if x else "sem máquina vinculada"
+    d = e.get(u)
+    if d:
+        idade = int(time.time() - d["ultimo"])
+        print(f"  {u:<16} ATIVO    {d['ip']:<22} último sinal há {idade // 60} min {idade % 60:02d} s  ({maq})")
+    else:
+        print(f"  {u:<16} inativo  (sem sinal válido; o IP sai após {exp // 60} min sem sinal)  ({maq})")
+PY
+      ;;
+    desvincular)   # a UBS trocou de computador: o próximo sinal vincula a máquina nova
+      un="$(printf '%s' "$un" | tr 'a-z' 'A-Z')"
+      ( flock 9
+        python3 - "$L/agentes-maquinas.json" "$un" <<'PY'
+import json, sys
+try: v = json.load(open(sys.argv[1]))
+except Exception: v = {}
+v.pop(sys.argv[2], None); json.dump(v, open(sys.argv[1], "w"))
+PY
+      ) 9>"$L/.trava"
+      printf '%s\tDESVINCULADO\t%s\tpor %s\n' "$(date '+%d/%m/%Y %H:%M:%S')" "$un" "$QUEM" >> "$L/agentes.log"
+      echo "OK: $un desvinculada; o próximo sinal válido vincula a máquina nova." ;;
+    revogar)
+      un="$(printf '%s' "$un" | tr 'a-z' 'A-Z')"
+      grep -qE "^[[:space:]]*${un}[[:space:]]" "$AGT" || { erro "unidade $un não cadastrada"; return 1; }
+      (
+        flock 9
+        sed -i -E "/^[[:space:]]*${un}[[:space:]]/d" "$AGT"
+        python3 - "$EST" "$un" <<'PY'
+import json, sys
+try: e = json.load(open(sys.argv[1]))
+except Exception: e = {}
+e.pop(sys.argv[2], None); json.dump(e, open(sys.argv[1], "w"))
+PY
+        python3 - "$L/agentes-maquinas.json" "$un" <<'PY'
+import json, sys
+try: v = json.load(open(sys.argv[1]))
+except Exception: v = {}
+v.pop(sys.argv[2], None); json.dump(v, open(sys.argv[1], "w"))
+PY
+        sed -i -E "/^[^#].*[[:space:]]$un;/d" "$DIN"
+        nginx -t >/dev/null 2>&1 && { systemctl reload nginx 2>/dev/null || nginx -s reload; }
+        [ -x "$CONF_DIR/redes-confiaveis.sh" ] && "$CONF_DIR/redes-confiaveis.sh" aplicar --automatico >/dev/null 2>&1
+      ) 9>"$L/.trava"
+      printf '%s	%s	agente-revogado	%s	
+' "$(date '+%d/%m/%Y %H:%M:%S')" "$QUEM" "$un" >> "$LOG"
+      printf '%s	REVOGADO	%s	por %s
+' "$(date '+%d/%m/%Y %H:%M:%S')" "$un" "$QUEM" >> "$L/agentes.log"
+      echo "OK: agente $un revogado; o IP dele saiu da lista e o nginx foi recarregado."
+      ;;
+    *) erro "use: agente novo <UNIDADE> | agente listar | agente revogar <UNIDADE> | agente desvincular <UNIDADE>" ;;
+  esac
+}
+
+# ---- autodiagnóstico da máquina principal ------------------------------------------
+# Confere se tudo o que foi instalado consegue rodar. --registrar: grava em
+# /var/log/nginx-acesso-restrito-diagnostico.log e avisa no journal (logger) se houver problema.
+cmd_diagnostico() {
+  local reg=0 erros=0 avisos=0 saida="" k v f d c dias up
+  [ "${1:-}" = --registrar ] && reg=1
+  [ -f "$CONF_DIR/instalacao.env" ] && . "$CONF_DIR/instalacao.env"
+  r() { saida+="[$1] $2"$'\n'; echo "[$1] $2"; [ "$1" = ERRO ] && erros=$((erros+1)); [ "$1" = AVISO ] && avisos=$((avisos+1)); return 0; }
+  echo "== Diagnóstico da máquina principal ($(date '+%d/%m/%Y %H:%M:%S')) =="
+  if nginx -t >/dev/null 2>&1; then r OK "configuração do nginx válida"; else r ERRO "nginx -t FALHOU: $(nginx -t 2>&1 | grep -m1 emerg)"; fi
+  if systemctl is-active --quiet nginx; then r OK "nginx em execução"; else r ERRO "nginx PARADO (systemctl status nginx)"; fi
+  if "$CONF_DIR/verificar-nginx.sh" >/dev/null 2>&1; then r OK "nginx sem vulnerabilidades conhecidas"; else r ERRO "nginx com vulnerabilidade conhecida: $CONF_DIR/verificar-nginx.sh"; fi
+  for f in "$CONF_DIR"/sistemas/*.conf; do
+    d="$(grep -m1 -oE 'server_name [^_][^;]*' "$f" | awk '{print $2}')"
+    c="$(sed -n 's/^[[:space:]]*ssl_certificate[[:space:]]\{1,\}\([^;]*\);.*/\1/p' "$f" | head -1)"
+    if [ -n "$c" ] && [ -r "$c" ]; then
+      dias=$(( ( $(date -d "$(openssl x509 -enddate -noout -in "$c" | cut -d= -f2)" +%s) - $(date +%s) ) / 86400 ))
+      emissor="$(openssl x509 -noout -issuer -nameopt RFC2253 -in "$c" 2>/dev/null | cut -d= -f2-)"
+      titular="$(openssl x509 -noout -subject -nameopt RFC2253 -in "$c" 2>/dev/null | cut -d= -f2-)"
+      if [ -n "$emissor" ] && [ "$emissor" = "$titular" ]; then   # emitido por ele mesmo = provisório
+        r ERRO "certificado de $d é PROVISÓRIO (o navegador mostra 'não seguro'): emita o Let's Encrypt com sudo $CONF_DIR/letsencrypt.sh (domínio apontando para este servidor e porta 80 aberta)"
+      elif [ "$dias" -lt 15 ]; then r ERRO "certificado de $d vence em $dias dia(s)"; elif [ "$dias" -lt 30 ]; then r AVISO "certificado de $d vence em $dias dias"; else r OK "certificado de $d válido por $dias dias"; fi
+    else r ERRO "certificado de $d não encontrado ($c)"; fi
+    up="$(grep -m1 -oE 'proxy_pass https?://[^;]+' "$f" | grep -v "127.0.0.1:${INSPECAO_PORTA:-18089}" | awk '{print $2}')"
+    [ -z "$up" ] && up="$(grep -oE 'proxy_pass https?://[^;]+' "$f" | grep -v "127.0.0.1:${INSPECAO_PORTA:-18089}" | head -1 | awk '{print $2}')"
+    c="$(curl -sk -m 10 -o /dev/null -w '%{http_code}' "$up/" 2>/dev/null)"
+    if [ -n "$c" ] && [ "$c" != 000 ]; then r OK "sistema de $d responde ($up, HTTP $c)"; else r ERRO "sistema de $d NÃO responde em $up (serviço parado?)"; fi
+  done
+  if [ "${BLOQUEAR_ACESSO_DIRETO:-1}" = 1 ] && [ -s "$CONF_DIR/portas-internas.conf" ]; then
+    nft list table inet acesso_restrito >/dev/null 2>&1 && r OK "portas internas fechadas para fora ($(paste -sd' ' "$CONF_DIR/portas-internas.conf"))" || r ERRO "regra que fecha as portas internas NÃO está ativa (a proxy pode ser contornada)"
+  fi
+  if [ "${CONFINAR_NGINX:-1}" = 1 ]; then
+    [ "$(systemctl show nginx -p NoNewPrivileges --value 2>/dev/null)" = yes ] && r OK "nginx confinado (systemd)" || r AVISO "confinamento do nginx inativo"
+  fi
+  if [ "${ATUALIZACAO_AUTOMATICA:-1}" = 1 ] && command -v apt-get >/dev/null; then
+    [ -f /etc/apt/apt.conf.d/52acesso-restrito-nginx ] && systemctl is-enabled --quiet apt-daily-upgrade.timer 2>/dev/null && r OK "atualização automática do nginx ativa" || r AVISO "atualização automática do nginx inativa"
+  fi
+  if [ "${OUVINTE:-0}" = 1 ]; then
+    command -v python3 >/dev/null || r ERRO "python3 ausente (o ouvinte precisa dele)"
+    c="$(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${OUVINTE_PORTA:-18090}/__ar/sinal" 2>/dev/null)"
+    systemctl is-active --quiet acesso-restrito-ouvinte && [ "$c" = 404 ] && r OK "ouvinte dos agentes em execução (127.0.0.1:${OUVINTE_PORTA:-18090})" || r ERRO "ouvinte dos agentes PARADO ou sem resposta (systemctl status acesso-restrito-ouvinte)"
+    [ "$(stat -c %a "$AGT" 2>/dev/null)" = 600 ] && r OK "tokens dos agentes protegidos (600)" || r AVISO "permissão do arquivo de tokens não é 600: chmod 600 $AGT"
+  fi
+  if [ "${FIREWALL_RESTRITO:-0}" = 1 ]; then
+    nft list table inet ar_redes >/dev/null 2>&1 && r OK "firewall restrito às redes confiáveis ativo" || r ERRO "firewall restrito NÃO está ativo (FIREWALL_RESTRITO=1): $CONF_DIR/redes-confiaveis.sh aplicar"
+    [ -n "${IPS_GESTAO:-}" ] || r AVISO "IPS_GESTAO vazio: defina o IP fixo da equipe de TI"
+  fi
+  if [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = yes ]; then r OK "relógio sincronizado (NTP)"
+  else r "$([ "${OUVINTE:-0}" = 1 ] && echo ERRO || echo AVISO)" "relógio NÃO sincronizado: os sinais dos agentes podem ser recusados (timedatectl set-ntp true)"; fi
+  local livre; livre=$(df -Pm /var | awk 'NR==2{print $4}')
+  [ "${livre:-0}" -ge 500 ] && r OK "espaço livre em /var: ${livre} MB" || r AVISO "pouco espaço livre em /var: ${livre} MB"
+  local resumo="Diagnóstico: $erros erro(s), $avisos aviso(s)."; echo "== $resumo"
+  if [ "$reg" = 1 ]; then
+    { echo "== $(date '+%d/%m/%Y %H:%M:%S')"; printf '%s' "$saida"; echo "== $resumo"; } >> /var/log/nginx-acesso-restrito-diagnostico.log
+    [ "$erros" -gt 0 ] && logger -p user.err -t nginx-acesso-restrito "$resumo Veja: sudo acesso-restrito diagnostico"
+  fi
+  [ "$erros" = 0 ]
+}
+
+menu() {
+  local op ip z c
+  while true; do
+    echo; echo "== Sentinela Lite: zonas de segurança, bloqueios e agentes =="
+    echo " 1) Consultar um IP               2) Liberar IP de uma unidade (zona)"
+    echo " 3) Bloquear IP                   4) Remover (desbloquear/desliberar) IP"
+    echo " 5) Listar tudo                   6) Criar agente para uma UBS (token)"
+    echo " 7) Ver agentes das UBS           8) Verificar se está tudo certo"
+    echo " 0) Sair"
+    read -r -p "Digite o número da opção e Enter: " op || return 0
+    case "$op" in
+      6) read -r -p "Nome da unidade (ex.: UBS_CENTRO): " z; cmd_agente novo "$z" || true ;;
+      7) cmd_agente listar "" || true ;;
+      8) cmd_diagnostico || true ;;
+      1) read -r -p "IP: " ip; cmd_consultar "$ip" ;;
+      2) read -r -p "IP ou faixa (ex.: 200.10.20.30 ou 200.10.20.0/24): " ip
+         read -r -p "Zona (ex.: UBS_CENTRO): " z; read -r -p "Comentário (opcional): " c; cmd_liberar "$ip" "$z" "$c" ;;
+      3) read -r -p "IP ou faixa: " ip; read -r -p "Motivo: " c; cmd_bloquear "$ip" "$c" ;;
+      4) read -r -p "IP ou faixa: " ip; cmd_remover "$ip" ;;
+      5) cmd_listar ;;
+      0|q|sair) return 0 ;;
+      *) echo "Opção inválida." ;;
+    esac
+  done
+}
+
+case "${1:-}" in
+  "") menu ;;
+  consultar) cmd_consultar "${2:-}" ;;
+  liberar)   cmd_liberar "${2:-}" "${3:-}" "${*:4}" ;;
+  bloquear)  cmd_bloquear "${2:-}" "${*:3}" ;;
+  remover)   cmd_remover "${2:-}" ;;
+  listar)    cmd_listar ;;
+  diagnostico) cmd_diagnostico "${2:-}" ;;
+  agente)    cmd_agente "${2:-listar}" "${3:-}" ;;
+  -h|--help|ajuda) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) echo "Ação desconhecida: $1 (use: consultar | liberar | bloquear | remover | listar)"; exit 1 ;;
+esac

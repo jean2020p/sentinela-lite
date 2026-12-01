@@ -1,0 +1,319 @@
+#!/usr/bin/env bash
+# Instala a configuração gerada (saida/linux) no nginx do Linux.
+# Uso:  sudo ./instalar.sh
+#   Antes de mudar qualquer coisa, faz backup completo; se algo falhar, volta
+#   sozinho. Para reverter depois: sudo /var/backups/acesso-restrito/reverter.sh
+#   CONFD=/etc/nginx/conf.d (padrão) e CONF_NOME=acesso-restrito.conf (padrão).
+#   O primeiro "server" carregado vira o padrão da porta 443. Se o servidor já
+#   tem outro site que deve continuar padrão, instale depois dele, ex.:
+#   sudo CONFD=/etc/nginx/sites-enabled CONF_NOME=zz-acesso-restrito.conf ./instalar.sh
+set -Eeuo pipefail
+cd "$(dirname "$0")"
+. ./instalar.env
+CONFD="${CONFD:-/etc/nginx/conf.d}"
+CONF_NOME="${CONF_NOME:-acesso-restrito.conf}"
+
+[ "$(id -u)" = 0 ] || { echo "Execute como root (sudo ./instalar.sh)."; exit 1; }
+
+# ---- Dependências: instala sozinho o que faltar (nada para fazer à mão) -----------
+instala_pacotes() { # pacote... (apt ou dnf)
+  if command -v apt-get >/dev/null; then
+    [ -n "${APT_ATUALIZADO:-}" ] || { apt-get update -q >/dev/null 2>&1 || true; APT_ATUALIZADO=1; }
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -q "$@" >/dev/null 2>&1
+  elif command -v dnf >/dev/null; then
+    dnf install -y -q "$@" >/dev/null 2>&1
+  else return 1; fi
+}
+faltam=()
+for c in python3 curl openssl nft; do command -v "$c" >/dev/null || faltam+=("$c"); done
+if [ ${#faltam[@]} -gt 0 ]; then
+  pacotes=(); for c in "${faltam[@]}"; do [ "$c" = nft ] && pacotes+=(nftables) || pacotes+=("$c"); done
+  echo "Instalando o que falta: ${pacotes[*]}..."
+  instala_pacotes "${pacotes[@]}" || echo "AVISO: não consegui instalar ${pacotes[*]} (instale pelo gerenciador de pacotes)."
+fi
+if grep -q "^DOMINIOS=." acesso-restrito/letsencrypt.conf 2>/dev/null && ! command -v certbot >/dev/null; then
+  echo "Instalando o certbot (certificado Let's Encrypt)..."
+  if command -v dnf >/dev/null; then instala_pacotes epel-release || true; fi
+  instala_pacotes certbot || echo "AVISO: não consegui instalar o certbot; o certificado fica provisório até instalar."
+fi
+
+# ---- nginx: sem nginx, ou com o da distribuição vulnerável, instala o OFICIAL ----
+#      (nginx.org, com backup de /etc/nginx). Para não trocar: NGINX_OFICIAL=0
+# nginx antigo demais para a configuração (ssl_reject_handshake: 1.19.4+), mesmo que a
+# distribuição diga que não tem CVE aberta (ex.: Ubuntu 22.04 traz o 1.18)
+nginx_antigo() {
+  local v; v="$(nginx -v 2>&1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
+  [ -n "$v" ] && [ "$(printf '%s\n1.19.4\n' "$v" | sort -V | head -1)" != 1.19.4 ]
+}
+if ! command -v nginx >/dev/null || nginx_antigo || ! ./acesso-restrito/verificar-nginx.sh >/dev/null 2>&1; then
+  if [ "${NGINX_OFICIAL:-1}" = 1 ]; then
+    echo "Instalando o nginx oficial (nginx.org), com backup da configuração atual..."
+    ./instalar-nginx-oficial.sh || { echo "ERRO: não foi possível instalar o nginx oficial (veja as mensagens acima)."; exit 1; }
+  fi
+fi
+command -v nginx >/dev/null || { echo "nginx não instalado. Use: sudo ./instalar-nginx-oficial.sh"; exit 1; }
+
+# Só instala sobre um nginx sem vulnerabilidades conhecidas
+if ! ./acesso-restrito/verificar-nginx.sh; then
+  if [ "${ACEITAR_NGINX_VULNERAVEL:-0}" != 1 ]; then
+    echo
+    echo "Instalação interrompida: o nginx deste servidor tem vulnerabilidades conhecidas."
+    echo "  Corrija:  sudo ./instalar-nginx-oficial.sh   (repositório oficial nginx.org)"
+    echo "  Ou, ciente do risco:  sudo ACEITAR_NGINX_VULNERAVEL=1 ./instalar.sh"
+    exit 1
+  fi
+  echo "AVISO: prosseguindo com nginx vulnerável (ACEITAR_NGINX_VULNERAVEL=1)."
+fi
+
+# ---- Backup de TUDO que a proxy altera + reversão automática -----------------
+# Qualquer falha daqui em diante devolve o servidor ao estado do backup.
+# Reverter depois, a qualquer momento:  sudo /var/backups/acesso-restrito/reverter.sh
+. ./acesso-restrito-backup.sh
+ar_caminhos_validos || exit 1
+ar_estado_original   # 1ª vez: fotografia do servidor antes da proxy (nunca apagada)
+BK="$(ar_backup antes-da-instalacao)"
+install -m 755 acesso-restrito-backup.sh reverter.sh esus-preparar.sh "$AR_BACKUPS/"
+ESUS_MEXIDO=""   # backup do e-SUS feito NESTA instalação (para reverter se algo falhar)
+echo "Backup em $BK"
+falhou() {
+  trap - ERR
+  echo "Falha na instalação (linha $1): revertendo para o backup..." >&2
+  if ar_restaurar "$BK"; then echo "Servidor devolvido ao estado anterior." >&2
+  else echo "ATENÇÃO: a reversão não validou no nginx. Veja: sudo $AR_BACKUPS/reverter.sh" >&2; fi
+  if [ -n "$ESUS_MEXIDO" ]; then
+    echo "Revertendo também o e-SUS..." >&2
+    ./esus-preparar.sh reverter "$(basename "$ESUS_MEXIDO")" >&2 || true
+  fi
+  ar_espelhar >&2
+  exit 1
+}
+trap 'falhou $LINENO' ERR
+ar_grava_estado   # caminhos desta instalação (a reversão sabe o que remover)
+
+mkdir -p "$CONF_DIR/ssl" "$WWW_DIR"
+# Reinstalação depois de "reverter.sh --remover": traz de volta as rotas extras e
+# as listas de zonas/bloqueios do administrador (RESTAURAR_DADOS=0 para não trazer)
+if [ -d "$AR_BACKUPS/dados-anteriores" ] && [ ! -e "$CONF_DIR/listas/zonas.conf" ] && [ "${RESTAURAR_DADOS:-1}" = 1 ]; then
+  cp -a "$AR_BACKUPS/dados-anteriores/." "$CONF_DIR/"
+  echo "Rotas extras e listas de zonas/bloqueios da instalação anterior restauradas."
+fi
+rm -rf "$CONF_DIR/sistemas"
+cp -r acesso-restrito/sistemas "$CONF_DIR/"
+cp acesso-restrito/*.conf "$CONF_DIR/"
+# zonas e bloqueios: as listas são do administrador; só cria se não existirem
+mkdir -p "$CONF_DIR/listas"; cp -n acesso-restrito/listas/*.conf "$CONF_DIR/listas/"
+chmod 600 "$CONF_DIR/listas/agentes.conf"   # tokens dos agentes das UBS (segredo)
+install -m 755 acesso-restrito/ouvinte.py acesso-restrito/redes-confiaveis.sh "$CONF_DIR/"
+# opções ligadas nesta instalação (o diagnóstico confere se cada uma está funcionando)
+{ for k in BLOQUEAR_ACESSO_DIRETO CONFINAR_NGINX ATUALIZACAO_AUTOMATICA OUVINTE OUVINTE_PORTA AGENTE_EXPIRA FIREWALL_RESTRITO FIREWALL_PROXY_RESTRITA PORTA_AGENTES IPS_GESTAO INSPECAO_PORTA; do
+    printf '%s=%q
+' "$k" "${!k:-}"; done; } > "$CONF_DIR/instalacao.env"
+printf 'FIREWALL_RESTRITO=%q\nPORTAS_PUBLICAS=%q\nIPS_GESTAO=%q\nFIREWALL_PROXY_RESTRITA=%q\nPORTA_AGENTES=%q\nOUVINTE=%q\n' \
+  "${FIREWALL_RESTRITO:-0}" "${PORTAS_PUBLICAS:-80,443}" "${IPS_GESTAO:-}" "${FIREWALL_PROXY_RESTRITA:-0}" "${PORTA_AGENTES:-8443}" "${OUVINTE:-0}" > "$CONF_DIR/redes-confiaveis.env"
+install -m 755 acesso-restrito-ferramenta.sh /usr/local/sbin/acesso-restrito
+install -m 755 acesso-restrito/letsencrypt.sh "$CONF_DIR/letsencrypt.sh"
+install -m 755 acesso-restrito/verificar-nginx.sh "$CONF_DIR/verificar-nginx.sh"
+# certificados: não sobrescreve os existentes (ex.: Let's Encrypt já emitido)
+cp -rn acesso-restrito/ssl/. "$CONF_DIR/ssl/" 2>/dev/null || true
+chmod 700 "$CONF_DIR/ssl"; find "$CONF_DIR/ssl" -name '*key*.pem' -exec chmod 600 {} +
+cp -r www/. "$WWW_DIR/"
+cp conf.d/acesso-restrito.conf "$CONFD/$CONF_NOME"
+
+# APENAS_DOMINIO: o servidor "pega-tudo" (default_server) só entra se nenhum
+# outro site do servidor já for o padrão das portas 80/443.
+outro_padrao="$( { nginx -T 2>/dev/null || true; } | awk -v ar="$CONF_DIR/" '
+  /^# configuration file / { f = $4; sub(/:$/, "", f); next }
+  /^[[:space:]]*listen[^;#]*default_server/ && index(f, ar) != 1 { print f }' | sort -u | paste -sd' ' -)"
+if [ -n "$outro_padrao" ] && grep -q default_server "$CONF_DIR/apenas-dominio.conf"; then
+  printf '# APENAS_DOMINIO desativado na instalação: o padrão das portas já é de outro site\n# (%s).\n' "$outro_padrao" > "$CONF_DIR/apenas-dominio.conf"
+  echo "AVISO: outro site já é o padrão das portas 80/443 ($outro_padrao)."
+  echo "       Acesso por IP/domínio desconhecido segue a regra dele, não a da proxy."
+fi
+
+nginx -t
+
+# ---- e-SUS deste servidor (ESUS_PREPARAR=auto|1|0) --------------------------
+# Antes de a proxy assumir as portas: desliga o SSL próprio do e-SUS e o tira da
+# 80/443, COM BACKUP (o primeiro é o "original"). auto = só se o e-SUS estiver aqui.
+# Reverter só o e-SUS: sudo $AR_BACKUPS/esus-preparar.sh reverter
+if [ "${ESUS_PREPARAR:-auto}" != 0 ]; then
+  esus_antes="$(cat "$AR_BACKUPS/esus/estado.env" 2>/dev/null || true)"
+  rc=0; ./esus-preparar.sh aplicar || rc=$?
+  case "$rc" in
+    0) esus_depois="$(cat "$AR_BACKUPS/esus/estado.env" 2>/dev/null || true)"
+       [ "$esus_depois" != "$esus_antes" ] && ESUS_MEXIDO="$(sed -n 's/^ULTIMO_BACKUP=//p' "$AR_BACKUPS/esus/estado.env")" ;;
+    3) if [ "${ESUS_PREPARAR:-auto}" = 1 ]; then echo "ERRO: ESUS_PREPARAR=1, mas o e-SUS não foi encontrado (ESUS_DIR)." >&2; falhou $LINENO; fi
+       echo "e-SUS não está neste servidor: nada a preparar." ;;
+    *) echo "ERRO: a preparação do e-SUS falhou (o e-SUS foi devolvido ao estado anterior)." >&2; falhou $LINENO ;;
+  esac
+fi
+
+systemctl reload nginx 2>/dev/null || nginx -s reload
+echo "OK: proxy instalada e nginx recarregado."
+
+# Bloqueia o acesso DIRETO às portas internas (ex.: e-SUS :8080). Sem isso,
+# quem acessa IP:8080 contorna a proxy. Desative com BLOQUEAR_ACESSO_DIRETO=0.
+if [ -f acesso-restrito/firewall.nft ] && [ "${BLOQUEAR_ACESSO_DIRETO:-1}" = 1 ]; then
+  command -v nft >/dev/null || { apt-get install -y -q nftables 2>/dev/null || dnf install -y nftables; }
+  cp acesso-restrito/firewall.nft "$CONF_DIR/firewall.nft"
+  install -m 644 acesso-restrito/acesso-restrito-firewall.service /etc/systemd/system/acesso-restrito-firewall.service
+  systemctl daemon-reload
+  systemctl enable acesso-restrito-firewall.service >/dev/null 2>&1
+  systemctl restart acesso-restrito-firewall.service
+  echo "Acesso direto de fora bloqueado nas portas internas: $(tr '\n' ' ' < acesso-restrito/portas-internas.conf)"
+elif [ -f acesso-restrito/firewall.nft ]; then
+  echo "AVISO: BLOQUEAR_ACESSO_DIRETO=0 — garanta por outro firewall que as portas internas"
+  echo "       ($(tr '\n' ' ' < acesso-restrito/portas-internas.conf)) não são acessíveis de fora, senão a proxy é contornada."
+fi
+
+# ---- Confinamento do processo (systemd) -------------------------------------
+# Limita o estrago se uma falha do nginx for explorada. Desative: CONFINAR_NGINX=0.
+DROPIN=/etc/systemd/system/nginx.service.d/acesso-restrito-confinamento.conf
+if command -v systemctl >/dev/null && systemctl cat nginx >/dev/null 2>&1; then
+  if [ "${CONFINAR_NGINX:-1}" = 1 ]; then
+    if ! cmp -s acesso-restrito/nginx-confinamento.conf "$DROPIN"; then
+      mkdir -p "$(dirname "$DROPIN")"
+      install -m 644 acesso-restrito/nginx-confinamento.conf "$DROPIN"
+      systemctl daemon-reload
+      if systemctl restart nginx && sleep 2 && systemctl is-active --quiet nginx; then
+        echo "Confinamento do nginx (systemd) ativo."
+      else
+        echo "AVISO: o nginx não subiu confinado; confinamento desfeito." >&2
+        rm -f "$DROPIN"; systemctl daemon-reload; systemctl restart nginx
+      fi
+    else echo "Confinamento do nginx (systemd) já ativo."; fi
+  elif [ -f "$DROPIN" ]; then
+    rm -f "$DROPIN"; systemctl daemon-reload; systemctl restart nginx
+    echo "Confinamento do nginx removido (CONFINAR_NGINX=0)."
+  fi
+fi
+
+# ---- Atualização automática do nginx --------------------------------------
+# Debian/Ubuntu: unattended-upgrades passa a instalar sozinho as versões novas
+# do repositório oficial nginx.org; depois da troca, pos-atualizacao.sh valida
+# a configuração e reinicia. Um timer diário confere as CVEs no nginx.org.
+APTCONF=/etc/apt/apt.conf.d/52acesso-restrito-nginx
+install -m 755 acesso-restrito/pos-atualizacao.sh "$CONF_DIR/pos-atualizacao.sh"
+if [ "${ATUALIZACAO_AUTOMATICA:-1}" = 1 ]; then
+  if command -v apt-get >/dev/null; then
+    dpkg -s unattended-upgrades >/dev/null 2>&1 || apt-get install -y -q unattended-upgrades >/dev/null       || echo "AVISO: não foi possível instalar o unattended-upgrades (sem internet?)." >&2
+    cat > "$APTCONF" <<EOF
+// GERADO por nginx-acesso-restrito-ip (ATUALIZACAO_AUTOMATICA=1)
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+Unattended-Upgrade::Origins-Pattern { "origin=nginx,codename=\${distro_codename},label=nginx"; };
+DPkg::Post-Invoke { "if [ -x $CONF_DIR/pos-atualizacao.sh ]; then $CONF_DIR/pos-atualizacao.sh || true; fi"; };
+EOF
+    politica="$(apt-cache policy nginx 2>/dev/null || true)"   # sem pipe: grep -q + pipefail = SIGPIPE
+    [[ "$politica" == *nginx.org/packages* ]] \
+      && echo "Atualização automática do nginx (nginx.org) ativa." \
+      || echo "AVISO: o nginx não vem do nginx.org; a atualização automática segue a da distribuição (use instalar-nginx-oficial.sh)."
+  elif command -v dnf >/dev/null; then
+    dnf install -y -q dnf-automatic >/dev/null && systemctl enable --now dnf-automatic-install.timer >/dev/null 2>&1 \
+      && echo "Atualização automática via dnf-automatic ativa (todos os pacotes)." \
+      || echo "AVISO: não foi possível ativar o dnf-automatic." >&2
+  fi
+  cat > /etc/systemd/system/acesso-restrito-verificar.service <<EOF
+[Unit]
+Description=Confere o nginx contra os avisos de segurança do nginx.org
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c '$CONF_DIR/verificar-nginx.sh || logger -p user.warning -t nginx-acesso-restrito "nginx com vulnerabilidade conhecida: rode $CONF_DIR/verificar-nginx.sh"'
+ExecStart=-/usr/local/sbin/acesso-restrito diagnostico --registrar
+EOF
+  cat > /etc/systemd/system/acesso-restrito-verificar.timer <<EOF
+[Unit]
+Description=Verificação diária do nginx (nginx-acesso-restrito-ip)
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+[Install]
+WantedBy=timers.target
+EOF
+  systemctl daemon-reload; systemctl enable --now acesso-restrito-verificar.timer >/dev/null 2>&1
+else
+  rm -f "$APTCONF"
+  systemctl disable --now acesso-restrito-verificar.timer >/dev/null 2>&1 || true
+  echo "Atualização automática desativada (ATUALIZACAO_AUTOMATICA=0): atualize o nginx manualmente."
+fi
+
+# ---- Ouvinte dos agentes das UBS (OUVINTE=1) --------------------------------
+OUV=/etc/systemd/system/acesso-restrito-ouvinte.service
+if [ "${OUVINTE:-0}" = 1 ]; then
+  command -v python3 >/dev/null || { apt-get install -y -q python3 >/dev/null 2>&1 || dnf install -y -q python3 >/dev/null 2>&1; }
+  cat > "$OUV" <<EOF
+[Unit]
+Description=Ouvinte dos agentes das UBS (nginx-acesso-restrito-ip)
+After=network.target nginx.service
+[Service]
+Environment=CONF_DIR=$CONF_DIR OUVINTE_PORTA=${OUVINTE_PORTA:-18090} AGENTE_EXPIRA=${AGENTE_EXPIRA:-1800}
+ExecStart=/usr/bin/python3 $CONF_DIR/ouvinte.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+# sem PrivateTmp e com a pasta pessoal só para leitura: o "nginx -t" que o ouvinte roda
+# precisa enxergar os certificados onde o .env aponta (podem estar em /tmp ou /home)
+ProtectHome=read-only
+ProtectSystem=full
+ReadWritePaths=$CONF_DIR/listas /var/log/nginx /var/cache/nginx /run
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload; systemctl enable acesso-restrito-ouvinte.service >/dev/null 2>&1; systemctl restart acesso-restrito-ouvinte.service
+  echo "Ouvinte dos agentes das UBS ativo (127.0.0.1:${OUVINTE_PORTA:-18090}; expira em ${AGENTE_EXPIRA:-1800}s). Cadastre: sudo acesso-restrito agente novo <UNIDADE>"
+elif [ -f "$OUV" ]; then
+  systemctl disable --now acesso-restrito-ouvinte.service >/dev/null 2>&1; rm -f "$OUV"; systemctl daemon-reload
+fi
+
+# ---- Firewall restrito às redes confiáveis (FIREWALL_RESTRITO=1) ---------------
+REM=/etc/systemd/system/acesso-restrito-redes.service
+if [ "${FIREWALL_RESTRITO:-0}" = 1 ]; then
+  if "$CONF_DIR/redes-confiaveis.sh" aplicar; then    # com salvaguardas (recusa trancar você fora)
+    printf '[Unit]
+Description=Firewall restrito as redes confiaveis (nginx-acesso-restrito-ip)
+After=network.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=%s/redes-confiaveis.sh aplicar --automatico
+[Install]
+WantedBy=multi-user.target
+' "$CONF_DIR" > "$REM"
+    systemctl daemon-reload; systemctl enable acesso-restrito-redes.service >/dev/null 2>&1
+  else
+    echo "AVISO: o firewall NÃO foi restringido (veja a mensagem acima). O resto da instalação segue normal."
+  fi
+elif [ -f "$REM" ] || nft list table inet ar_redes >/dev/null 2>&1; then
+  systemctl disable acesso-restrito-redes.service >/dev/null 2>&1; rm -f "$REM"; systemctl daemon-reload
+  nft delete table inet ar_redes 2>/dev/null || true; echo "Firewall restrito desligado (FIREWALL_RESTRITO=0)."
+fi
+
+grep -h "server_name" "$CONF_DIR"/sistemas/*.conf | sort -u | sed 's/^ */  /'
+
+ar_espelhar   # segunda cópia dos backups, fora de /var/backups
+trap - ERR    # instalação concluída: daqui em diante nada é revertido
+
+# ---- Certificado Let's Encrypt: emite sozinho enquanto o atual for o PROVISÓRIO ----
+. acesso-restrito/letsencrypt.conf 2>/dev/null || true
+provisorio=0
+IFS=, read -r -a doms_le <<< "${DOMINIOS:-}"
+for d in "${doms_le[@]}"; do
+  c="${SSL_DIR:-$CONF_DIR/ssl}/$d/fullchain.pem"; [ -f "$c" ] || continue
+  e="$(openssl x509 -noout -issuer -nameopt RFC2253 -in "$c" 2>/dev/null | cut -d= -f2-)"
+  s="$(openssl x509 -noout -subject -nameopt RFC2253 -in "$c" 2>/dev/null | cut -d= -f2-)"
+  [ -n "$e" ] && [ "$e" = "$s" ] && provisorio=1
+done
+if [ "$provisorio" = 1 ]; then
+  echo; echo "Emitindo o certificado HTTPS (Let's Encrypt)..."
+  if "$CONF_DIR/letsencrypt.sh"; then echo "OK: certificado emitido; a renovação é automática."
+  else
+    echo "ATENÇÃO: o certificado HTTPS ainda não foi emitido. A proteção segue no ar com um certificado provisório"
+    echo "  (o navegador mostra 'não seguro'). Confira: 1) o domínio aponta para o IP público deste servidor;"
+    echo "  2) a porta 80 está aberta para a internet. Depois rode: sudo $CONF_DIR/letsencrypt.sh"
+  fi
+fi
+
+# ---- Autodiagnóstico: tudo o que foi instalado consegue rodar? -----------------
+echo; /usr/local/sbin/acesso-restrito diagnostico --registrar ||   echo "ATENÇÃO: o diagnóstico encontrou problema(s) acima. Corrija e rode: sudo acesso-restrito diagnostico"

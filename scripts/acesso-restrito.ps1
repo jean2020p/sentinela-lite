@@ -1,0 +1,299 @@
+# acesso-restrito - zonas de seguranca e bloqueio de IPs da proxy (Windows).
+# Uso (na pasta do nginx; pede elevacao sozinho):
+#   .\acesso-restrito.ps1                                  menu interativo
+#   .\acesso-restrito.ps1 consultar <IP>                   bloqueado? zona? acessa quais sistemas?
+#   .\acesso-restrito.ps1 liberar  <IP|faixa> <ZONA> [comentario]
+#   .\acesso-restrito.ps1 bloquear <IP|faixa> [motivo]
+#   .\acesso-restrito.ps1 remover  <IP|faixa>
+#   .\acesso-restrito.ps1 listar
+#   .\acesso-restrito.ps1 agente novo|listar|revogar|desvincular [UNIDADE]   (OUVINTE=1)
+#   .\acesso-restrito.ps1 diagnostico      confere se tudo consegue rodar (tambem diario)
+# Cada alteracao: guarda as listas anteriores em listas\historico\, roda
+# "nginx -t" e recarrega; se falhar, volta as listas. Registro em listas\alteracoes.log.
+param([string]$Acao = '', [string]$Ip = '', [string]$Arg3 = '', [Parameter(ValueFromRemainingArguments = $true)][string[]]$Resto = @())
+$ErrorActionPreference = 'Stop'
+$Pasta = $PSScriptRoot
+. (Join-Path $Pasta 'acesso-restrito-backup.ps1')
+$cfg = Join-Path $Pasta 'conf\acesso-restrito'
+$L = Join-Path $cfg 'listas'; $ZON = Join-Path $L 'zonas.conf'; $BLQ = Join-Path $L 'bloqueados.conf'; $LOG = Join-Path $L 'alteracoes.log'
+$utf8 = New-Object Text.UTF8Encoding($false)
+
+$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $admin) {
+    $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-NoExit', '-File', "`"$PSCommandPath`"") + @($Acao, $Ip, $Arg3) + $Resto | Where-Object { $_ -ne '' }
+    Start-Process powershell.exe -Verb RunAs -ArgumentList $a; exit 0
+}
+if (-not ((Test-Path $ZON) -and (Test-Path $BLQ))) { Write-Host "Listas nao encontradas em $L. A proxy esta instalada?"; exit 1 }
+
+# ---- IPs ---------------------------------------------------------------------------
+function Get-Rede([string]$t) {   # @(IPAddress, prefixo) ou $null
+    $p = $t.Split('/'); $a = $null
+    if (-not [Net.IPAddress]::TryParse($p[0], [ref]$a)) { return $null }
+    if ($p[0] -notmatch '[.:]') { return $null }
+    $max = $(if ($a.AddressFamily -eq 'InterNetworkV6') { 128 } else { 32 })
+    $n = $max
+    if ($p.Count -eq 2) { if ($p[1] -notmatch '^\d{1,3}$' -or [int]$p[1] -gt $max) { return $null }; $n = [int]$p[1] }
+    if ($p.Count -gt 2) { return $null }
+    return @($a, $n)
+}
+function Test-Contem([string]$rede, [string]$ip) {
+    $r = Get-Rede $rede; $i = Get-Rede $ip
+    if (-not $r -or -not $i -or $r[0].AddressFamily -ne $i[0].AddressFamily) { return $false }
+    $rb = $r[0].GetAddressBytes(); $ib = $i[0].GetAddressBytes(); $n = $r[1]
+    for ($k = 0; $k -lt $rb.Length; $k++) {
+        $bits = [Math]::Max(0, [Math]::Min(8, $n - 8 * $k))
+        $m = [byte]((0xFF -shl (8 - $bits)) -band 0xFF)
+        if (($rb[$k] -band $m) -ne ($ib[$k] -band $m)) { return $false }
+    }
+    return $true
+}
+function Test-IpValido([string]$t) {
+    $r = Get-Rede $t
+    if (-not $r) { Write-Host "ERRO: IP ou faixa invalida: '$t' (ex.: 200.10.20.30 ou 200.10.20.0/24)"; return $false }
+    if ($r[1] -eq 0) { Write-Host 'ERRO: faixa /0 (a internet inteira) nao e permitida'; return $false }
+    # a proxy usa 127.0.0.1 (e ::1) por dentro: entrada que os inclua quebraria a proxy.
+    # Outros 127.x (ex.: 127.0.0.2) nao sao usados e podem ser cadastrados (os testes usam).
+    if ((Test-Contem $t '127.0.0.1') -or (Test-Contem $t '::1')) { Write-Host "ERRO: $t inclui o proprio servidor (a proxy usa 127.0.0.1 internamente)"; return $false }
+    return $true
+}
+function Get-Entradas([string]$arq) {   # objetos {Rede, Valor, Comentario}
+    foreach ($l in [IO.File]::ReadAllLines($arq, $utf8)) {
+        if ($l -match '^\s*([0-9A-Fa-f:./]{2,})\s+([A-Za-z0-9_]+)\s*;\s*(?:#\s*(.*))?$') {
+            [pscustomobject]@{ Rede = $Matches[1]; Valor = $Matches[2]; Comentario = $Matches[3] }
+        }
+    }
+}
+function Get-SemIp([string]$arq, [string]$ip) {
+    @([IO.File]::ReadAllLines($arq, $utf8) | Where-Object { -not ($_ -match '^\s*(\S+)\s' -and $Matches[1] -ieq $ip) })
+}
+function Get-Limpo([string]$t) { $t = ($t -replace '[\x00-\x1F;{}]', ''); if ($t.Length -gt 120) { $t = $t.Substring(0, 120) }; return $t }
+$quem = $env:USERNAME
+
+function Invoke-Aplicar([string]$acao, [string]$ip, [string[]]$zonas, [string[]]$bloq, [string]$motivo) {
+    $h = Join-Path $L ('historico\' + (Get-Date -Format 'yyyyMMdd-HHmmss') + "-$acao")
+    New-Item -ItemType Directory -Force $h | Out-Null; Copy-Item $ZON, $BLQ $h
+    [IO.File]::WriteAllText($ZON, (($zonas -join "`n") + "`n"), $utf8)
+    [IO.File]::WriteAllText($BLQ, (($bloq -join "`n") + "`n"), $utf8)
+    if (-not (Update-ArNginx $Pasta)) {
+        Copy-Item (Join-Path $h 'zonas.conf') $ZON -Force; Copy-Item (Join-Path $h 'bloqueados.conf') $BLQ -Force
+        Write-Host 'ERRO: o nginx recusou a alteracao; listas restauradas.'; return
+    }
+    Start-Sleep 1   # o reload e assincrono: espera os processos novos assumirem
+    Add-Content -Path $LOG -Encoding UTF8 -Value ("{0}`t{1}`t{2}`t{3}`t{4}" -f (Get-Date -Format 'dd/MM/yyyy HH:mm:ss'), $quem, $acao, $ip, $motivo)
+    @(Get-ChildItem (Join-Path $L 'historico') -Directory | Sort-Object Name -Descending) | Select-Object -Skip 50 | Remove-Item -Recurse -Force
+    $rc = Join-Path $Pasta 'redes-confiaveis.ps1'   # FIREWALL_RESTRITO=1: as zonas tambem sao redes confiaveis
+    if (Test-Path $rc) { & powershell -NoProfile -ExecutionPolicy Bypass -File $rc aplicar -Automatico | Out-Null }
+    Write-Host "OK: $acao $ip aplicado e nginx recarregado. (anterior em $h)"
+}
+
+function Invoke-Liberar([string]$ip, [string]$zona, [string]$com) {
+    if (-not (Test-IpValido $ip)) { return }
+    $zona = $zona.ToUpper()
+    if ($zona -cnotmatch '^[A-Z][A-Z0-9_]{1,30}$') { Write-Host "ERRO: nome de zona invalido: '$zona' (ex.: UBS_CENTRO)"; return }
+    $com = Get-Limpo $com; if (-not $com) { $com = 'sem comentario' }
+    $z = Get-SemIp $ZON $ip
+    $z += ('{0,-22} {1};   # {2} {3}: {4}' -f $ip, $zona, (Get-Date -Format 'dd/MM/yyyy'), $quem, $com)
+    foreach ($b in Get-Entradas $BLQ) { if (Test-Contem $b.Rede $ip.Split('/')[0]) { Write-Host "AVISO: $ip tambem esta BLOQUEADO ($($b.Rede)); o bloqueio vence a zona." } }
+    Invoke-Aplicar 'liberar' $ip $z ([IO.File]::ReadAllLines($BLQ, $utf8)) "$zona $com"
+}
+function Invoke-Bloquear([string]$ip, [string]$com) {
+    if (-not (Test-IpValido $ip)) { return }
+    foreach ($r in Get-Entradas (Join-Path $cfg 'ips-liberados.conf')) { if (Test-Contem $r.Rede $ip.Split('/')[0]) { Write-Host "AVISO: $ip esta na rede interna ($($r.Rede)): o bloqueio vale mesmo assim." } }
+    $com = Get-Limpo $com; if (-not $com) { $com = 'sem motivo' }
+    $b = Get-SemIp $BLQ $ip
+    $b += ('{0,-22} 1;   # {1} {2}: {3}' -f $ip, (Get-Date -Format 'dd/MM/yyyy'), $quem, $com)
+    Invoke-Aplicar 'bloquear' $ip ([IO.File]::ReadAllLines($ZON, $utf8)) $b $com
+}
+function Invoke-Remover([string]$ip) {
+    if (-not (Test-IpValido $ip)) { return }
+    $existe = @(Get-Entradas $ZON) + @(Get-Entradas $BLQ) | Where-Object { $_.Rede -ieq $ip }
+    if (-not $existe) { Write-Host "ERRO: $ip nao esta cadastrado (nem em zona, nem bloqueado)."; return }
+    Invoke-Aplicar 'remover' $ip (Get-SemIp $ZON $ip) (Get-SemIp $BLQ $ip) ''
+}
+function Show-Consulta([string]$ip) {
+    if ($ip -match '/' -or -not (Get-Rede $ip)) { Write-Host "ERRO: informe um IP (sem /faixa): '$ip'"; return }
+    $bloq = @(Get-Entradas $BLQ | Where-Object { Test-Contem $_.Rede $ip }) | Select-Object -First 1
+    $zona = @(Get-Entradas $ZON | Where-Object { Test-Contem $_.Rede $ip } | Sort-Object { (Get-Rede $_.Rede)[1] } -Descending) | Select-Object -First 1
+    $int = @(Get-Entradas (Join-Path $cfg 'ips-liberados.conf') | Where-Object { Test-Contem $_.Rede $ip }) | Select-Object -First 1
+    Write-Host "IP $ip"
+    Write-Host ("  bloqueado:     " + $(if ($bloq) { "SIM ($($bloq.Rede): $($bloq.Comentario))" } else { 'nao' }))
+    Write-Host ("  zona:          " + $(if ($zona) { $zona.Valor } else { 'nenhuma' }))
+    Write-Host ("  rede interna:  " + $(if ($int) { "sim ($($int.Rede))" } else { 'nao' }))
+    Write-Host '  acesso aos sistemas:'
+    foreach ($f in Get-ChildItem (Join-Path $cfg 'sistemas\*.conf')) {
+        $txt = [IO.File]::ReadAllText($f.FullName, $utf8)
+        $dom = $(if ($txt -match 'server_name ([^_;][^;]*);') { $Matches[1] } else { $f.BaseName })
+        $z = $(if ($txt -match '(?m)^# ar-zonas: (\S+)') { $Matches[1] } else { 'livre' })
+        if ($bloq) { $ok = 'NEGADO (bloqueado)' }
+        elseif ($z -eq 'livre') { $ok = 'PERMITIDO (acesso livre)' }
+        elseif ($int) { $ok = 'PERMITIDO (rede interna)' }
+        elseif ($zona -and ($z -eq 'TODAS' -or (",$z," -like "*,$($zona.Valor),*"))) { $ok = "PERMITIDO (zona $($zona.Valor))" }
+        else { $ok = "NEGADO (fora das zonas $z)" }
+        Write-Host ('    {0,-40} {1}' -f $dom, $ok)
+    }
+}
+function Show-Lista {
+    Write-Host "ZONAS ($ZON):"
+    $z = @(Get-Entradas $ZON); if (-not $z) { Write-Host '  (nenhuma)' }
+    foreach ($e in ($z | Sort-Object Valor, Rede)) { Write-Host ('  {0,-14} {1,-22} {2}' -f $e.Valor, $e.Rede, $e.Comentario) }
+    Write-Host "BLOQUEADOS ($BLQ):"
+    $b = @(Get-Entradas $BLQ); if (-not $b) { Write-Host '  (nenhum)' }
+    foreach ($e in $b) { Write-Host ('  {0,-22} {1}' -f $e.Rede, $e.Comentario) }
+    Write-Host 'SISTEMAS:'
+    foreach ($f in Get-ChildItem (Join-Path $cfg 'sistemas\*.conf')) {
+        $txt = [IO.File]::ReadAllText($f.FullName, $utf8)
+        $dom = $(if ($txt -match 'server_name ([^_;][^;]*);') { $Matches[1] } else { $f.BaseName })
+        $zz = $(if ($txt -match '(?m)^# ar-zonas: (\S+)') { $Matches[1] } else { 'livre' })
+        Write-Host ('  {0,-40} zonas: {1}' -f $dom, $zz)
+    }
+    Write-Host '  (zonas exigidas por sistema: <SISTEMA>_ZONAS no proxy\.env; vazio = livre)'
+}
+# ---- agentes das UBS (OUVINTE=1) -------------------------------------------------------
+$AGT = Join-Path $L 'agentes.conf'; $ESTA = Join-Path $L 'agentes-estado.json'; $VINC = Join-Path $L 'agentes-maquinas.json'
+$DINA = Join-Path $L 'zonas-dinamicas.conf'; $LOGA = Join-Path $L 'agentes.log'
+function Get-JsonHash([string]$arq) { $h = @{}; if (Test-Path $arq) { try { $o = [IO.File]::ReadAllText($arq, $utf8) | ConvertFrom-Json; foreach ($p in $o.PSObject.Properties) { $h[$p.Name] = $p.Value } } catch { } }; return $h }
+function Get-Dominio { foreach ($f in Get-ChildItem (Join-Path $cfg 'sistemas\*.conf')) { $t = [IO.File]::ReadAllText($f.FullName, $utf8); if ($t -match 'server_name ([^_;][^;]*);') { return $Matches[1] } }; return 'seu-dominio' }
+function Invoke-Agente([string]$sub, [string]$un) {
+    if (-not (Test-Path $AGT)) { Write-Host "Lista de agentes nao encontrada ($AGT). OUVINTE=1 esta ativo?"; return }
+    $un = $un.ToUpper()
+    switch ($sub) {
+        'novo' {
+            if ($un -cnotmatch '^[A-Z][A-Z0-9_]{1,30}$') { Write-Host "ERRO: nome de unidade invalido: '$un' (ex.: UBS_CENTRO)"; return }
+            if (Select-String -Path $AGT -Pattern "^\s*$un\s" -Quiet) { Write-Host "ERRO: a unidade $un ja tem token (revogue antes)"; return }
+            $b = New-Object byte[] 32; (New-Object Security.Cryptography.RNGCryptoServiceProvider).GetBytes($b); $tok = -join ($b | ForEach-Object { $_.ToString('x2') })
+            [IO.File]::AppendAllText($AGT, ('{0,-14} {1}   # criado em {2} por {3}' -f $un, $tok, (Get-Date -Format 'dd/MM/yyyy HH:mm'), $quem) + "`n", $utf8)
+            & icacls $AGT /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' | Out-Null   # token e segredo
+            Add-Content -Path $LOG -Encoding UTF8 -Value ("{0}`t{1}`tagente-novo`t{2}`t" -f (Get-Date -Format 'dd/MM/yyyy HH:mm:ss'), $quem, $un)
+            $d = Get-Dominio
+            # proxy fechada no firewall: o sinal vai pela porta dos agentes (a 443 esta fechada para a UBS ate o 1o sinal)
+            $ea = Join-Path $Pasta 'proxy\.env'; $ev = @{}
+            if (Test-Path $ea) { foreach ($l in [IO.File]::ReadAllLines($ea, $utf8)) { if ($l -match '^\s*(FIREWALL_PROXY_RESTRITA|PORTA_AGENTES)\s*=(.*)$') { $ev[$Matches[1]] = $Matches[2].Trim().Trim('"') } } }
+            if ($ev['FIREWALL_PROXY_RESTRITA'] -eq '1') { $d += ':' + $(if ($ev['PORTA_AGENTES'] -match '^\d{2,5}$') { $ev['PORTA_AGENTES'] } else { '8443' }) }
+            Write-Host "Agente criado para a unidade $un. Guarde o token (so aparece agora):"; Write-Host ''; Write-Host "  $tok"; Write-Host ''
+            Write-Host 'Instalar na maquina da UBS:'
+            Write-Host "  Windows:  sentinela-lite-agente_setup_v1.0.0_Windows.exe /VERYSILENT /SERVIDOR=https://$d /UNIDADE=$un /TOKEN=$tok"
+            Write-Host "  Linux:    sudo ./instalar-agente.sh https://$d $un $tok"
+            Write-Host "Para o sistema aceitar a unidade: <SISTEMA>_ZONAS=TODAS (ou incluir $un) no proxy\.env."
+        }
+        'listar' {
+            $e = Get-JsonHash $ESTA; $v = Get-JsonHash $VINC
+            $uns = @([IO.File]::ReadAllLines($AGT, $utf8) | Where-Object { $_ -match '^\s*([A-Z][A-Z0-9_]{1,30})\s+[0-9a-f]{64}' } | ForEach-Object { ($_ -split '\s+')[0] })
+            if (-not $uns) { Write-Host '  (nenhum agente cadastrado)' }
+            foreach ($u in $uns) {
+                $x = $v[$u]; $maq = $(if ($x -is [string]) { "maquina $($x.Substring(0,12))" } elseif ($x) { "maquina $(([string]$x.maquina).Substring(0,12)), $($x.nome), placa $($x.placa)" } else { 'sem maquina vinculada' })
+                if ($e[$u]) { $idade = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - [int64]$e[$u].ultimo; Write-Host ('  {0,-16} ATIVO    {1,-22} ultimo sinal ha {2} min  ({3})' -f $u, $e[$u].ip, [int]($idade / 60), $maq) }
+                else { Write-Host ('  {0,-16} inativo  (sem sinal valido)  ({1})' -f $u, $maq) }
+            }
+        }
+        { $_ -in 'revogar', 'desvincular' } {
+            if (-not (Select-String -Path $AGT -Pattern "^\s*$un\s" -Quiet)) { Write-Host "ERRO: unidade $un nao cadastrada"; return }
+            $v = Get-JsonHash $VINC; $v.Remove($un); [IO.File]::WriteAllText($VINC, (ConvertTo-Json $v -Compress -Depth 3), $utf8)
+            if ($sub -eq 'desvincular') {
+                Add-Content -Path $LOGA -Encoding UTF8 -Value ("{0}`tDESVINCULADO`t{1}`tpor {2}" -f (Get-Date -Format 'dd/MM/yyyy HH:mm:ss'), $un, $quem)
+                Write-Host "OK: $un desvinculada; o proximo sinal valido vincula a maquina nova."; return
+            }
+            [IO.File]::WriteAllLines($AGT, @([IO.File]::ReadAllLines($AGT, $utf8) | Where-Object { $_ -notmatch "^\s*$un\s" }), $utf8)
+            $e = Get-JsonHash $ESTA; $e.Remove($un); [IO.File]::WriteAllText($ESTA, (ConvertTo-Json $e -Compress -Depth 3), $utf8)
+            if (Test-Path $DINA) { [IO.File]::WriteAllLines($DINA, @([IO.File]::ReadAllLines($DINA, $utf8) | Where-Object { $_ -notmatch "\s$un;" }), $utf8) }
+            Update-ArNginx $Pasta | Out-Null
+            $rc = Join-Path $Pasta 'redes-confiaveis.ps1'; if (Test-Path $rc) { & powershell -NoProfile -ExecutionPolicy Bypass -File $rc aplicar -Automatico | Out-Null }
+            Add-Content -Path $LOGA -Encoding UTF8 -Value ("{0}`tREVOGADO`t{1}`tpor {2}" -f (Get-Date -Format 'dd/MM/yyyy HH:mm:ss'), $un, $quem)
+            Write-Host "OK: agente $un revogado; o IP dele saiu da lista e o nginx foi recarregado."
+        }
+        default { Write-Host 'use: agente novo <UNIDADE> | agente listar | agente revogar <UNIDADE> | agente desvincular <UNIDADE>' }
+    }
+}
+
+# ---- autodiagnostico da maquina principal (Windows) --------------------------------------
+function Show-Diagnostico([switch]$SemSair) {
+    $res = New-Object System.Collections.Generic.List[string]; $script:dErros = 0; $script:dAvisos = 0
+    function Add-Resultado([string]$n, [string]$m) { $res.Add("[$n] $m"); Write-Host "[$n] $m"; if ($n -eq 'ERRO') { $script:dErros++ }; if ($n -eq 'AVISO') { $script:dAvisos++ } }
+    $env_ = @{}; $ea = Join-Path $Pasta 'proxy\.env'
+    if (Test-Path $ea) { foreach ($l in [IO.File]::ReadAllLines($ea, $utf8)) { if ($l -match '^\s*([A-Z_][A-Z0-9_]*)\s*=(.*)$') { $env_[$Matches[1]] = $Matches[2].Trim().Trim('"') } } }
+    Write-Host "== Diagnostico da maquina principal ($(Get-Date -Format 'dd/MM/yyyy HH:mm:ss')) =="
+    $t = Invoke-ArNginx $Pasta @('-t'); if ($t[0] -eq 0) { Add-Resultado 'OK' 'configuracao do nginx valida' } else { Add-Resultado 'ERRO' "nginx -t FALHOU: $(($t[1] -split "`n" | Select-String 'emerg' | Select-Object -First 1))" }
+    $s = Get-CimInstance Win32_Service | Where-Object { $_.Name -eq 'nginx-acesso-restrito' }
+    if ($s -and $s.State -eq 'Running') { Add-Resultado 'OK' "servico nginx-acesso-restrito em execucao (conta $($s.StartName))" } else { Add-Resultado 'ERRO' 'servico nginx-acesso-restrito PARADO ou ausente' }
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Pasta 'verificar-nginx.ps1') -Nginx (Join-Path $Pasta 'nginx.exe') | Out-Null
+    if ($LASTEXITCODE -eq 0) { Add-Resultado 'OK' 'nginx sem vulnerabilidades conhecidas' } else { Add-Resultado 'ERRO' 'nginx com vulnerabilidade conhecida: .\atualizar-nginx.ps1' }
+    foreach ($f in Get-ChildItem (Join-Path $cfg 'sistemas\*.conf')) {
+        $txt = [IO.File]::ReadAllText($f.FullName, $utf8)
+        $dom = $(if ($txt -match 'server_name ([^_;][^;]*);') { $Matches[1] } else { $f.BaseName })
+        if ($txt -match '(?m)^\s*ssl_certificate\s+([^;]+);') {
+            $cp = $Matches[1].Trim(); if (-not [IO.Path]::IsPathRooted($cp)) { $cp = [IO.Path]::GetFullPath((Join-Path (Join-Path $Pasta 'conf') $cp)) }
+            try { $c = New-Object Security.Cryptography.X509Certificates.X509Certificate2($cp); $dias = [int]($c.NotAfter - (Get-Date)).TotalDays
+                if ($c.Issuer -eq $c.Subject) { Add-Resultado 'ERRO' "certificado de $dom e PROVISORIO (o navegador mostra 'nao seguro'): use o menu Iniciar > Sentinela Lite > Emitir certificado HTTPS (o dominio precisa apontar para este servidor e a porta 80 estar aberta)" }
+                elseif ($dias -lt 15) { Add-Resultado 'ERRO' "certificado de $dom vence em $dias dia(s)" } elseif ($dias -lt 30) { Add-Resultado 'AVISO' "certificado de $dom vence em $dias dias" } else { Add-Resultado 'OK' "certificado de $dom valido por $dias dias" } }
+            catch { Add-Resultado 'ERRO' "certificado de $dom ilegivel ($cp)" }
+        }
+        $up = @([regex]::Matches($txt, 'proxy_pass (https?://[^;]+);') | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -notmatch '127\.0\.0\.1:18089' }) | Select-Object -First 1
+        if ($up) { try { $null = Invoke-WebRequest -UseBasicParsing "$up/" -TimeoutSec 10; Add-Resultado 'OK' "sistema de $dom responde ($up)" } catch { if ($_.Exception.Response) { Add-Resultado 'OK' "sistema de $dom responde ($up)" } else { Add-Resultado 'ERRO' "sistema de $dom NAO responde em $up (servico parado?)" } } }
+    }
+    $perfis = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue | ForEach-Object { switch ($_.NetworkCategory.ToString()) { 'DomainAuthenticated' { 'Domain' } 'Private' { 'Private' } default { 'Public' } } } | Sort-Object -Unique)
+    $off = @($perfis | Where-Object { -not (Get-NetFirewallProfile -Profile $_).Enabled })
+    if ($off) { Add-Resultado 'ERRO' "Firewall do Windows DESLIGADO na rede em uso ($($off -join ', ')): as protecoes de porta nao valem" } else { Add-Resultado 'OK' 'Firewall do Windows ligado na rede em uso' }
+    if (Get-NetFirewallRule -DisplayName 'nginx-acesso-restrito-ip: bloqueia acesso direto*' -ErrorAction SilentlyContinue) { Add-Resultado 'OK' 'porta interna do sistema fechada para fora' } else { Add-Resultado 'AVISO' 'regra que fecha a porta interna ausente (.\proteger-portas.ps1)' }
+    if ($s -and $s.StartName -match 'LocalService') {
+        if (Get-ScheduledTask -TaskName 'nginx-acesso-restrito-recarregar' -ErrorAction SilentlyContinue) { Add-Resultado 'OK' 'recarga graciosa disponivel (tarefa LocalService)' } else { Add-Resultado 'AVISO' 'tarefa de recarga graciosa ausente: mudancas vao reiniciar o servico' }
+    }
+    if ($env_['OUVINTE'] -eq '1') {
+        $p = $(if ($env_['OUVINTE_PORTA']) { $env_['OUVINTE_PORTA'] } else { '18090' })
+        $so = Get-Service 'nginx-acesso-restrito-ouvinte' -ErrorAction SilentlyContinue
+        $vivo = $false; try { Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$p/__ar/sinal" -TimeoutSec 5 | Out-Null } catch { if ($_.Exception.Response) { $vivo = $true } }
+        if ($so -and $so.Status -eq 'Running' -and $vivo) { Add-Resultado 'OK' "ouvinte dos agentes em execucao (127.0.0.1:$p)" } else { Add-Resultado 'ERRO' 'ouvinte dos agentes PARADO ou sem resposta (servico nginx-acesso-restrito-ouvinte)' }
+    }
+    if ($env_['FIREWALL_RESTRITO'] -eq '1') {
+        if (Get-NetFirewallRule -DisplayName 'nginx-acesso-restrito-ip: redes nao confiaveis*' -ErrorAction SilentlyContinue) { Add-Resultado 'OK' 'firewall restrito as redes confiaveis ativo' } else { Add-Resultado 'ERRO' 'firewall restrito NAO esta ativo (.\redes-confiaveis.ps1 aplicar)' }
+    }
+    $w = (& w32tm /query /source 2>$null | Out-String).Trim(); $wOk = $LASTEXITCODE -eq 0
+    $st = Get-Service W32Time -ErrorAction SilentlyContinue
+    if (-not $st -or $st.Status -ne 'Running') { $wOk = $false; $w = 'servico Horario do Windows (W32Time) parado' }
+    if (-not $wOk -or $w -match 'Local CMOS Clock|Free-running|Rel.gio CMOS' -or -not $w) { Add-Resultado $(if ($env_['OUVINTE'] -eq '1') { 'ERRO' } else { 'AVISO' }) "relogio sem sincronizacao de rede ($w): os sinais dos agentes podem ser recusados (w32tm /resync)" } else { Add-Resultado 'OK' "relogio sincronizado (fonte: $w)" }
+    try { $det = @(Get-MpThreatDetection -ErrorAction Stop | Where-Object { ($_.Resources -join ' ') -match 'nginx-acesso-restrito' })
+        if ($det) { Add-Resultado 'ERRO' "o antivirus (Defender) detectou/bloqueou arquivos da proxy ($($det.Count) ocorrencia(s))" } else { Add-Resultado 'OK' 'antivirus (Defender): nenhuma deteccao nos arquivos da proxy' } }
+    catch { Add-Resultado 'AVISO' 'antivirus: nao foi possivel consultar o Defender (outro antivirus?): confira se ele nao bloqueia nginx.exe/PowerShell' }
+    $pol = Get-ExecutionPolicy -List | Where-Object { $_.Scope -in 'MachinePolicy', 'UserPolicy' -and $_.ExecutionPolicy -in 'AllSigned', 'RemoteSigned', 'Restricted' }
+    if ($pol) { Add-Resultado 'ERRO' "politica de execucao imposta por GPO ($($pol.Scope): $($pol.ExecutionPolicy)): os scripts da proxy podem ser bloqueados" } else { Add-Resultado 'OK' 'politica de execucao: nenhuma GPO bloqueando os scripts' }
+    $livre = [int]((Get-PSDrive ($Pasta.Substring(0, 1))).Free / 1MB)
+    if ($livre -ge 500) { Add-Resultado 'OK' "espaco livre no disco: $livre MB" } else { Add-Resultado 'AVISO' "pouco espaco livre no disco: $livre MB" }
+    $resumo = "Diagnostico: $($script:dErros) erro(s), $($script:dAvisos) aviso(s)."; Write-Host "== $resumo"
+    try { [IO.File]::WriteAllText((Join-Path $Pasta 'logs\diagnostico.txt'), "== $(Get-Date -Format 'dd/MM/yyyy HH:mm:ss')`r`n" + ($res -join "`r`n") + "`r`n== $resumo`r`n", $utf8) } catch { }
+    try { if (-not [Diagnostics.EventLog]::SourceExists('nginx-acesso-restrito')) { New-EventLog -LogName Application -Source 'nginx-acesso-restrito' }
+          Write-EventLog -LogName Application -Source 'nginx-acesso-restrito' -EventId 1010 -EntryType $(if ($script:dErros) { 'Error' } elseif ($script:dAvisos) { 'Warning' } else { 'Information' }) -Message ($resumo + "`n" + ($res -join "`n")) } catch { }
+    if ($script:dErros -and -not $SemSair) { exit 1 }
+}
+
+function Show-Menu {
+    while ($true) {
+        Write-Host ''; Write-Host '== Sentinela Lite: zonas de seguranca, bloqueios e agentes =='
+        Write-Host ' 1) Consultar um IP               2) Liberar IP de uma unidade (zona)'
+        Write-Host ' 3) Bloquear IP                   4) Remover (desbloquear/desliberar) IP'
+        Write-Host ' 5) Listar tudo                   6) Criar agente para uma UBS (token)'
+        Write-Host ' 7) Ver agentes das UBS           8) Verificar se esta tudo certo'
+        Write-Host ' 0) Sair'
+        switch (Read-Host 'Digite o numero da opcao e Enter') {
+            '6' { Invoke-Agente 'novo' (Read-Host 'Nome da unidade (ex.: UBS_CENTRO)') }
+            '7' { Invoke-Agente 'listar' '' }
+            '8' { Show-Diagnostico -SemSair }
+            '1' { Show-Consulta (Read-Host 'IP') }
+            '2' { $i = Read-Host 'IP ou faixa (ex.: 200.10.20.30 ou 200.10.20.0/24)'; $z = Read-Host 'Zona (ex.: UBS_CENTRO)'; Invoke-Liberar $i $z (Read-Host 'Comentario (opcional)') }
+            '3' { $i = Read-Host 'IP ou faixa'; Invoke-Bloquear $i (Read-Host 'Motivo') }
+            '4' { Invoke-Remover (Read-Host 'IP ou faixa') }
+            '5' { Show-Lista }
+            '0' { return }
+            default { Write-Host 'Opcao invalida.' }
+        }
+    }
+}
+
+switch ($Acao) {
+    ''          { Show-Menu }
+    'consultar' { Show-Consulta $Ip }
+    'liberar'   { Invoke-Liberar $Ip $Arg3 ($Resto -join ' ') }
+    'bloquear'  { Invoke-Bloquear $Ip ((@($Arg3) + $Resto) -join ' ').Trim() }
+    'remover'   { Invoke-Remover $Ip }
+    'listar'    { Show-Lista }
+    'agente'    { Invoke-Agente $(if ($Ip) { $Ip } else { 'listar' }) $Arg3 }
+    'diagnostico' { Show-Diagnostico }
+    default     { Write-Host "Acao desconhecida: $Acao (use: consultar | liberar | bloquear | remover | listar | agente | diagnostico)"; exit 1 }
+}

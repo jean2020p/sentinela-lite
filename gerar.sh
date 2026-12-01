@@ -252,14 +252,16 @@ include $conf_dir/sistemas/*.conf;"
 
     # Zonas de segurança: <P>_ZONAS vazio = livre; TODAS = qualquer zona; ou lista.
     # Bloqueado sempre vence (mesmo na rede interna ou numa zona).
-    local zonas zm rx z
+    local zonas zm rx z zonas_lista
     zonas="$(val "${P}_ZONAS" | tr 'a-z' 'A-Z' | tr -d ' ')"
     if [ -z "$zonas" ]; then
       zm="$(troca "$(<"$T/zonas-livre.map.template")" P "$P")"
     else
       if [ "$zonas" = TODAS ]; then rx='[A-Z0-9_]+'; else
+        zonas_lista="$(lista "$zonas" | paste -sd'|' -)"
+        [ -n "$zonas_lista" ] || falha "${P}_ZONAS inválido: '$zonas' não contém nenhuma zona."
         while read -r z; do exige "${P}_ZONAS" "$z" '^[A-Z][A-Z0-9_]{1,30}$'; done < <(lista "$zonas")
-        rx="(?:$(lista "$zonas" | paste -sd'|' -))"
+        rx="(?:$zonas_lista)"
       fi
       zm="$(<"$T/zonas-restrito.map.template")"
       zm="$(troca "$zm" P "$P")"; zm="$(troca "$zm" ZONAS_TEXTO "${zonas//,/, }")"

@@ -42,3 +42,13 @@ O `instalar.sh` também deixa o servidor **se cuidando sozinho** (cada item é d
 | Porta interna fechada | tabela nftables `inet acesso_restrito` |
 | Agentes das UBS (com `OUVINTE=1`) | serviço `acesso-restrito-ouvinte` (só escuta em `127.0.0.1`; o nginx repassa o sinal) |
 | Firewall restrito / proxy fechada (com `FIREWALL_RESTRITO=1`) | tabela nftables `inet ar_redes`, atualizada sozinha quando as zonas ou os IPs dos agentes mudam |
+
+## Gerar os pacotes (quem mantém o projeto)
+
+Os dois `.tar.gz` da página Releases (proteção e agente das UBS), com o `.sha256` de cada um, saem do commit atual:
+
+```bash
+instalador-linux/empacotar.sh          # saída em releases/
+```
+
+Os testes automáticos instalam a partir desses mesmos pacotes.

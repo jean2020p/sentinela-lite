@@ -64,7 +64,8 @@ while read -r ip; do exige IPS_GESTAO "$ip" "$RX_IP"; done < <(lista "$(val IPS_
 # FIREWALL_PROXY_RESTRITA=1: a proxy (80/443) também fecha no firewall; só redes confiáveis e
 # unidades com agente ativo chegam. O sinal dos agentes passa a ir pela PORTA_AGENTES.
 PROXY_RESTRITA="$(val FIREWALL_PROXY_RESTRITA 0)"; exige FIREWALL_PROXY_RESTRITA "$PROXY_RESTRITA" '^[01]$'
-PORTA_AGENTES="$(val PORTA_AGENTES 8443)"; exige PORTA_AGENTES "$PORTA_AGENTES" '^[0-9]{2,5}$'
+PORTA_AGENTES="$(val PORTA_AGENTES 8443)"; exige PORTA_AGENTES "$PORTA_AGENTES" '^[1-9][0-9]{1,4}$'
+[ "$PORTA_AGENTES" -le 65535 ] || falha "PORTA_AGENTES inválida: $PORTA_AGENTES (a maior porta é 65535)."
 if [ "$PROXY_RESTRITA" = 1 ]; then
   [ "$(val FIREWALL_RESTRITO 0)" = 1 ] || falha "FIREWALL_PROXY_RESTRITA=1 exige FIREWALL_RESTRITO=1 (e IPS_GESTAO)."
   # pela Cloudflare as conexões chegam dos IPs dela, não das unidades: o firewall barraria todos

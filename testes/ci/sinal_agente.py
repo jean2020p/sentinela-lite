@@ -5,7 +5,7 @@ Mesmo protocolo do agente: HMAC-SHA256(token, "POST\\n/__ar/sinal\\n" + sha256(c
 "\\n" + ts + "\\n" + unidade), cabeçalhos X-AR-Unidade / X-AR-Ts / X-AR-Assinatura.
 
 Uso: python sinal_agente.py <url-base> <unidade> <token> <caso> [origem]
-  caso: valido | assinatura-errada | corpo-adulterado | horario-velho | replay | token-errado
+  caso: valido | assinatura-errada | corpo-adulterado | horario-velho | replay | token-errado | outra-maquina
         | ip-diferente (assina um IP e envia de outro) | horario-repetido (nonce novo, mesmo horário)
   origem: endereço de saída (ex.: 127.0.0.2, simula quem está fora)
 Imprime o código HTTP (no "replay", o do SEGUNDO envio do mesmo sinal).
@@ -63,6 +63,9 @@ elif caso == 'replay':
     print(enviar(corpo, ts, a))
 elif caso == 'ip-diferente':
     c = corpo.replace(json.dumps(origem or '127.0.0.1').encode(), b'"203.0.113.99"')
+    print(enviar(c, ts, assinar(token, c, ts)))
+elif caso == 'outra-maquina':   # token copiado para outro computador (a unidade já está vinculada)
+    c = corpo.replace(b'"' + b'a' * 32 + b'"', b'"' + b'b' * 32 + b'"')
     print(enviar(c, ts, assinar(token, c, ts)))
 elif caso == 'horario-repetido':   # sinal legítimo, e outro com nonce novo e o MESMO horário
     enviar(corpo, ts, assinar(token, corpo, ts))

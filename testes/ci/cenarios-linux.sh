@@ -51,13 +51,20 @@ instala() { # gera e instala com o .env de teste; devolve o código do instalar.
 }
 simulador() { # liga|desliga
   pkill -f esus_simulado.py 2>/dev/null; sleep 1
-  [ "$1" = liga ] && { nohup python3 "$RAIZ/testes/ci/esus_simulado.py" 8080 127.0.0.1 >/dev/null 2>&1 & sleep 1; }
+  if [ "$1" = liga ]; then
+    nohup python3 "$RAIZ/testes/ci/esus_simulado.py" 8080 127.0.0.1 >/dev/null 2>&1 &
+    # espera responder (até 30 s): a máquina do GitHub às vezes demora para subir o python
+    for _ in $(seq 30); do [ "$(curl -s -m 2 -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/ 2>/dev/null)" = 200 ] && break; sleep 1; done
+  fi
   return 0
 }
 
 secao "Preparação"
 grep -q " $DOM" /etc/hosts || echo "127.0.0.1 $DOM" >> /etc/hosts
-cp -r "$RAIZ" "$TRAB/repo"; rm -rf "$TRAB/repo/saida"
+# instala a partir do PACOTE da página Releases (o mesmo .tar.gz que o técnico baixa)
+bash "$RAIZ/instalador-linux/empacotar.sh" "$TRAB/pacotes" >"$TRAB/empacotar.log" 2>&1 || { cat "$TRAB/empacotar.log"; anota error "empacotar.sh" "$(cat "$TRAB/empacotar.log")"; exit 1; }
+tar -xzf "$TRAB"/pacotes/sentinela-lite_v*_Linux.tar.gz -C "$TRAB" && mv "$TRAB"/sentinela-lite-[0-9]*/ "$TRAB/repo"
+mkdir -p "$TRAB/agente-pacote" && tar -xzf "$TRAB"/pacotes/sentinela-lite-agente_v*_Linux.tar.gz -C "$TRAB/agente-pacote" --strip-components=1
 simulador liga
 # certificado de teste assinado por uma AC de teste (modo "arquivo")
 openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=AC de teste do Sentinela" -keyout "$TRAB/ac.key" -out "$TRAB/ac.pem" 2>/dev/null
@@ -72,9 +79,24 @@ env_set ESUS_SSL arquivo; env_set ESUS_SSL_CERT "$TRAB/fullchain.pem"; env_set E
 env_set ESUS_PREPARAR 0; env_set SAIS_ATIVO 0; env_set LETSENCRYPT_EMAIL ci@exemplo.org
 rm -f /etc/nginx/sites-enabled/default   # site padrão da distribuição (se houver)
 
-secao "1. Instalação do zero (nginx oficial instalado sozinho, se preciso)"
-instala; r=$?
-confere "instalar.sh termina sem erro" 0 "$r"
+secao "1. Instalação guiada pelo pacote (como na documentação; nginx oficial instalado sozinho)"
+confere "pacote: instalar-linux.sh executável" sim "$([ -x "$TRAB/repo/instalar-linux.sh" ] && [ -x "$TRAB/repo/gerar.sh" ] && echo sim || echo nao)"
+confere "pacote do agente: os dois scripts executáveis" sim "$([ -x "$TRAB/agente-pacote/agente-ubs.sh" ] && [ -x "$TRAB/agente-pacote/instalar-agente.sh" ] && echo sim || echo nao)"
+confere "pacotes: nenhum .sh com CRLF" 0 "$(grep -rlI $'\r' --include='*.sh' "$TRAB/repo" "$TRAB/agente-pacote" | wc -l)"
+# respostas: IP da Secretaria; "n" para liberar a rede local (se a máquina não tiver rede local
+# a pergunta não aparece, o "n" vira um domínio inválido e o domínio é perguntado de novo);
+# domínio; endereço interno (padrão); e-mail; município; setor (padrão)
+(cd "$TRAB/repo" && printf '%s\n' 203.0.113.10 n "$DOM" "" ci@exemplo.org "Municipio Teste" "" | ./instalar-linux.sh >"$TRAB/guiado.log" 2>&1); r=$?
+confere "instalação guiada (instalar-linux.sh) sem erro" 0 "$r"
+[ "$r" = 0 ] || { tail -30 "$TRAB/guiado.log"; anota error "instalar-linux.sh (guiado)" "$(tail -25 "$TRAB/guiado.log")"; }
+confere "guiado: .env só para o root (600)" 600 "$(stat -c %a "$TRAB/repo/.env" 2>/dev/null)"
+confere "guiado: respostas gravadas no .env" sim "$(grep -qx "ESUS_DOMINIO=$DOM" "$TRAB/repo/.env" && grep -qx 'IPS_LIBERADOS=203.0.113.10' "$TRAB/repo/.env" && grep -qx 'LETSENCRYPT_EMAIL=ci@exemplo.org' "$TRAB/repo/.env" && echo sim || echo nao)"
+c="$(cod $FORA /reset)"; confere "guiado: /reset bloqueado de fora (certificado provisório)" "404 sim" "$c $(generica)"
+c="$(cod $FORA /)"; confere "guiado: e-SUS abre de fora" 200 "$c"
+# mudar a configuração depois (documentação): .env na pasta do pacote e o mesmo comando, respondendo S
+cp "$TRAB/.env" "$TRAB/repo/.env"
+(cd "$TRAB/repo" && printf 'S\n' | ./instalar-linux.sh >"$TRAB/instalar.log" 2>&1); r=$?
+confere "mudar a configuração (S = usar o .env da pasta)" 0 "$r"
 [ "$r" = 0 ] || { tail -30 "$TRAB/instalar.log"; anota error "log do instalar.sh" "$(tail -25 "$TRAB/instalar.log")"; }
 confere "nginx sem vulnerabilidades conhecidas" 0 "$(/etc/nginx/acesso-restrito/verificar-nginx.sh >/dev/null 2>&1; echo $?)"
 casa="$(getent passwd "${SUDO_USER:-root}" | cut -d: -f6)"
@@ -83,10 +105,10 @@ acesso-restrito diagnostico > "$TRAB/diag.txt" 2>&1; r=$?
 confere "diagnóstico sem erros" 0 "$r"; [ "$r" = 0 ] || { grep ERRO "$TRAB/diag.txt"; anota error "diagnóstico" "$(grep ERRO "$TRAB/diag.txt")"; }
 
 secao "2. Proteção do /reset (testar.sh) - de FORA"
-TESTAR_ORIGEM=$FORA PORTAS_INTERNAS="" TESTAR_LIMITE=1 bash "$RAIZ/testes/testar.sh" "$DOM" externo 127.0.0.1; confere "testar.sh externo: todos os casos" 0 $?
+TESTAR_ORIGEM=$FORA PORTAS_INTERNAS="" TESTAR_LIMITE=1 bash "$TRAB/repo/testes/testar.sh" "$DOM" externo 127.0.0.1; confere "testar.sh externo: todos os casos" 0 $?
 
 secao "3. Rede interna - de DENTRO"
-PORTAS_INTERNAS="" bash "$RAIZ/testes/testar.sh" "$DOM" interno 127.0.0.1; confere "testar.sh interno: todos os casos" 0 $?
+PORTAS_INTERNAS="" bash "$TRAB/repo/testes/testar.sh" "$DOM" interno 127.0.0.1; confere "testar.sh interno: todos os casos" 0 $?
 c="$(cod 127.0.0.1 /reset)"; confere "de dentro, /reset chega ao e-SUS" "200 sim" "$c $(grep -q 'TELA DE RESET' "$TRAB/corpo" && echo sim || echo nao)"
 
 secao "4. Respostas genéricas (nada revela o sistema nem o nginx)"
@@ -138,9 +160,30 @@ $(grep -n '__ar' /etc/nginx/acesso-restrito/sistemas/esus.conf 2>&1 | head -5)"
 c="$(cod $FORA /)"; confere "depois do sinal: unidade acessa o e-SUS" 200 "$c"
 confere "replay do mesmo sinal é recusado" 404 "$(python3 "$RAIZ/testes/ci/sinal_agente.py" "https://$DOM" UBS_CI "$tok" replay $FORA)"
 sleep 1; confere "horário repetido (nonce novo) é recusado" 404 "$(python3 "$RAIZ/testes/ci/sinal_agente.py" "https://$DOM" UBS_CI "$tok" horario-repetido $FORA)"
-confere "log registra a unidade nova" sim "$(grep -q 'NOVO.*UBS_CI' /etc/nginx/acesso-restrito/listas/agentes.log && echo sim || echo nao)"
+L=/etc/nginx/acesso-restrito/listas
+confere "log registra a unidade nova" sim "$(grep -q 'NOVO.*UBS_CI' $L/agentes.log && echo sim || echo nao)"
+sinal() { python3 "$RAIZ/testes/ci/sinal_agente.py" "https://$DOM" "$1" "$2" "$3" $FORA; }   # unidade token caso
+sleep 1; confere "token copiado para outra máquina é recusado" 404 "$(sinal UBS_CI "$tok" outra-maquina)"
+confere "token copiado: alerta no log" sim "$(grep -q 'ALERTA.*UBS_CI' $L/agentes.log && echo sim || echo nao)"
+acesso-restrito agente desvincular UBS_CI >/dev/null 2>&1
+sleep 1; confere "depois de desvincular: máquina nova aceita" 200 "$(sinal UBS_CI "$tok" outra-maquina)"
+confere "tokens dos agentes só para o root (600)" 600 "$(stat -c %a $L/agentes.conf)"
+confere "estado dos agentes sem leitura para outros usuários" 0 "$(stat -c %a $L/agentes-estado.json | cut -c3)"
 acesso-restrito agente revogar UBS_CI >/dev/null 2>&1; sleep 2
 c="$(cod $FORA /)"; confere "revogado: o IP sai na hora" 404 "$c"
+sleep 1; confere "token revogado: sinal novo é recusado" 404 "$(sinal UBS_CI "$tok" valido)"
+c="$(cod $FORA /)"; confere "token revogado: o IP não volta" 404 "$c"
+confere "tokens continuam 600 depois de revogar" 600 "$(stat -c %a $L/agentes.conf)"
+# corrida: revogar ENQUANTO a unidade manda sinais; o IP não pode voltar e os arquivos ficam íntegros
+tok3="$(acesso-restrito agente novo UBS_CORRIDA 2>&1 | grep -oE '\b[0-9a-f]{64}\b' | head -1)"
+( for _ in $(seq 10); do sinal UBS_CORRIDA "$tok3" valido >/dev/null 2>&1; sleep 1.1; done ) &
+sleep 4; acesso-restrito agente revogar UBS_CORRIDA >/dev/null 2>&1; wait; sleep 2
+c="$(cod $FORA /)"; confere "corrida: revogado durante os sinais, o IP não volta" 404 "$c"
+confere "corrida: unidade fora da lista dinâmica" nao "$(grep -q UBS_CORRIDA $L/zonas-dinamicas.conf && echo sim || echo nao)"
+confere "corrida: token fora da lista de agentes" nao "$(grep -qE '^\s*UBS_CORRIDA\s' $L/agentes.conf && echo sim || echo nao)"
+for j in agentes-estado.json agentes-maquinas.json; do
+  confere "corrida: $j íntegro" sim "$( [ ! -e $L/$j ] || python3 -c 'import json,sys; json.load(open(sys.argv[1]))' $L/$j 2>/dev/null && echo sim || echo nao)"
+done
 # agente REAL (agente-ubs.sh), saindo de 127.0.0.2 (INTERFACE no agente.conf)
 tok="$(acesso-restrito agente novo UBS_REAL 2>&1 | grep -oE '\b[0-9a-f]{64}\b' | head -1)"
 mkdir -p "$TRAB/agente/curl" "$TRAB/agente/dados"
@@ -148,11 +191,22 @@ mkdir -p "$TRAB/agente/curl" "$TRAB/agente/dados"
 printf 'url = "http://127.0.0.1:9/"\nproxy = "http://127.0.0.1:9"\n' > "$TRAB/agente/curl/.curlrc"
 printf 'SERVIDOR=https://%s\nUNIDADE=UBS_REAL\nTOKEN=%s\nINTERVALO=300\nINSEGURO=1\nINTERFACE=%s\n' "$DOM" "$tok" "$FORA" > "$TRAB/agente/agente.conf"
 CURL_HOME="$TRAB/agente/curl" AGENTE_CONF="$TRAB/agente/agente.conf" AGENTE_DADOS="$TRAB/agente/dados" AGENTE_LOG="$TRAB/agente/agente.log" \
-  bash "$RAIZ/agente-ubs/agente-ubs.sh" --agora >"$TRAB/agente.out" 2>&1; r=$?; confere "agente real (agente-ubs.sh --agora)" 0 $r; sleep 3
+  bash "$TRAB/agente-pacote/agente-ubs.sh" --agora >"$TRAB/agente.out" 2>&1; r=$?; confere "agente real (agente-ubs.sh --agora)" 0 $r; sleep 3
 [ "$r" = 0 ] || anota error "agente real: saída" "$(cat "$TRAB/agente.out" "$TRAB/agente/agente.log" 2>&1 | tail -15)"
 c="$(cod $FORA /)"; confere "agente real liberou a unidade" 200 "$c"
 confere "identidade da máquina gravada" sim "$([ -s "$TRAB/agente/dados/maquina" ] && echo sim || echo nao)"
 acesso-restrito agente revogar UBS_REAL >/dev/null 2>&1
+# instalação do agente pelo pacote da página Releases (como na documentação) e remoção
+tok5="$(acesso-restrito agente novo UBS_INST 2>&1 | grep -oE '\b[0-9a-f]{64}\b' | head -1)"
+(cd "$TRAB/agente-pacote" && ./instalar-agente.sh "https://$DOM" UBS_INST "$tok5" --inseguro >"$TRAB/inst-agente.log" 2>&1); r=$?
+confere "pacote do agente: instalar-agente.sh sem erro" 0 "$r"
+[ "$r" = 0 ] || anota error "instalar-agente.sh" "$(tail -15 "$TRAB/inst-agente.log")"
+confere "agente instalado: timer ativo" active "$(systemctl is-active nginx-acesso-restrito-agente.timer 2>/dev/null)"
+confere "agente instalado: token só para o root (600)" 600 "$(stat -c %a /etc/nginx-acesso-restrito-agente/agente.conf 2>/dev/null)"
+confere "agente instalado: atalho de emergência no sudoers válido" sim "$(visudo -cf /etc/sudoers.d/nginx-acesso-restrito-agente >/dev/null 2>&1 && echo sim || echo nao)"
+(cd "$TRAB/agente-pacote" && ./instalar-agente.sh --remover >/dev/null 2>&1); r=$?
+confere "agente removido (--remover)" "0 nao nao" "$r $(systemctl cat nginx-acesso-restrito-agente.timer >/dev/null 2>&1 && echo sim || echo nao) $([ -e /etc/nginx-acesso-restrito-agente ] && echo sim || echo nao)"
+acesso-restrito agente revogar UBS_INST >/dev/null 2>&1
 
 secao "9. Firewall restrito (máquina inteira)"
 env_set FIREWALL_RESTRITO 1; env_set IPS_GESTAO 10.10.10.10; instala; confere "reinstalar com firewall restrito" 0 $?
@@ -160,6 +214,27 @@ R=/etc/nginx/acesso-restrito/redes-confiaveis.sh
 confere "tabela nft ar_redes criada" sim "$(nft list table inet ar_redes >/dev/null 2>&1 && echo sim || echo nao)"
 confere "IP de gestão é confiável" sim "$($R testar 10.10.10.10 | grep -q 'CONFIÁVEL' && echo sim || echo nao)"
 confere "IP qualquer não é confiável" sim "$($R testar 8.8.8.8 | grep -q 'NÃO é confiável' && echo sim || echo nao)"
+# trava anti-bloqueio: aplicar à mão com uma sessão SSH aberta de um IP fora das redes confiáveis
+# é recusado, inclusive pelo sudo (que apaga o SSH_CLIENT): a sessão é achada pelo "ss"
+RE=/etc/nginx/acesso-restrito/redes-confiaveis.env; cp "$RE" "$TRAB/rc.env"; sed -i 's/^IPS_GESTAO=.*/IPS_GESTAO=/' "$RE"
+confere "aplicar sem IPS_GESTAO é recusado" sim "$($R aplicar 2>&1 | grep -q 'defina IPS_GESTAO' && echo sim || echo nao)"
+cp "$TRAB/rc.env" "$RE"
+confere "sessão SSH (SSH_CLIENT) de fora: aplicar recusado" sim "$(SSH_CLIENT='203.0.113.77 50000 22' $R aplicar 2>&1 | grep -q '203.0.113.77' && echo sim || echo nao)"
+ip addr add 198.51.100.77/32 dev lo 2>/dev/null; ip addr add 198.51.100.78/32 dev lo 2>/dev/null
+python3 - <<'PY' &
+import socket, time
+s = None
+try:   # sshd de verdade na 22? usa ele; senão, um ouvinte simples faz o papel
+    t = socket.create_connection(('198.51.100.77', 22), timeout=2, source_address=('198.51.100.78', 0)); t.close()
+except OSError:
+    s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(('198.51.100.77', 22)); s.listen(1)
+c = socket.create_connection(('198.51.100.77', 22), timeout=5, source_address=('198.51.100.78', 0))
+time.sleep(25)
+PY
+sleep 2
+confere "sessão SSH achada pelo ss (sem SSH_CLIENT): aplicar recusado" sim "$(env -u SSH_CLIENT $R aplicar 2>&1 | grep -q '198.51.100.78' && echo sim || echo nao)"
+kill %% 2>/dev/null; wait 2>/dev/null
+ip addr del 198.51.100.77/32 dev lo 2>/dev/null; ip addr del 198.51.100.78/32 dev lo 2>/dev/null
 
 secao "9b. Proxy fechada no firewall (FIREWALL_PROXY_RESTRITA=1)"
 env_set OUVINTE 1; env_set ESUS_ZONAS TODAS; env_set FIREWALL_PROXY_RESTRITA 1; env_set PORTA_AGENTES 8443
@@ -187,6 +262,16 @@ confere "testar: IP qualquer não chega à proxy" sim "$($R testar 8.8.8.8 | gre
 cp "$TRAB/din.bak" "$D"; $R aplicar --automatico
 confere "unidade sai do firewall quando sai da lista" nao "$(nft list set inet ar_redes unidades4 2>/dev/null | grep -q '198.51.100.9' && echo sim || echo nao)"
 acesso-restrito agente revogar UBS_FW >/dev/null 2>&1
+# trocar a porta dos agentes (ex.: 8443 ocupada): nginx, firewall e "agente novo" acompanham
+env_set PORTA_AGENTES 9443; instala; confere "porta dos agentes trocada para 9443: reinstalar" 0 $?
+regra="$(nft list table inet ar_redes 2>&1)"
+confere "firewall abre a 9443 e não mais a 8443" "sim nao" "$(grep -qE '^\s*tcp dport (\{ )?9443' <<<"$regra" && echo sim || echo nao) $(grep -qE '^\s*tcp dport (\{ )?8443' <<<"$regra" && echo sim || echo nao)"
+confere "porta nova: /__ar/ip responde" 200 "$(curl -sk -m 10 -o /dev/null -w '%{http_code}' --interface $FORA --resolve "$DOM:9443:127.0.0.1" "https://$DOM:9443/__ar/ip" 2>/dev/null || true)"
+confere "porta antiga (8443) não responde mais" 000 "$(a8443 "https://$DOM:8443/__ar/ip")"
+saida="$(acesso-restrito agente novo UBS_FW2 2>&1)"
+confere "agente novo mostra o endereço com a porta nova" sim "$(grep -qF "https://$DOM:9443" <<<"$saida" && echo sim || echo nao)"
+acesso-restrito agente revogar UBS_FW2 >/dev/null 2>&1
+env_set PORTA_AGENTES 8443
 env_set FIREWALL_PROXY_RESTRITA 0
 
 $R abrir >/dev/null 2>&1; confere "emergência (abrir) remove a restrição" nao "$(nft list table inet ar_redes >/dev/null 2>&1 && echo sim || echo nao)"

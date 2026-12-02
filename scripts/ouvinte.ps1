@@ -101,7 +101,10 @@ function Set-Dinamicas($e) {
         $desde = [DateTimeOffset]::FromUnixTimeSeconds($e[$un].desde).ToLocalTime().ToString('dd/MM/yyyy HH:mm')
         '{0,-40} {1};   # agente: desde {2}' -f $e[$un].ip, $un, $desde
     }
+    $novo = -not (Test-Path $DIN)
     Write-TextoAtomico $DIN (((@($cab) + @($linhas)) -join "`n") + "`n")
+    # arquivo recriado herda so Administradores/SYSTEM da pasta listas\: o nginx (LocalService) precisa ler
+    if ($novo) { & icacls $DIN /grant '*S-1-5-19:R' | Out-Null }
 }
 function Invoke-Aplicar($e) {   # grava e recarrega; volta a lista se o nginx recusar
     $anterior = $(if (Test-Path $DIN) { [IO.File]::ReadAllText($DIN, $utf8) } else { '' })

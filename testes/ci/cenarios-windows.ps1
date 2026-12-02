@@ -37,9 +37,14 @@ function Invoke-Ferramenta([string[]]$a) { & powershell -NoProfile -ExecutionPol
 function Set-Simulador([bool]$ligado) {
     Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'esus_simulado.py' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     Start-Sleep 1
-    if ($ligado) { Start-Process python -ArgumentList @("`"$Raiz\testes\ci\esus_simulado.py`"", '8080', '127.0.0.1') -WindowStyle Hidden; Start-Sleep 2 }
+    if ($ligado) {
+        Start-Process python -ArgumentList @("`"$Raiz\testes\ci\esus_simulado.py`"", '8080', '127.0.0.1') -WindowStyle Hidden
+        # espera responder (ate 30 s): a maquina do GitHub as vezes demora para subir o python
+        for ($i = 0; $i -lt 30; $i++) { if ((& curl.exe -s -m 2 -o NUL -w '%{http_code}' http://127.0.0.1:8080/ 2>$null) -eq '200') { break }; Start-Sleep 1 }
+    }
 }
 function Invoke-Sinal([string]$tok, [string]$caso) { (& python "$Raiz\testes\ci\sinal_agente.py" "https://$Dom" UBS_CI $tok $caso $Fora 2>&1 | Out-String).Trim() }
+function Invoke-Sinal2([string]$tok, [string]$un) { (& python "$Raiz\testes\ci\sinal_agente.py" "https://$Dom" $un $tok valido $Fora 2>&1 | Out-String).Trim() }
 
 Secao 'Preparacao'
 $hosts = "$env:SystemRoot\System32\drivers\etc\hosts"
@@ -101,9 +106,31 @@ Confere 'de fora: GraphQL validateResetAdmin bloqueado' '404' (Get-Cod $Fora '/a
 Confere 'de fora: GraphQL comum segue livre' '200' (Get-Cod $Fora '/api/graphql' @('-X', 'POST', '-H', 'Content-Type: application/json', '--data-binary', '{"query":"query T { __typename }"}'))
 Confere 'de dentro: /reset chega ao e-SUS' '200' (Get-Cod '127.0.0.1' '/reset')
 Confere 'de dentro: e a tela de reset do e-SUS' 'True' ([IO.File]::ReadAllText($Corpo) -match 'TELA DE RESET')
+# a MESMA lista de ataques do Linux (testes\testar.sh, pelo bash do Git for Windows):
+# variacoes de caminho, GraphQL disfarcado, codificacoes, limite por IP
+$bash = "$env:ProgramFiles\Git\bin\bash.exe"
+if (Test-Path $bash) {
+    Push-Location $Raiz
+    $env:TESTAR_ORIGEM = $Fora; $env:TESTAR_LIMITE = '1'; $env:PORTAS_INTERNAS = ' '   # ' ' = nao confere (vazio o PowerShell apaga)
+    $s = & $bash testes/testar.sh $Dom externo 127.0.0.1 2>&1 | Out-String; $r = $LASTEXITCODE
+    Confere 'testar.sh externo: todos os casos (mesma lista do Linux)' '0' $r
+    if ($r -ne 0) { Write-Host $s; Write-Anotacao 'error' 'testar.sh externo' (($s -split "`n" | Where-Object { $_ -match 'FALHOU' }) -join "`n") }
+    Remove-Item Env:TESTAR_ORIGEM, Env:TESTAR_LIMITE -ErrorAction SilentlyContinue
+    $s = & $bash testes/testar.sh $Dom interno 127.0.0.1 2>&1 | Out-String; $r = $LASTEXITCODE
+    Confere 'testar.sh interno: todos os casos' '0' $r
+    if ($r -ne 0) { Write-Host $s; Write-Anotacao 'error' 'testar.sh interno' (($s -split "`n" | Where-Object { $_ -match 'FALHOU' }) -join "`n") }
+    Remove-Item Env:PORTAS_INTERNAS -ErrorAction SilentlyContinue
+    Pop-Location
+} else { Confere 'bash do Git for Windows disponivel' 'True' 'False' }
 
 Secao '3. Respostas genericas'
 Confere 'erro 500 do sistema = pagina generica' '500 sim' "$(Get-Cod $Fora '/erro500') $(Test-Generica)"
+Confere 'stack trace do sistema nao vaza' 'False' ([IO.File]::ReadAllText($Corpo) -match 'stack trace')
+# redirecionamento do proprio sistema: codigo e destino intactos (o login do e-SUS depende disso)
+$cab = Join-Path $Trab 'cab.txt'
+Confere 'redirecionamento do sistema preservado' '302 True' "$(Get-Cod $Fora '/redireciona' @('-D', $cab)) $([bool](Select-String -Path $cab -Pattern '^location:' -Quiet))"
+$grande = Join-Path $Trab 'grande.json'; [IO.File]::WriteAllText($grande, ('a' * 11000000))   # acima do limite de 10 MB do GraphQL
+Confere 'corpo grande demais (413) = pagina generica' '413 sim' "$(Get-Cod $Fora '/api/graphql' @('-X', 'POST', '-H', 'Content-Type: application/json', '--data-binary', "@$grande")) $(Test-Generica)"
 $c80 = & curl.exe -s -m 10 -o $Corpo -w '%{http_code}' --interface $Fora --resolve "${Dom}:80:127.0.0.1" "http://$Dom/" 2>$null
 Confere 'HTTP -> HTTPS (redirecionamento da proxy, sem corpo)' '301 0' "$c80 $((Get-Item $Corpo).Length)"
 Set-Simulador $false
@@ -112,10 +139,12 @@ Set-Simulador $true
 
 Secao '4. So pelo dominio'
 Confere 'HTTPS pelo IP: TLS recusado' '000' ((& curl.exe -sk -m 8 -o NUL -w '%{http_code}' --interface $Fora https://127.0.0.1/ 2>$null) -replace '^$', '000')
+Confere 'HTTP pelo IP: conexao fechada sem resposta' '000' ((& curl.exe -s -m 8 -o NUL -w '%{http_code}' --interface $Fora http://127.0.0.1/ 2>$null) -replace '^$', '000')
 
 Secao '5. Bloqueio de IP'
 Invoke-Ferramenta @('bloquear', $Fora, 'teste automatico') | Out-Null; Start-Sleep 3
-Confere 'IP bloqueado nao acessa nem a pagina inicial' '404' (Get-Cod $Fora '/')
+Confere 'IP bloqueado nao acessa nem a pagina inicial' '404 sim' "$(Get-Cod $Fora '/') $(Test-Generica)"
+Confere 'IP bloqueado na porta 80: sem resposta' '000' ((& curl.exe -s -m 8 -o NUL -w '%{http_code}' --interface $Fora --resolve "${Dom}:80:127.0.0.1" "http://$Dom/" 2>$null) -replace '^$', '000')
 Invoke-Ferramenta @('remover', $Fora) | Out-Null; Start-Sleep 3
 Confere 'desbloqueado volta a acessar' '200' (Get-Cod $Fora '/')
 
@@ -133,7 +162,9 @@ Confere 'rede interna continua acessando' '200' (Get-Cod '127.0.0.1' '/')
 Invoke-Ferramenta @('liberar', $Fora, 'UBS_CI', 'zona de teste') | Out-Null; Start-Sleep 3
 Confere 'na zona: acessa o e-SUS' '200' (Get-Cod $Fora '/')
 Confere 'na zona: /reset continua bloqueado' '404' (Get-Cod $Fora '/reset')
-Invoke-Ferramenta @('remover', $Fora) | Out-Null
+Invoke-Ferramenta @('bloquear', $Fora, 'bloqueio vence a zona') | Out-Null; Start-Sleep 3
+Confere 'bloqueado vence a zona' '404' (Get-Cod $Fora '/')
+Invoke-Ferramenta @('remover', $Fora) | Out-Null; Start-Sleep 2
 
 Secao '8. Agentes das UBS'
 Set-EnvVal 'OUVINTE' '1'; Confere 'reaplicar com o ouvinte' 'True' ((Invoke-Reaplicar) -in 0, 2)
@@ -141,12 +172,34 @@ Confere 'servico do ouvinte em execucao' 'Running' (Get-Service nginx-acesso-res
 $tok = ([regex]::Match((Invoke-Ferramenta @('agente', 'novo', 'UBS_CI')), '\b[0-9a-f]{64}\b')).Value
 Confere 'token criado (64 hex)' '64' $tok.Length
 Confere 'antes do sinal: unidade bloqueada' '404' (Get-Cod $Fora '/')
-foreach ($caso in 'assinatura-errada', 'corpo-adulterado', 'horario-velho', 'token-errado') { Confere "sinal com $caso e recusado" '404' (Invoke-Sinal $tok $caso) }
+foreach ($caso in 'assinatura-errada', 'corpo-adulterado', 'horario-velho', 'token-errado', 'ip-diferente') { Confere "sinal com $caso e recusado" '404' (Invoke-Sinal $tok $caso) }
 Confere 'sinal valido e aceito' '200' (Invoke-Sinal $tok 'valido'); Start-Sleep 4
 Confere 'depois do sinal: unidade acessa o e-SUS' '200' (Get-Cod $Fora '/')
 Confere 'replay do mesmo sinal e recusado' '404' (Invoke-Sinal $tok 'replay')
+Start-Sleep 1; Confere 'horario repetido (nonce novo) e recusado' '404' (Invoke-Sinal $tok 'horario-repetido')
+$L = "$N\conf\acesso-restrito\listas"
+Confere 'log registra a unidade nova' 'True' ([bool](Select-String -Path "$L\agentes.log" -Pattern 'NOVO.*UBS_CI' -Quiet))
+Start-Sleep 1; Confere 'token copiado para outra maquina e recusado' '404' (Invoke-Sinal $tok 'outra-maquina')
+Confere 'token copiado: alerta no log' 'True' ([bool](Select-String -Path "$L\agentes.log" -Pattern 'ALERTA.*UBS_CI' -Quiet))
+Invoke-Ferramenta @('agente', 'desvincular', 'UBS_CI') | Out-Null
+Start-Sleep 1; Confere 'depois de desvincular: maquina nova aceita' '200' (Invoke-Sinal $tok 'outra-maquina')
 Invoke-Ferramenta @('agente', 'revogar', 'UBS_CI') | Out-Null; Start-Sleep 3
 Confere 'revogado: o IP sai na hora' '404' (Get-Cod $Fora '/')
+Start-Sleep 1; Confere 'token revogado: sinal novo e recusado' '404' (Invoke-Sinal $tok 'valido')
+Confere 'token revogado: o IP nao volta' '404' (Get-Cod $Fora '/')
+# corrida: revogar ENQUANTO a unidade manda sinais; o IP nao pode voltar e os arquivos ficam integros
+$tok3 = ([regex]::Match((Invoke-Ferramenta @('agente', 'novo', 'UBS_CORRIDA')), '\b[0-9a-f]{64}\b')).Value
+$job = Start-Job -ArgumentList "$Raiz\testes\ci\sinal_agente.py", "https://$Dom", $tok3, $Fora -ScriptBlock {
+    param($py, $url, $tk, $orig); for ($i = 0; $i -lt 10; $i++) { & python $py $url UBS_CORRIDA $tk valido $orig | Out-Null; Start-Sleep -Milliseconds 1100 } }
+Start-Sleep 4; Invoke-Ferramenta @('agente', 'revogar', 'UBS_CORRIDA') | Out-Null
+[void](Wait-Job $job -Timeout 120); Remove-Job $job -Force; Start-Sleep 3
+Confere 'corrida: revogado durante os sinais, o IP nao volta' '404' (Get-Cod $Fora '/')
+Confere 'corrida: unidade fora da lista dinamica' 'False' ([bool](Select-String -Path "$L\zonas-dinamicas.conf" -Pattern 'UBS_CORRIDA' -Quiet))
+Confere 'corrida: token fora da lista de agentes' 'False' ([bool](Select-String -Path "$L\agentes.conf" -Pattern '^\s*UBS_CORRIDA\s' -Quiet))
+foreach ($j in 'agentes-estado.json', 'agentes-maquinas.json') {
+    Confere "corrida: $j integro" 'True' $(try { [void]([IO.File]::ReadAllText("$L\$j") | ConvertFrom-Json); $true } catch { $false })
+}
+Confere 'corrida: nenhum arquivo temporario esquecido' '0' (@(Get-ChildItem $L -Filter '*.tmp.*' -File -ErrorAction SilentlyContinue).Count)
 if ($Agente -and (Test-Path $Agente)) {
     $tok2 = ([regex]::Match((Invoke-Ferramenta @('agente', 'novo', 'UBS_WIN')), '\b[0-9a-f]{64}\b')).Value
     $p = Start-Process $Agente -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', "/SERVIDOR=https://$Dom", '/UNIDADE=UBS_WIN', "/TOKEN=$tok2", '/INSEGURO=1') -PassThru
@@ -158,6 +211,29 @@ if ($Agente -and (Test-Path $Agente)) {
     Confere 'agente: servidor alcancavel em HTTPS' 'True' ($dg -match '\[OK\] servidor alcancavel em HTTPS')
     Confere 'agente: identidade da maquina criada' 'True' ($dg -match '\[OK\] identidade da maquina')
 }
+
+Secao '8b. Permissoes: segredos fora do alcance de usuarios comuns e do nginx'
+function Get-Le([string]$arq, [string]$sid) {   # 'le' se o SID tem leitura permitida no arquivo/pasta
+    $le = $false
+    foreach ($a in (Get-Acl $arq).Access) {
+        try { $s = $a.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch { continue }
+        if ($s -eq $sid -and $a.AccessControlType -eq 'Allow' -and ($a.FileSystemRights -band [Security.AccessControl.FileSystemRights]::ReadData)) { $le = $true }
+    }
+    return $(if ($le) { 'le' } else { 'nao' })
+}
+$USU = 'S-1-5-32-545'; $LSV = 'S-1-5-19'
+Confere 'usuarios comuns NAO leem o .env' 'nao' (Get-Le "$N\proxy\.env" $USU)
+Confere 'usuarios comuns NAO leem os tokens (agentes.conf)' 'nao' (Get-Le "$L\agentes.conf" $USU)
+Confere 'usuarios comuns NAO leem os logs' 'nao' (Get-Le "$N\logs" $USU)
+Confere 'nginx (LocalService) NAO le os tokens' 'nao' (Get-Le "$L\agentes.conf" $LSV)
+Confere 'nginx (LocalService) NAO le o estado dos agentes' 'nao' (Get-Le "$L\agentes-estado.json" $LSV)
+foreach ($f in 'zonas.conf', 'bloqueados.conf', 'zonas-dinamicas.conf') { Confere "nginx (LocalService) le $f" 'le' (Get-Le "$L\$f" $LSV) }
+# a lista dinamica apagada e recriada pelo ouvinte continua legivel para o nginx
+Remove-Item "$L\zonas-dinamicas.conf" -Force; $tok4 = ([regex]::Match((Invoke-Ferramenta @('agente', 'novo', 'UBS_ACL')), '\b[0-9a-f]{64}\b')).Value
+Confere 'lista dinamica recriada: sinal aceito' '200' (Invoke-Sinal2 $tok4 'UBS_ACL'); Start-Sleep 3
+Confere 'lista dinamica recriada: nginx le' 'le' (Get-Le "$L\zonas-dinamicas.conf" $LSV)
+Confere 'lista dinamica recriada: unidade acessa' '200' (Get-Cod $Fora '/')
+Invoke-Ferramenta @('agente', 'revogar', 'UBS_ACL') | Out-Null
 Set-EnvVal 'OUVINTE' '0'; Set-EnvVal 'ESUS_ZONAS' ''; Invoke-Reaplicar | Out-Null
 
 Secao '9. Firewall restrito'
@@ -187,6 +263,16 @@ Confere 'testar: IP qualquer nao chega a proxy' 'True' ($t -match 'nao chega a p
 $saida = Invoke-Ferramenta @('agente', 'novo', 'UBS_FW')
 Confere 'agente novo ja mostra o endereco com a porta' 'True' ($saida -match [regex]::Escape("https://${Dom}:8443"))
 Invoke-Ferramenta @('agente', 'revogar', 'UBS_FW') | Out-Null
+# trocar a porta dos agentes (ex.: 8443 ocupada): tudo acompanha a porta nova
+Set-EnvVal 'PORTA_AGENTES' '9443'; $r = Invoke-Reaplicar; Confere 'porta dos agentes trocada para 9443: reaplicar' 'True' ($r -in 0, 2)
+$lib = Get-NetFirewallRule -DisplayName 'nginx-acesso-restrito-ip: libera HTTP/HTTPS' -ErrorAction SilentlyContinue | Get-NetFirewallPortFilter
+Confere 'firewall libera a 9443 e nao mais a 8443' 'True False' "$((@($lib.LocalPort)) -contains '9443') $((@($lib.LocalPort)) -contains '8443')"
+Confere 'porta nova: /__ar/ip responde' '200' (& curl.exe -sk -m 10 -o NUL -w '%{http_code}' --interface $Fora --resolve "${Dom}:9443:127.0.0.1" "https://${Dom}:9443/__ar/ip" 2>$null)
+Confere 'porta antiga (8443) nao responde mais' '000' ((& curl.exe -sk -m 8 -o NUL -w '%{http_code}' --interface $Fora --resolve "${Dom}:8443:127.0.0.1" "https://${Dom}:8443/__ar/ip" 2>$null) -replace '^$', '000')
+$saida = Invoke-Ferramenta @('agente', 'novo', 'UBS_FW2')
+Confere 'agente novo mostra o endereco com a porta nova' 'True' ($saida -match [regex]::Escape("https://${Dom}:9443"))
+Invoke-Ferramenta @('agente', 'revogar', 'UBS_FW2') | Out-Null
+Set-EnvVal 'PORTA_AGENTES' '8443'
 Set-EnvVal 'FIREWALL_PROXY_RESTRITA' '0'; Set-EnvVal 'OUVINTE' '0'; Set-EnvVal 'ESUS_ZONAS' ''
 
 & powershell -NoProfile -ExecutionPolicy Bypass -File "$N\redes-confiaveis.ps1" abrir *> $null
@@ -203,13 +289,29 @@ if ($CacheNginx -and (Test-Path "$CacheNginx.asc")) {
     Confere 'nginx com 1 byte alterado: recusado' 'False' (Test-ArAssinatura $adult "$CacheNginx.asc" $chaves).Ok
 }
 
+Secao '10b. Atualizacao do nginx com o servico no ar (troca e volta do executavel)'
+$s = & powershell -NoProfile -ExecutionPolicy Bypass -File "$N\atualizar-nginx.ps1" -Pasta $N -Servico nginx-acesso-restrito -VersaoAtual 1.30.0 2>&1 | Out-String; $r = $LASTEXITCODE
+Confere 'atualizar-nginx: termina sem erro' '0' $r
+if ($r -ne 0) { Write-Host $s; Write-Anotacao 'error' 'atualizar-nginx' $s }
+Confere 'atualizar-nginx: executavel anterior guardado' 'True' (Test-Path "$N\nginx.exe.anterior-1.30.0")
+Confere 'atualizar-nginx: servico no ar depois da troca' 'Running' (Get-Service nginx-acesso-restrito).Status
+Confere 'atualizar-nginx: protecao segue ativa' '404' (Get-Cod $Fora '/reset')
+Confere 'atualizar-nginx: pasta temporaria apagada' '0' (@(Get-ChildItem $env:TEMP -Directory -Filter 'nginx-atualizar-*' -ErrorAction SilentlyContinue).Count)
+
 Secao '11. Desinstalar (com backup) e restaurar'
+# o e-SUS guarda o keystore (certmgr-config\container.p12) no ProgramData: nao pode ir para a area de trabalho
+$pd = "$env:ProgramData\nginx-acesso-restrito-ip"
+New-Item -ItemType Directory -Force "$pd\certmgr-config" | Out-Null
+Set-Content "$pd\certmgr-config\container.p12" 'segredo de teste'; Set-Content "$pd\teste-ci.pfx" 'segredo de teste'
 $envAntes = (Get-FileHash "$N\proxy\.env").Hash
 $p = Start-Process "$N\nginx-acesso-restrito-desinstalar.exe" -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES') -PassThru; [void]$p.WaitForExit(300000); Start-Sleep 10
 Confere 'servico removido' 'False' ([bool](Get-Service nginx-acesso-restrito -ErrorAction SilentlyContinue))
 Confere 'pasta do programa removida' 'False' (Test-Path "$N\nginx.exe")
 Confere 'backup da desinstalacao no ProgramData' 'True' ((@(Get-ChildItem "$env:ProgramData\nginx-acesso-restrito-ip" -Directory -Filter 'backup-desinstalacao-*' -ErrorAction SilentlyContinue).Count) -gt 0)
 Confere 'copia do backup na area de trabalho' 'True' (Test-Path (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Backup nginx-acesso-restrito\maquina-e-esus'))
+$copia = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Backup nginx-acesso-restrito'
+Confere 'area de trabalho: sem keystore do e-SUS (.p12/.pfx/certmgr-config)' '0' (@(Get-ChildItem $copia -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\.(p12|pfx|jks|key)$' -or $_.Name -eq 'certmgr-config' }).Count)
+Confere 'area de trabalho: sem tokens dos agentes' '0' (@(Get-ChildItem $copia -Recurse -Force -Filter 'agentes.conf' -ErrorAction SilentlyContinue).Count)
 Confere 'atalhos do menu Iniciar removidos' 'False' (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Sentinela Lite")
 $p = Start-Process $Instalador -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/RESTAURAR=1') -PassThru; [void]$p.WaitForExit(900000)
 Confere 'reinstalar restaurando: sem erro' '0' $p.ExitCode

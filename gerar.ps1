@@ -1,4 +1,4 @@
-# Gera as configuracoes do nginx (Windows e Linux) a partir de variaveis de
+﻿# Gera as configuracoes do nginx (Windows e Linux) a partir de variaveis de
 # ambiente ou do arquivo .env.
 # Uso:  powershell -ExecutionPolicy Bypass -File .\gerar.ps1 [caminho\.env]
 param([string]$EnvFile = (Join-Path $PSScriptRoot '.env'))
@@ -73,7 +73,8 @@ foreach ($ip in Get-Lista (Get-Valor 'IPS_GESTAO')) { Assert-Formato 'IPS_GESTAO
 # FIREWALL_PROXY_RESTRITA=1: a proxy (80/443) tambem fecha no firewall; so redes confiaveis e
 # unidades com agente ativo chegam. O sinal dos agentes passa a ir pela PORTA_AGENTES.
 $proxyRestrita = Get-Valor 'FIREWALL_PROXY_RESTRITA' '0'; Assert-Formato 'FIREWALL_PROXY_RESTRITA' $proxyRestrita '^[01]$'
-$portaAgentes = Get-Valor 'PORTA_AGENTES' '8443'; Assert-Formato 'PORTA_AGENTES' $portaAgentes '^[0-9]{2,5}$'
+$portaAgentes = Get-Valor 'PORTA_AGENTES' '8443'; Assert-Formato 'PORTA_AGENTES' $portaAgentes '^[1-9][0-9]{1,4}$'
+if ([int]$portaAgentes -gt 65535) { Stop-Erro "PORTA_AGENTES invalida: $portaAgentes (a maior porta e 65535)." }
 if ($proxyRestrita -eq '1') {
     if ((Get-Valor 'FIREWALL_RESTRITO' '0') -ne '1') { Stop-Erro 'FIREWALL_PROXY_RESTRITA=1 exige FIREWALL_RESTRITO=1 (e IPS_GESTAO).' }
     # pela Cloudflare as conexoes chegam dos IPs dela, nao das unidades: o firewall barraria todos

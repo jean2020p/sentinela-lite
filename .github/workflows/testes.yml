@@ -2,13 +2,19 @@ name: Testes
 
 # Roda a cada envio e em cada pull request:
 #   estatico  - sintaxe de todos os scripts, shellcheck, codificação (Ubuntu)
-#   paridade  - gerar.sh e gerar.ps1 geram a MESMA configuração; inválidos são recusados (Windows)
-#   linux     - instalação de ponta a ponta num Ubuntu limpo: /reset, erros genéricos, só
-#               domínio, bloqueios, zonas, agentes (sinais válidos e adulterados), firewall
-#               restrito, reversão e remoção (Ubuntu 22.04 e 24.04)
+#   paridade  - gerar.sh e gerar.ps1 geram a MESMA configuração; inválidos são recusados
+#               pelos dois e pelo motivo certo (Windows)
+#   linux     - instala pelo PACOTE .tar.gz (o da página Releases), com o instalador guiado,
+#               num Ubuntu limpo: /reset (lista completa de ataques do testes/testar.sh),
+#               erros genéricos, só domínio, bloqueios, zonas, agentes (sinais adulterados,
+#               token copiado, revogação durante sinais), instalador do agente, firewall
+#               restrito, trava anti-bloqueio de SSH, porta dos agentes trocada, reversão e
+#               remoção (Ubuntu 22.04 e 24.04)
 #   windows   - compila o instalador e testa de ponta a ponta num Windows limpo: instalação
-#               silenciosa, proteção, janela de configuração, zonas, agentes, instalador do
-#               agente, firewall restrito, assinatura do nginx, desinstalação e restauração
+#               silenciosa, proteção (a mesma lista do testes/testar.sh), janela de
+#               configuração, zonas, agentes (inclusive revogação durante sinais), permissões
+#               dos segredos, instalador do agente, firewall restrito, porta dos agentes
+#               trocada, assinatura e atualização do nginx, desinstalação e restauração
 # "Fora da rede" é simulado saindo de 127.0.0.2 (a proxy só confia em 127.0.0.1).
 
 on:
@@ -25,7 +31,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Sintaxe, shellcheck e codificação
         run: bash testes/ci/estatico.sh
 
@@ -34,7 +40,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: gerar.sh x gerar.ps1
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File testes\ci\paridade.ps1
@@ -48,7 +54,7 @@ jobs:
       matrix:
         os: [ ubuntu-22.04, ubuntu-24.04 ]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Cenários
         run: sudo --preserve-env=GITHUB_ACTIONS bash testes/ci/cenarios-linux.sh
       - name: Logs (se falhar)
@@ -57,14 +63,21 @@ jobs:
           sudo tail -n 60 /tmp/sentinela-ci/instalar.log || true
           sudo tail -n 40 /var/log/nginx/error.log || true
           sudo tail -n 20 /etc/nginx/acesso-restrito/listas/agentes.log || true
+      - name: Guardar os pacotes Linux (os mesmos da página Releases)
+        if: matrix.os == 'ubuntu-24.04'
+        uses: actions/upload-artifact@v5
+        with:
+          name: pacotes-linux
+          path: /tmp/sentinela-ci/pacotes/*
+          retention-days: 14
 
   windows:
     name: Windows de ponta a ponta (instalador)
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Inno Setup
@@ -88,7 +101,7 @@ jobs:
           Get-Content 'C:\Program Files\nginx-acesso-restrito\logs\instalacao.log' -Tail 60 -ErrorAction SilentlyContinue
           Get-Content 'C:\Program Files\nginx-acesso-restrito\logs\error.log' -Tail 30 -ErrorAction SilentlyContinue
       - name: Guardar os instaladores compilados
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: instaladores-windows
           path: releases/*

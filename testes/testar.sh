@@ -57,6 +57,20 @@ if [ "$MODO" = externo ]; then
   confere "/reset/qualquer"                               bloqueia GET  /reset/x
   confere "/;x/reset (parâmetro de matriz)"               bloqueia GET  "/;x/reset" "" "" --path-as-is
   confere "/x/..;/reset (travessia com ;)"                bloqueia GET  "/x/..;/reset" "" "" --path-as-is
+  confere "/.;/reset (ponto com parâmetro)"               bloqueia GET  "/.;/reset" "" "" --path-as-is
+  confere "/;x/RESET (matriz + caixa)"                    bloqueia GET  "/;x/RESET" "" "" --path-as-is
+  confere "/reset;jsessionid=1"                           bloqueia GET  "/reset;jsessionid=1"
+  confere "/reset.json"                                   bloqueia GET  /reset.json
+  confere "/reset%3Bx (; codificado)"                     bloqueia GET  "/reset%3Bx"
+  confere "/%72eset (letra codificada)"                   bloqueia GET  "/%72eset"
+  confere "//reset (barra dupla)"                         bloqueia GET  "//reset" "" "" --path-as-is
+  confere "/x/../reset (travessia)"                       bloqueia GET  "/x/../reset" "" "" --path-as-is
+  confere "/./reset"                                      bloqueia GET  "/./reset" "" "" --path-as-is
+  confere "POST /reset"                                   bloqueia POST /reset '{}'
+  # rotas comuns com parâmetro de matriz continuam livres (a regra não pode bloquear demais)
+  confere "rota comum com ;jsessionid (livre)"            libera   GET  "/inicio;jsessionid=abc"
+  confere "rota comum com /;x/ no meio (livre)"           libera   GET  "/;x/inicio" "" "" --path-as-is
+  confere "rota parecida: /resetar-filtro (livre)"        libera   GET  /resetar-filtro
   confere "GraphQL validateResetAdmin"                    bloqueia POST /api/graphql "$SENS"
   confere "GraphQL denifinirNovoAdministrador (lote)"     bloqueia POST /api/graphql '[{"query":"mutation A($input: ValidateNovoAdminInput!) { denifinirNovoAdministrador(input: $input) }"}]'
   confere "GraphQL redefinirSenhaAdminInstalacao (alias)" bloqueia POST /api/graphql '{"query":"mutation { x: redefinirSenhaAdminInstalacao(input: {}) }"}'

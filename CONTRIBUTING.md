@@ -20,7 +20,7 @@ Obrigado por querer melhorar o **Sentinela Lite** (`nginx-acesso-restrito-ip`)! 
    ```
 2. **`gerar.ps1` e os `.ps1` só em ASCII** (o PowerShell 5.1 lê arquivo sem BOM como ANSI). Textos com acento que vão para a configuração ficam nos `templates/`.
 3. **`nginx -t`** com a configuração gerada, de preferência numa versão do nginx **sem CVEs conhecidas** (`scripts/verificar-nginx.sh`).
-4. **Testes automáticos:** o GitHub Actions roda a suíte inteira no seu PR (estático, paridade, Linux e Windows de ponta a ponta). O PR só é aceito com tudo verde. Mudou um comportamento? Acrescente o cenário em `testes/ci/` (veja a seção "Testes automáticos" do README).
+4. **Testes automáticos:** o GitHub Actions roda a suíte inteira no seu PR (estático, paridade, Linux e Windows de ponta a ponta). O PR só é aceito com tudo verde. Mudou um comportamento? Acrescente o cenário em `testes/ci/` (veja [Testes](docs/tecnico/09-testes.md#testes-automáticos-github-actions)). Uma configuração que deve ser recusada vira uma fixture em `testes/ci/fixtures/invalidos/`, com a linha `# espera: <trecho da mensagem de erro>`: a paridade confere que os dois geradores recusam **por esse motivo**.
 5. **Testes** numa homologação: `testes/testar.sh <dominio> externo` (de fora) e `interno` (de dentro). Se mexer em limites, use também `TESTAR_LIMITE=1`.
 6. **Nada de dados reais** no repositório: domínios, IPs, nomes de pessoas e de municípios ficam no `.env` (que não vai para o Git). Use os exemplos genéricos (`seumunicipio.uf.gov.br`, `203.0.113.10`).
 7. **README atualizado** quando mudar comportamento ou variável.

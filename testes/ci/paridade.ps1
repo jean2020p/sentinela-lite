@@ -53,11 +53,22 @@ foreach ($fx in Get-ChildItem (Join-Path $PSScriptRoot 'fixtures\validos\*.env')
     else { $falhou++; Write-Host ("  [FALHOU] {0}: {1} arquivo(s) diferente(s): {2}" -f $fx.BaseName, $dif.Count, (($dif | Select-Object -First 5) -join ', ')) }
 }
 
-Write-Host '== cenarios INVALIDOS: os dois recusam'
+Write-Host '== cenarios INVALIDOS: os dois recusam, PELO MOTIVO CERTO'
+# cada fixture diz o motivo numa linha "# espera: <regex>"; recusar por outro erro
+# (ex.: faltou um campo obrigatorio) nao conta como teste do caso
 foreach ($fx in Get-ChildItem (Join-Path $PSScriptRoot 'fixtures\invalidos\*.env')) {
     $r = Invoke-Geradores $fx.BaseName $fx.FullName
-    if ($r[0] -ne 0 -and $r[1] -ne 0) { $ok++; Write-Host ("  [OK    ] {0}: recusado pelos dois" -f $fx.BaseName) }
-    else { $falhou++; Write-Host ("  [FALHOU] {0}: gerar.sh={1} gerar.ps1={2} (os dois deveriam recusar)" -f $fx.BaseName, $r[0], $r[1]) }
+    $espera = ([regex]::Match([IO.File]::ReadAllText($fx.FullName, $utf8), '(?m)^#\s*espera:\s*(.+?)\s*$')).Groups[1].Value
+    # sem espacos nem quebras: o PowerShell quebra a mensagem no meio das palavras
+    $msgSh = ((Get-Content (Join-Path $r[2] 'log.txt') -Encoding UTF8 -ErrorAction SilentlyContinue) -join '') -replace '\s', ''
+    $msgPs = ((Get-Content (Join-Path $r[3] 'log.txt') -Encoding UTF8 -ErrorAction SilentlyContinue) -join '') -replace '\s', ''
+    if ($r[0] -eq 0 -or $r[1] -eq 0) { $falhou++; Write-Host ("  [FALHOU] {0}: gerar.sh={1} gerar.ps1={2} (os dois deveriam recusar)" -f $fx.BaseName, $r[0], $r[1]) }
+    elseif (-not $espera) { $falhou++; Write-Host ("  [FALHOU] {0}: falta a linha '# espera: <motivo>' na fixture" -f $fx.BaseName) }
+    elseif ($msgSh -notmatch $espera -or $msgPs -notmatch $espera) {
+        $falhou++; Write-Host ("  [FALHOU] {0}: recusado por outro motivo (esperado /{1}/)" -f $fx.BaseName, $espera)
+        Write-Host "           gerar.sh:  $($msgSh.Substring([Math]::Max(0, $msgSh.Length - 160)))"; Write-Host "           gerar.ps1: $($msgPs.Substring([Math]::Max(0, $msgPs.Length - 160)))"
+    }
+    else { $ok++; Write-Host ("  [OK    ] {0}: recusado pelos dois (/{1}/)" -f $fx.BaseName, $espera) }
 }
 
 Remove-Item $Trab -Recurse -Force -ErrorAction SilentlyContinue

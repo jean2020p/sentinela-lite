@@ -12,6 +12,7 @@
 #   .\acesso-restrito.ps1 listar
 #   .\acesso-restrito.ps1 agente novo|listar|revogar|desvincular [UNIDADE]   (OUVINTE=1)
 #   .\acesso-restrito.ps1 diagnostico      confere se tudo consegue rodar (tambem diario)
+#   .\acesso-restrito.ps1 config mostrar|situacao|aplicar <arq>|confirmar <id>|reverter <id>   (usado pelo painel)
 #   --cliente <C>  (com CLIENTES no .env): liberar, bloquear, desbloquear, remover e agente agem
 #                  no cliente C: zona C__<ZONA>, lista de bloqueio do cliente, unidade C__<UNIDADE>
 # Cada alteracao: guarda as listas anteriores em listas\historico\, roda
@@ -36,11 +37,12 @@ if (-not $admin) {
 if (-not ((Test-Path $ZON) -and (Test-Path $BLQ))) { Write-Host "Listas nao encontradas em $L. A proxy esta instalada?"; exit 1 }
 # Opcoes (em qualquer posicao): --confirmar (bloqueio de IP de agente/zona/rede interna sem
 # perguntar), --expira <30m|24h|7d>, --falso-positivo, --automatico (uso do ouvinte)
-$Confirmar = $false; $FalsoPositivo = $false; $Automatico = $false; $Expira = ''; $Cliente = ''; $rc = 0
+$Confirmar = $false; $FalsoPositivo = $false; $Automatico = $false; $Expira = ''; $Cliente = ''; $ConfirmarEm = 0; $rc = 0
 $todos = @(@($Arg3) + @($Resto) | Where-Object { $_ -ne '' }); $sobra = @(); $prox = ''
 foreach ($a in $todos) {
     if ($prox -eq 'expira') { $Expira = $a; $prox = ''; continue }
     if ($prox -eq 'cliente') { $Cliente = $a; $prox = ''; continue }
+    if ($prox -eq 'confirmar_em') { if ($a -match '^\d{1,4}$') { $ConfirmarEm = [int]$a }; $prox = ''; continue }
     switch -regex ($a) {
         '^--confirmar$' { $Confirmar = $true; break }
         '^--falso-positivo$' { $FalsoPositivo = $true; break }
@@ -48,6 +50,7 @@ foreach ($a in $todos) {
         '^--expira$' { $prox = 'expira'; break }
         '^--expira=' { $Expira = $a.Substring(9); break }
         '^--cliente$' { $prox = 'cliente'; break }
+        '^--confirmar-em$' { $prox = 'confirmar_em'; break }
         '^--cliente=' { $Cliente = $a.Substring(10); break }
         default { $sobra += $a }
     }
@@ -513,6 +516,127 @@ function Invoke-Agente([string]$sub, [string]$un) {
     }
 }
 
+# ---- configuracao pelo painel administrativo (proxy\painel.env) -------------------------------
+# O painel grava hosts, clientes, rede interna e os recursos de ligar/desligar no painel.env,
+# que vale por cima do proxy\.env. Aplicar = validar numa copia do gerador, guardar a anterior
+# e reaplicar pelo configurar-windows.ps1 (backup e reversao automatica). Mudanca que pode cortar
+# o acesso do administrador volta sozinha (tarefa agendada) se nao for confirmada a tempo.
+$PROXY = Join-Path $Pasta 'proxy'; $PENV = Join-Path $PROXY 'painel.env'; $PHIST = Join-Path $PROXY 'painel-historico'
+$PPEND = Join-Path $PROXY 'painel-pendente.env'
+$RX_CHAVE = '^(SISTEMAS|CLIENTES|IPS_LIBERADOS|USAR_CLOUDFLARE|LETSENCRYPT_EMAIL|TITULO|SUBTITULO|ORG_NOME|ORG_SETOR|RESPONSAVEL|APENAS_DOMINIO|HTTP2|TLS_SESSION_TICKETS|TLS_EARLY_DATA|LIMITE_REQ_POR_SEGUNDO|LIMITE_REQ_RAJADA|LIMITE_CONEXOES_POR_IP|TEMPO_LIMITE_CLIENTE|OCULTAR_ERROS_DO_SISTEMA|OUVINTE|AGENTE_EXPIRA|AUTOBLOQUEIO|AUTOBLOQUEIO_LIMITE|AUTOBLOQUEIO_HORAS|FIREWALL_RESTRITO|IPS_GESTAO|PORTAS_PUBLICAS|FIREWALL_PROXY_RESTRITA|PORTA_AGENTES|[A-Z][A-Z0-9_]{0,30}_(ATIVO|NOME|DOMINIO|UPSTREAM|SSL|SSL_CERT|SSL_KEY|ROTAS_RESTRITAS|PROTEGER_GRAPHQL_RESET|ZONAS|PORTA|CLIENTE|IPS_LIBERADOS))$'
+$RX_FORA = '^(OUVINTE_PORTA|INSPECAO_PORTA|PAINEL.*)$'
+function Read-EnvArq([string]$a) {
+    $h = [ordered]@{}
+    if (Test-Path $a) { foreach ($l in [IO.File]::ReadAllLines($a, $utf8)) { if ($l -match '^\s*([A-Z_][A-Z0-9_]*)\s*=(.*)$') { $h[$Matches[1]] = $Matches[2].Trim().Trim('"') } } }
+    return $h
+}
+function Invoke-ConfigInstalar {   # reaplica com o .env + painel.env atuais; 0 ou 2 = ok
+    $c = Join-Path $PROXY 'scripts\configurar-windows.ps1'
+    $ErrorActionPreference = 'Continue'
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $c -Pasta $Pasta *> $null
+    return $LASTEXITCODE
+}
+function Write-ConfigLog([string]$acao, [string]$id) {
+    Add-Content -Path $LOG -Encoding UTF8 -Value ("{0}`t{1}`t{2}`t{3}`t" -f (Get-Date -Format 'dd/MM/yyyy HH:mm:ss'), $quem, $acao, $id)
+}
+function Invoke-Config([string]$sub, [string]$arg) {
+    switch ($sub) {
+        'mostrar' {
+            $v = Read-EnvArq (Join-Path $PROXY '.env')
+            $p = Read-EnvArq $PENV
+            foreach ($k in $p.Keys) { $v[$k] = $p[$k] }
+            foreach ($k in @($v.Keys | Sort-Object)) { if ($k -cmatch $RX_CHAVE -and $k -cnotmatch $RX_FORA) { Write-Host "$k=$($v[$k])" } }
+        }
+        'situacao' {
+            if (Test-Path $PPEND) { $pe = Read-EnvArq $PPEND; Write-Host "PENDENTE $($pe['ID'])"; Write-Host "ATE $($pe['ATE'])" } else { Write-Host 'NADA PENDENTE' }
+            Write-Host "GERADOR $PROXY"
+        }
+        'aplicar' {
+            if (-not (Test-Path (Join-Path $PROXY 'gerar.ps1'))) { Write-Host "ERRO: o gerador nao esta em $PROXY"; $script:rc = 1; return }
+            if (-not $arg -or -not (Test-Path $arg)) { Write-Host "ERRO: arquivo da configuracao nao encontrado: $arg"; $script:rc = 1; return }
+            if (Test-Path $PPEND) { Write-Host 'ERRO: ha uma configuracao esperando confirmacao; confirme ou reverta antes'; $script:rc = 1; return }
+            $linhas = @("# Configuracao feita pelo painel administrativo (vale por cima do .env). Gerado: nao edite a mao.", "# $(Get-Date -Format 'dd/MM/yyyy HH:mm:ss') por $quem")
+            $vistos = @{}; $n = 0
+            foreach ($l in [IO.File]::ReadAllLines($arg, $utf8)) {
+                $n++
+                if (-not $l.Trim() -or $l.TrimStart().StartsWith('#')) { continue }
+                if ($l -notmatch '^([A-Z_][A-Z0-9_]*)=(.*)$') { Write-Host "ERRO: linha $n invalida"; $script:rc = 1; return }
+                $k = $Matches[1]; $val = $Matches[2]
+                if ($k -cnotmatch $RX_CHAVE -or $k -cmatch $RX_FORA) { Write-Host "ERRO: $k nao pode ser configurada pelo painel (fica no .env)"; $script:rc = 1; return }
+                if ($val -match '[\x00-\x1f\x7f"`$\\]' -or $val.Length -gt 2000) { Write-Host "ERRO: valor invalido em $k"; $script:rc = 1; return }
+                if ($vistos.ContainsKey($k)) { Write-Host "ERRO: $k repetida"; $script:rc = 1; return }
+                $vistos[$k] = 1; $linhas += "$k=$val"
+            }
+            # 1) valida numa copia do gerador: se nao passar, nada muda
+            $tst = Join-Path $env:TEMP ('sentinela-config-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+            New-Item -ItemType Directory -Force $tst | Out-Null
+            foreach ($i in 'gerar.ps1', 'templates', 'scripts', 'VERSION', 'versoes-seguras.conf') { if (Test-Path (Join-Path $PROXY $i)) { Copy-Item (Join-Path $PROXY $i) $tst -Recurse } }
+            $cand = Join-Path $tst 'painel.env'
+            [IO.File]::WriteAllText($cand, (($linhas -join "`n") + "`n"), $utf8)
+            $env:AR_PAINEL_ENV = $cand
+            $ErrorActionPreference = 'Continue'
+            $saidaGerar = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $tst 'gerar.ps1') (Join-Path $PROXY '.env') 2>&1 | Out-String
+            $codGerar = $LASTEXITCODE
+            $ErrorActionPreference = 'Stop'
+            Remove-Item Env:\AR_PAINEL_ENV
+            if ($codGerar -ne 0) {
+                $m = [regex]::Match($saidaGerar, 'ERRO: ([^\r\n]+)')
+                Write-Host "ERRO: a configuracao nao passou na validacao: $(if ($m.Success) { $m.Groups[1].Value } else { 'veja o gerador' })"
+                Remove-Item $tst -Recurse -Force -ErrorAction SilentlyContinue; $script:rc = 1; return
+            }
+            # 2) guarda a anterior e reaplica pelo configurar-windows.ps1
+            $id = Get-Date -Format 'yyyyMMddHHmmss'
+            New-Item -ItemType Directory -Force $PHIST | Out-Null
+            $hist = Join-Path $PHIST "painel-$id.env"
+            if (Test-Path $PENV) { Copy-Item $PENV $hist -Force } else { [IO.File]::WriteAllText($hist, '', $utf8) }
+            Copy-Item $cand $PENV -Force
+            Remove-Item $tst -Recurse -Force -ErrorAction SilentlyContinue
+            $c = Invoke-ConfigInstalar
+            if ($c -notin 0, 2) {
+                if ((Get-Item $hist).Length -gt 0) { Copy-Item $hist $PENV -Force } else { Remove-Item $PENV -Force }
+                Invoke-ConfigInstalar | Out-Null
+                Write-Host 'ERRO: a instalacao recusou a configuracao nova (nginx); a anterior continua valendo. Veja logs\instalacao.log'
+                $script:rc = 1; return
+            }
+            @(Get-ChildItem $PHIST -Filter 'painel-*.env' | Sort-Object Name -Descending) | Select-Object -Skip 30 | Remove-Item -Force
+            Write-ConfigLog 'config-aplicada' $id
+            if ($script:ConfirmarEm -gt 0) {
+                # mudanca que pode cortar o acesso: volta sozinha se nao for confirmada a tempo
+                $ate = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + $script:ConfirmarEm
+                [IO.File]::WriteAllText($PPEND, "ID=$id`nATE=$ate`n", $utf8)
+                try {
+                    $a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" config reverter $id"
+                    $g = New-ScheduledTaskTrigger -Once -At (Get-Date).AddSeconds($script:ConfirmarEm)
+                    Register-ScheduledTask -TaskName "SentinelaConfigReverter-$id" -Action $a -Trigger $g -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
+                } catch { Write-Host "AVISO: nao consegui agendar a reversao automatica: $($_.Exception.Message)" }
+                Write-Host "PENDENTE $id $ate"
+            }
+            Write-Host "OK: configuracao aplicada ($id)."
+        }
+        'confirmar' {
+            if (-not (Test-Path $PPEND)) { Write-Host 'ERRO: nenhuma configuracao esperando confirmacao'; $script:rc = 1; return }
+            $pe = Read-EnvArq $PPEND
+            if ($arg -ne $pe['ID']) { Write-Host "ERRO: a configuracao esperando confirmacao e a $($pe['ID'])"; $script:rc = 1; return }
+            Unregister-ScheduledTask -TaskName "SentinelaConfigReverter-$arg" -Confirm:$false -ErrorAction SilentlyContinue
+            Remove-Item $PPEND -Force
+            Write-ConfigLog 'config-confirmada' $arg
+            Write-Host "OK: configuracao $arg mantida."
+        }
+        'reverter' {
+            $hist = Join-Path $PHIST "painel-$arg.env"
+            if ($arg -notmatch '^\d{14}$' -or -not (Test-Path $hist)) { Write-Host "ERRO: versao $arg nao encontrada no historico"; $script:rc = 1; return }
+            if ((Get-Item $hist).Length -gt 0) { Copy-Item $hist $PENV -Force } elseif (Test-Path $PENV) { Remove-Item $PENV -Force }
+            $c = Invoke-ConfigInstalar
+            if ($c -notin 0, 2) { Write-Host 'ERRO: nao consegui reaplicar a configuracao anterior; veja logs\instalacao.log'; $script:rc = 1; return }
+            if ((Test-Path $PPEND) -and (Read-EnvArq $PPEND)['ID'] -eq $arg) { Remove-Item $PPEND -Force }
+            Unregister-ScheduledTask -TaskName "SentinelaConfigReverter-$arg" -Confirm:$false -ErrorAction SilentlyContinue
+            Write-ConfigLog 'config-revertida' $arg
+            Write-Host "OK: configuracao anterior a $arg restaurada."
+        }
+        default { Write-Host 'use: config mostrar | config situacao | config aplicar <arquivo> [--confirmar-em <segundos>] | config confirmar <id> | config reverter <id>'; $script:rc = 1 }
+    }
+}
+
 # ---- autodiagnostico da maquina principal (Windows) --------------------------------------
 function Show-Diagnostico([switch]$SemSair) {
     $res = New-Object System.Collections.Generic.List[string]; $script:dErros = 0; $script:dAvisos = 0
@@ -624,6 +748,7 @@ switch ($Acao) {
     'listar'    { Show-Lista }
     'agente'    { Invoke-Agente $(if ($Ip) { $Ip } else { 'listar' }) $Arg3; exit $script:rc }
     'agentes'   { Invoke-Agente 'listar' '' }
+    'config'    { [Console]::OutputEncoding = $utf8; Invoke-ComTravaAgentes { Invoke-Config $(if ($Ip) { $Ip } else { 'situacao' }) $Arg3 } 'config'; exit $script:rc }
     'diagnostico' { try { Invoke-ComTravaListas { Invoke-Expirar } | Out-Null } catch { }; Show-Diagnostico }
     default     { Write-Host "Acao desconhecida: $Acao (use: consultar | liberar | bloquear | desbloquear | bloqueios | remover | listar | agente | diagnostico)"; exit 1 }
 }

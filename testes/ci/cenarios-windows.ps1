@@ -449,6 +449,44 @@ Set-EnvVal 'ESUS_PORTA' '443'; Set-EnvVal 'ESUS_CLIENTE' ''; Set-EnvVal 'CLIENTE
 $r = Invoke-Reaplicar; Confere 'volta sem cliente e na 443' 'True' ($r -in 0, 2)
 Confere 'sistema de volta na 443' '200' (Get-Cod '127.0.0.1' '/')
 
+Secao '9d. Configuracao pelo painel (painel.env por cima do .env)'
+function New-Proposta([hashtable]$troca) {   # configuracao atual com essas chaves trocadas
+    $cfg = [ordered]@{}
+    foreach ($l in ((Invoke-Ferramenta @('config', 'mostrar')) -split "`r?`n")) { if ($l -match '^([A-Z_][A-Z0-9_]*)=(.*)$') { $cfg[$Matches[1]] = $Matches[2].TrimEnd() } }
+    foreach ($k in $troca.Keys) { $cfg[$k] = $troca[$k] }
+    $arq = Join-Path $Trab 'proposta.env'
+    [IO.File]::WriteAllText($arq, ((@($cfg.Keys | ForEach-Object { "$_=$($cfg[$_])" }) -join "`n") + "`n"), $utf8)
+    return $arq
+}
+function Get-Cod9443 { $c = & curl.exe -sk -m 15 -o NUL -w '%{http_code}' --resolve "${Dom}:9443:127.0.0.1" "https://${Dom}:9443/" 2>$null; if (-not $c) { '000' } else { $c } }
+$PEND = "$N\proxy\painel-pendente.env"
+$m = Invoke-Ferramenta @('config', 'mostrar')
+Confere 'config mostrar traz a configuracao atual' 'True False' "$($m -match "(?m)^ESUS_DOMINIO=$([regex]::Escape($Dom))\s*$") $($m -match '(?m)^INSPECAO_PORTA=')"
+$s = Invoke-Ferramenta @('config', 'aplicar', (New-Proposta @{ ESUS_PORTA = '9443' })); $r = $LASTEXITCODE
+Confere 'aplicar pelo painel: ESUS_PORTA=9443' '0' "$r"
+if ($r -ne 0) { Write-Anotacao 'error' 'config aplicar' ($s + ((Get-Content "$N\logs\instalacao.log" -Tail 20 -ErrorAction SilentlyContinue) -join "`n")) }
+Confere 'sistema na 9443 (configurado pelo painel)' '200' (Get-Cod9443)
+$s = Invoke-Ferramenta @('config', 'aplicar', (New-Proposta @{ ESUS_PORTA = '80' })); $r = $LASTEXITCODE
+Confere 'configuracao invalida recusada, nada muda' '1 True 200' "$r $($s -match 'nao passou na validacao') $(Get-Cod9443)"
+[IO.File]::WriteAllText((Join-Path $Trab 'proibida.env'), "INSPECAO_PORTA=1`n", $utf8)
+$s = Invoke-Ferramenta @('config', 'aplicar', (Join-Path $Trab 'proibida.env')); $r = $LASTEXITCODE
+Confere 'chave que fica so no .env e recusada' '1 True' "$r $($s -match 'fica no .env')"
+$r = Invoke-Reaplicar; Confere 'reaplicar (Alterar configuracao) mantem o painel.env' 'True 200' "$($r -in 0, 2) $(Get-Cod9443)"
+$s = Invoke-Ferramenta @('config', 'aplicar', (New-Proposta @{ ESUS_PORTA = '443' }), '--confirmar-em', '20')
+$id = [regex]::Match($s, 'PENDENTE (\d{14}) ').Groups[1].Value
+Confere 'aplicar com confirmacao fica pendente' 'True' ([bool]$id -and (Test-Path $PEND))
+Confere 'pendente: a mudanca ja vale (443)' '200' (Get-Cod '127.0.0.1' '/')
+for ($i = 0; $i -lt 240 -and (Test-Path $PEND); $i++) { Start-Sleep 1 }
+Confere 'sem confirmar: voltou sozinho para a 9443' 'False 200' "$(Test-Path $PEND) $(Get-Cod9443)"
+$s = Invoke-Ferramenta @('config', 'aplicar', (New-Proposta @{ ESUS_PORTA = '443' }), '--confirmar-em', '600')
+$id = [regex]::Match($s, 'PENDENTE (\d{14}) ').Groups[1].Value
+Invoke-Ferramenta @('config', 'confirmar', $id) | Out-Null; $r = $LASTEXITCODE
+Confere 'confirmar mantem a mudanca' '0 False' "$r $(Test-Path $PEND)"
+Confere 'confirmado: sistema na 443' '200' (Get-Cod '127.0.0.1' '/')
+Confere 'tarefa de reversao removida' '0' (@(Get-ScheduledTask -TaskName "SentinelaConfigReverter-$id" -ErrorAction SilentlyContinue).Count)
+Remove-Item "$N\proxy\painel.env" -Force -ErrorAction SilentlyContinue
+$r = Invoke-Reaplicar; Confere 'sem o painel.env: volta so ao .env' 'True' ($r -in 0, 2)
+
 Secao '10. Assinatura do nginx sem gpg'
 if ($CacheNginx -and (Test-Path "$CacheNginx.asc")) {
     . "$N\assinatura-pgp.ps1"

@@ -64,6 +64,13 @@ Antes de instalar, confira:
 - [ ] O backup do banco do e-SUS foi feito, como de costume. O Sentinela Lite não mexe no banco, mas é boa prática antes de qualquer manutenção.
 - [ ] Você está num usuário **Administrador** do computador.
 
+**O instalador confere a máquina antes de mudar qualquer coisa.** Se faltar algo que impeça a proteção de funcionar, ele **para sem ter mexido em nada** e mostra o que falta e como resolver. Exemplos: porta 80/443 usada por outro programa (IIS, Apache), Windows ou PowerShell antigos, política de grupo bloqueando scripts, systemd ausente no Linux, SELinux sem a liberação para o e-SUS. Os itens marcados como **aviso** não impedem, mas merecem atenção (ex.: relógio sem sincronização). Para conferir um servidor **antes** de instalar, sem mudar nada:
+
+| | Comando (na pasta do pacote ou de onde está o instalador) |
+|---|---|
+| **Windows** | Basta **abrir o instalador**: a conferência roda antes da primeira tela e, com impedimento, ele explica e fecha sem instalar. O relatório fica em `%TEMP%\sentinela-lite-requisitos.txt`. Depois de instalado: `powershell -ExecutionPolicy Bypass -File "C:\Program Files\nginx-acesso-restrito\proxy\scripts\verificar-requisitos.ps1"` |
+| **Linux** | `sudo ./scripts/verificar-requisitos.sh` |
+
 ### 1.2 Instalar no Windows
 
 1. Baixe o arquivo **`sentinela-lite_setup_v<versão>_Windows.exe`** na página **Releases** do repositório.
@@ -137,7 +144,7 @@ Funciona em Ubuntu, Debian e AlmaLinux.
 | E-mail | O e-mail para os avisos do certificado |
 | Município e setor | Aparecem na página de bloqueio |
 
-O instalador faz o resto: instala o que faltar, prepara o e-SUS com backup, instala a proteção, emite o certificado e mostra no fim o resultado da conferência.
+O instalador **primeiro confere o servidor** (sem mudar nada; se faltar algo que impeça, para ali e diz o que fazer). Depois faz o resto: instala o que faltar, prepara o e-SUS com backup, instala a proteção, emite o certificado e mostra no fim o resultado da conferência.
 
 **Não apague a pasta descompactada:** a configuração (`.env`) fica nela, e é nela que você muda a configuração depois ([2.3](#23-mudar-a-configuração-ips-domínio-e-mail)).
 

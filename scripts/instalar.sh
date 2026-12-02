@@ -15,6 +15,14 @@ CONF_NOME="${CONF_NOME:-acesso-restrito.conf}"
 
 [ "$(id -u)" = 0 ] || { echo "Execute como root (sudo ./instalar.sh)."; exit 1; }
 
+# ---- 1º: verificação prévia (nada é instalado nem alterado antes dela) --------------------
+# O instalar-linux.sh já verifica (REQUISITOS_OK=1); pelo caminho manual, verifica aqui.
+if [ "${REQUISITOS_OK:-0}" != 1 ]; then
+  [ -x ./verificar-requisitos.sh ] || { echo "ERRO: verificar-requisitos.sh não encontrado (gere de novo com ./gerar.sh)."; exit 1; }
+  OUVINTE="${OUVINTE:-0}" OUVINTE_PORTA="${OUVINTE_PORTA:-18090}" INSPECAO_PORTA="${INSPECAO_PORTA:-18089}" \
+  FIREWALL_PROXY_RESTRITA="${FIREWALL_PROXY_RESTRITA:-0}" PORTA_AGENTES="${PORTA_AGENTES:-8443}" ./verificar-requisitos.sh || exit 1
+fi
+
 # ---- Versão: instalação nova, atualização ou reinstalação ----------------------
 # A versão instalada fica em $CONF_DIR/versao.env; cada instalação vira uma linha em
 # $AR_BACKUPS/versao-historico.log. Voltar para uma versão MAIS ANTIGA só de propósito

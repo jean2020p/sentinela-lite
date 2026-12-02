@@ -58,6 +58,8 @@ Type: filesandordirs; Name: "{commonprograms}\Agente da UBS (nginx-acesso-restri
 
 [Files]
 Source: "{#Origem}\agente-ubs.ps1"; DestDir: "{app}"; Flags: ignoreversion
+; verificação prévia: extraída para a pasta temporária e rodada ANTES de qualquer mudança
+Source: "..\scripts\verificar-requisitos.ps1"; Flags: dontcopy
 Source: "{#Origem}\configurar-agente.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Origem}\agente-agora.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "icones\agente.ico"; DestDir: "{app}"; Flags: ignoreversion
@@ -103,8 +105,62 @@ end;
 
 { Versão já instalada (a do desinstalador registrado). Downgrade só de propósito:
   /PERMITIRDOWNGRADE=1 (ex.: a versão nova teve um problema crítico), e na tela confirma. }
+function LinhasCom(const txt, marca: string): string;
+var
+  l: TStringList;
+  i: Integer;
+begin
+  Result := '';
+  l := TStringList.Create;
+  try
+    l.Text := txt;
+    for i := 0 to l.Count - 1 do
+      if Pos(marca, l[i]) = 1 then Result := Result + '- ' + Trim(Copy(l[i], Length(marca) + 1, 1000)) + #13#10;
+  finally
+    l.Free;
+  end;
+end;
+
+{ Verificação prévia (modo agente): roda ANTES de qualquer mudança; com impedimento,
+  nada é instalado. Relatório em %TEMP%\sentinela-lite-requisitos.txt. }
+function VerificarRequisitos(): Boolean;
+var
+  rc: Integer;
+  rel, copia: string;
+  txt: AnsiString;
+begin
+  Result := True;
+  ExtractTemporaryFile('verificar-requisitos.ps1');
+  rel := ExpandConstant('{tmp}\requisitos.txt');
+  copia := ExpandConstant('{%TEMP}\sentinela-lite-requisitos.txt');
+  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+       '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\verificar-requisitos.ps1') +
+       '" -Agente -Saida "' + rel + '"', '', SW_HIDE, ewWaitUntilTerminated, rc) then rc := -1;
+  if not LoadStringFromFile(rel, txt) then
+  begin
+    txt := '[FALTA]   o PowerShell nao executou a verificacao (codigo ' + IntToStr(rc) + '): politica de grupo que bloqueia scripts, ' +
+           'AppLocker/WDAC, antivirus ou PowerShell danificado. O agente tambem nao rodaria.' + #13#10 +
+           'NADA foi alterado nesta maquina.' + #13#10;
+    rc := 1;
+  end;
+  SaveStringToFile(copia, txt, False);
+  Log(txt);
+  if rc <> 0 then
+  begin
+    Result := False;
+    if not Silencioso() then
+      MsgBox('A verificação prévia encontrou impedimento(s). O agente NÃO foi instalado e nada foi alterado.' + #13#10#13#10 +
+             LinhasCom(txt, '[FALTA]') + #13#10 + 'Relatório completo: ' + copia, mbError, MB_OK);
+  end
+  else if (LinhasCom(txt, '[AVISO]') <> '') and not Silencioso() then
+    Result := MsgBox('A verificação prévia passou, com aviso(s):' + #13#10#13#10 + LinhasCom(txt, '[AVISO]') + #13#10 +
+                     'Deseja continuar a instalação?', mbConfirmation, MB_YESNO) = IDYES;
+end;
+
 function InitializeSetup(): Boolean;
 begin
+  { 1º: verificação prévia, antes de QUALQUER mudança }
+  if not VerificarRequisitos() then begin Result := False; exit; end;
   Result := True; DowngradeAg := False; VersaoPrevAg := '';
   RegQueryStringValue(HKLM, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{9D0B6A21-4E37-4C8B-A1F5-2B7E6C0D93A4}_is1',
     'DisplayVersion', VersaoPrevAg);

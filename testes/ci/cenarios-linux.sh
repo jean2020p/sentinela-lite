@@ -85,6 +85,19 @@ secao "1. Instalação guiada pelo pacote (como na documentação; nginx oficial
 confere "pacote: instalar-linux.sh executável" sim "$([ -x "$TRAB/repo/instalar-linux.sh" ] && [ -x "$TRAB/repo/gerar.sh" ] && echo sim || echo nao)"
 confere "pacote do agente: os dois scripts executáveis" sim "$([ -x "$TRAB/agente-pacote/agente-ubs.sh" ] && [ -x "$TRAB/agente-pacote/instalar-agente.sh" ] && echo sim || echo nao)"
 confere "pacotes: nenhum .sh com CRLF" 0 "$(grep -rlI $'\r' --include='*.sh' "$TRAB/repo" "$TRAB/agente-pacote" | wc -l)"
+# verificação prévia: roda ANTES de qualquer mudança; com impedimento, nada é instalado
+(cd "$TRAB/repo" && ./scripts/verificar-requisitos.sh >"$TRAB/req.log" 2>&1); r=$?
+confere "verificação prévia: servidor limpo passa" 0 "$r"
+[ "$r" = 0 ] || anota error "verificar-requisitos.sh" "$(grep -E 'FALTA|AVISO' "$TRAB/req.log")"
+confere "verificação prévia: sem root é recusada" 1 "$(cd "$TRAB/repo" && setpriv --reuid=nobody --regid=nogroup --clear-groups ./scripts/verificar-requisitos.sh >/dev/null 2>&1; echo $?)"
+nginx_antes="$(command -v nginx || echo nenhum)"; pac_antes="$(dpkg -l 2>/dev/null | wc -l)"
+python3 -c 'import socket,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("0.0.0.0", 80)); s.listen(1); time.sleep(300)' & pid_80=$!
+sleep 1
+(cd "$TRAB/repo" && printf '%s\n' 203.0.113.10 n "$DOM" "" ci@exemplo.org "Municipio Teste" "" | ./instalar-linux.sh >"$TRAB/req-guiado.log" 2>&1); r=$?
+kill "$pid_80" 2>/dev/null; wait "$pid_80" 2>/dev/null
+confere "porta 80 de outro programa: instalação guiada aborta na verificação" sim "$([ "$r" != 0 ] && grep -q 'porta 80 ocupada por: python3' "$TRAB/req-guiado.log" && echo sim || echo nao)"
+confere "abortou sem mexer em nada (nginx, pacotes, configuração)" "$nginx_antes $pac_antes nao nao" \
+  "$(command -v nginx || echo nenhum) $(dpkg -l 2>/dev/null | wc -l) $([ -e /etc/nginx/acesso-restrito ] && echo sim || echo nao) $([ -e "$TRAB/repo/.env" ] && echo sim || echo nao)"
 # respostas: IP da Secretaria; "n" para liberar a rede local (se a máquina não tiver rede local
 # a pergunta não aparece, o "n" vira um domínio inválido e o domínio é perguntado de novo);
 # domínio; endereço interno (padrão); e-mail; município; setor (padrão)
@@ -306,7 +319,12 @@ acesso-restrito agente revogar UBS_FW >/dev/null 2>&1
 python3 -c 'import socket,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("0.0.0.0", 9443)); s.listen(1); time.sleep(120)' & pid_porta=$!
 sleep 1; antes="$(hash_nginx)"
 env_set PORTA_AGENTES 9443; instala; r=$?
-confere "porta dos agentes já ocupada: instalação recusada" sim "$([ "$r" != 0 ] && grep -q 'não aplicou a configuração nova' "$TRAB/instalar.log" && echo sim || echo nao)"
+confere "porta dos agentes já ocupada: a verificação prévia recusa" sim "$([ "$r" != 0 ] && grep -q 'porta 9443 (porta dos agentes) ocupada por: python3' "$TRAB/instalar.log" && echo sim || echo nao)"
+confere "verificação prévia recusou: nada mudou" "$antes" "$(hash_nginx)"
+# 2ª linha de defesa (se a porta for ocupada entre a verificação e a instalação):
+# a instalação confere se o nginx aplicou a configuração e desfaz tudo
+export REQUISITOS_OK=1; instala; r=$?; unset REQUISITOS_OK
+confere "sem a verificação prévia, a conferência do reload recusa" sim "$([ "$r" != 0 ] && grep -q 'não aplicou a configuração nova' "$TRAB/instalar.log" && echo sim || echo nao)"
 confere "porta ocupada: /etc/nginx volta ao que era" "$antes" "$(hash_nginx)"
 confere "porta ocupada: a porta antiga (8443) segue no ar" 200 "$(a8443 "https://$DOM:8443/__ar/ip")"
 kill "$pid_porta" 2>/dev/null; wait "$pid_porta" 2>/dev/null

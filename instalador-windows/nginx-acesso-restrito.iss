@@ -90,6 +90,8 @@ Type: filesandordirs; Name: "{commonprograms}\nginx-acesso-restrito-ip"
 Source: "{#Stage}\nginx\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: "conf\nginx.conf"
 Source: "{#Stage}\nginx\conf\nginx.conf"; DestDir: "{app}\conf"; Flags: onlyifdoesntexist
 Source: "{#Stage}\nssm.exe"; DestDir: "{app}"; Flags: ignoreversion
+; verificação prévia: extraída para a pasta temporária e rodada ANTES de qualquer mudança
+Source: "{#Stage}\proxy\scripts\verificar-requisitos.ps1"; Flags: dontcopy
 ; Projeto (gerador, templates, scripts). O .env do cliente nunca é sobrescrito.
 Source: "{#Stage}\proxy\*"; DestDir: "{app}\proxy"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: ".env"
 Source: "{#OutDir}\nginx-acesso-restrito-desinstalar.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -251,11 +253,69 @@ begin
     Result := BackupDesinstalacaoEm(ExpandConstant('{userdesktop}\Backup nginx-acesso-restrito\maquina-e-esus') + '\');
 end;
 
+{ Linhas do relatório que começam com a marca dada (ex.: '[FALTA]'). }
+function LinhasCom(const txt, marca: string): string;
+var
+  l: TStringList;
+  i: Integer;
+begin
+  Result := '';
+  l := TStringList.Create;
+  try
+    l.Text := txt;
+    for i := 0 to l.Count - 1 do
+      if Pos(marca, l[i]) = 1 then Result := Result + '- ' + Trim(Copy(l[i], Length(marca) + 1, 1000)) + #13#10;
+  finally
+    l.Free;
+  end;
+end;
+
+{ Verificação prévia: roda ANTES de qualquer mudança (nada é copiado nem alterado antes
+  dela). Com impedimento, a instalação não acontece. Relatório em %TEMP%. }
+function VerificarRequisitos(const extra: string): Boolean;
+var
+  rc: Integer;
+  rel, copia: string;
+  txt: AnsiString;
+begin
+  Result := True;
+  ExtractTemporaryFile('verificar-requisitos.ps1');
+  rel := ExpandConstant('{tmp}\requisitos.txt');
+  copia := ExpandConstant('{%TEMP}\sentinela-lite-requisitos.txt');
+  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+       '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\verificar-requisitos.ps1') +
+       '" -Saida "' + rel + '"' + extra, '', SW_HIDE, ewWaitUntilTerminated, rc) then rc := -1;
+  if not LoadStringFromFile(rel, txt) then
+  begin
+    { o próprio PowerShell não rodou o script: política de grupo, AppLocker/WDAC, antivírus... }
+    txt := '[FALTA]   o PowerShell nao executou a verificacao (codigo ' + IntToStr(rc) + '): politica de grupo que bloqueia scripts, ' +
+           'AppLocker/WDAC, antivirus ou PowerShell danificado. Os scripts da protecao tambem nao rodariam.' + #13#10 +
+           'NADA foi alterado nesta maquina.' + #13#10;
+    rc := 1;
+  end;
+  SaveStringToFile(copia, txt, False);
+  Log(txt);
+  if rc <> 0 then
+  begin
+    Result := False;
+    if not EhSilencioso() then
+      MsgBox('A verificação prévia encontrou impedimento(s). A instalação NÃO foi feita e nada foi alterado.' + #13#10#13#10 +
+             LinhasCom(txt, '[FALTA]') + #13#10 + 'Relatório completo: ' + copia, mbError, MB_OK);
+  end
+  else if (LinhasCom(txt, '[AVISO]') <> '') and not EhSilencioso() then
+    Result := MsgBox('A verificação prévia passou, com aviso(s):' + #13#10#13#10 + LinhasCom(txt, '[AVISO]') + #13#10 +
+                     'Deseja continuar a instalação?', mbConfirmation, MB_YESNO) = IDYES;
+end;
+
 function InitializeSetup(): Boolean;
 var
-  prev, quando: string;
+  prev, quando, extra: string;
   rc: Integer;
 begin
+  { 1º: verificação prévia, antes de QUALQUER mudança (inclusive as permissões abaixo) }
+  extra := '';
+  if DirRegistrado() <> '' then extra := ' -Pasta "' + DirRegistrado() + '"';
+  if not VerificarRequisitos(extra) then begin Result := False; exit; end;
   Result := True;
   ProtegerDados();   { antes de procurar backups para restaurar }
   prev := VersaoAnterior();

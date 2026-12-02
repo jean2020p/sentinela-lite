@@ -79,6 +79,30 @@ if ($excl -match '(?m)^\s*(\d+)\s+(\d+)') {
 Set-Simulador $true
 Confere 'e-SUS simulado no ar (8080)' '200' (& curl.exe -s -o NUL -w '%{http_code}' http://127.0.0.1:8080/)
 
+Secao '0. Verificacao previa (antes de qualquer mudanca; com impedimento, nada e instalado)'
+$s = & powershell -NoProfile -ExecutionPolicy Bypass -File "$Raiz\scripts\verificar-requisitos.ps1" 2>&1 | Out-String; $r = $LASTEXITCODE
+Confere 'verificacao previa: maquina limpa passa' '0' $r
+if ($r -ne 0) { Write-Anotacao 'error' 'verificar-requisitos.ps1' (($s -split "`n" | Where-Object { $_ -match 'FALTA' }) -join "`n") }
+$relReq = Join-Path $env:TEMP 'sentinela-lite-requisitos.txt'
+function Invoke-InstaladorRecusado([string]$desc, [string]$motivo) {
+    Remove-Item $relReq -Force -ErrorAction SilentlyContinue
+    $p = Start-Process $Instalador -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/IPS=203.0.113.10', "/DOMINIO=$Dom", '/EMAIL=ci@exemplo.org', '/REDELOCAL=0') -PassThru
+    [void]$p.WaitForExit(300000)
+    Confere "${desc}: instalador recusa" 'True' ($p.ExitCode -ne 0)
+    Confere "${desc}: relatorio aponta o motivo" 'True' ([bool](Select-String -Path $relReq -SimpleMatch $motivo -Quiet -ErrorAction SilentlyContinue))
+    Confere "${desc}: nada foi instalado" 'False False' "$(Test-Path "$N\nginx.exe") $([bool](Get-Service nginx-acesso-restrito -ErrorAction SilentlyContinue))"
+}
+# outro programa na porta 80 (ex.: IIS, outro servidor web)
+$ocupa = Start-Process python -ArgumentList @('-c', '"import socket,time; s=socket.socket(); s.bind((''0.0.0.0'', 80)); s.listen(1); time.sleep(600)"') -WindowStyle Hidden -PassThru
+Start-Sleep 2
+Invoke-InstaladorRecusado 'porta 80 de outro programa' 'porta 80 ocupada por: python'
+Stop-Process -Id $ocupa.Id -Force -ErrorAction SilentlyContinue; Start-Sleep 1
+# politica de grupo exigindo scripts assinados: o proprio PowerShell nao roda a verificacao
+$pol = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell'
+New-Item $pol -Force | Out-Null; Set-ItemProperty $pol -Name EnableScripts -Value 1 -Type DWord; Set-ItemProperty $pol -Name ExecutionPolicy -Value 'AllSigned'
+Invoke-InstaladorRecusado 'GPO exigindo scripts assinados' 'o PowerShell nao executou a verificacao'
+Remove-Item $pol -Recurse -Force
+
 Secao '1. Instalacao silenciosa (sem nada instalado antes)'
 $p = Start-Process $Instalador -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/IPS=203.0.113.10', "/DOMINIO=$Dom", '/EMAIL=ci@exemplo.org', '/MUNICIPIO=Teste', '/REDELOCAL=0') -PassThru
 $terminou = $p.WaitForExit(900000)

@@ -14,6 +14,11 @@ echo "=============================================================="
 echo " Sentinela Lite: proteção gratuita para o e-SUS PEC"
 echo "=============================================================="
 
+# ---- 1º: verificação prévia. Nada é instalado nem alterado antes dela ------------------
+# (se faltar algo que impeça a proteção de funcionar, para aqui, sem ter mexido no servidor)
+if [ -f .env ]; then ./scripts/verificar-requisitos.sh --env .env || exit 1; else ./scripts/verificar-requisitos.sh || exit 1; fi
+echo
+
 # ---- o mínimo para gerar a configuração --------------------------------------------
 faltam=(); for c in python3 openssl curl; do command -v "$c" >/dev/null || faltam+=("$c"); done
 if [ ${#faltam[@]} -gt 0 ]; then
@@ -127,6 +132,11 @@ if [ "$usar_existente" = 0 ]; then
   chmod 600 .env
   echo; echo "Configuração salva em .env (para mudar depois: edite o .env e rode este comando de novo)."
 fi
+
+if [ "$usar_existente" = 0 ]; then   # configuração nova: confere o que depende dela (portas, e-SUS, domínio)
+  echo; ./scripts/verificar-requisitos.sh --env .env || { echo "A configuração foi salva em .env; corrija o que faltou e rode de novo."; exit 1; }
+fi
+export REQUISITOS_OK=1   # o instalar.sh não repete a verificação
 
 echo; echo "== Gerando a configuração..."
 ./gerar.sh .env

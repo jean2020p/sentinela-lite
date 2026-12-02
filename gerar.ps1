@@ -353,6 +353,7 @@ function New-Alvo([string]$alvo) {
         Copy-Item (Join-Path $PSScriptRoot 'scripts\pos-atualizacao.sh') "$cfgOut\pos-atualizacao.sh" -Force
         Copy-Item (Join-Path $PSScriptRoot 'scripts\nginx-confinamento.conf') "$cfgOut\nginx-confinamento.conf" -Force
         Copy-Item (Join-Path $PSScriptRoot 'scripts\instalar.sh') "$base\instalar.sh" -Force
+        Copy-Item (Join-Path $PSScriptRoot 'scripts\verificar-requisitos.sh') "$base\verificar-requisitos.sh" -Force
         Copy-Item (Join-Path $PSScriptRoot 'scripts\letsencrypt.sh') "$cfgOut\letsencrypt.sh" -Force
         Copy-Item (Join-Path $PSScriptRoot 'scripts\verificar-nginx.sh') "$cfgOut\verificar-nginx.sh" -Force
         Copy-Item (Join-Path $PSScriptRoot 'scripts\instalar-nginx-oficial.sh') "$base\instalar-nginx-oficial.sh" -Force

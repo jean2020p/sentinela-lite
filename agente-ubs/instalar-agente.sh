@@ -23,6 +23,28 @@ SERVIDOR="${SERVIDOR%/}"; UNIDADE="$(printf '%s' "$UNIDADE" | tr 'a-z' 'A-Z')"
 [[ "$SERVIDOR" =~ ^https://[A-Za-z0-9.:-]+$ ]] || { echo "Servidor inválido: $SERVIDOR (use https://dominio; o sinal não pode ir sem criptografia)"; exit 1; }
 [[ "$UNIDADE" =~ ^[A-Z][A-Z0-9_]{1,30}$ ]] || { echo "Unidade inválida: $UNIDADE"; exit 1; }
 [[ "$TOKEN" =~ ^[0-9a-f]{64}$ ]] || { echo "Token inválido (64 caracteres hexadecimais)."; exit 1; }
+# ---- verificação prévia: nada é instalado nem alterado antes dela ----------------------------
+req=0
+echo "== Verificação prévia do agente"
+if [ -d /run/systemd/system ]; then echo "[OK]      systemd (o agente roda por timer)"; else echo "[FALTA]   o systemd não está em uso: o agente roda por timer do systemd"; req=1; fi
+gp=""; command -v apt-get >/dev/null && gp=apt-get; command -v dnf >/dev/null && gp="${gp:-dnf}"
+for c in curl openssl; do
+  if command -v "$c" >/dev/null; then echo "[OK]      $c"
+  elif [ -n "$gp" ]; then echo "[INSTALA] $c ($gp)"
+  else echo "[FALTA]   comando $c (instale pelo gerenciador de pacotes)"; req=1; fi
+done
+command -v visudo >/dev/null && echo "[OK]      sudo/visudo (atalho de emergência)" || echo "[AVISO]   sem visudo: o atalho de emergência para usuários comuns não será criado"
+for d in /etc /var /usr/local; do
+  livre="$(df -Pm "$d" 2>/dev/null | awk 'NR==2 {print $4}')"
+  if [ -n "$livre" ] && [ "$livre" -lt 50 ]; then echo "[FALTA]   pouco espaço em $d: ${livre} MB"; req=1; fi
+done
+if command -v curl >/dev/null; then
+  c="$(curl -sk -m 10 -o /dev/null -w '%{http_code}' "$SERVIDOR/__ar/ip" 2>/dev/null || true)"
+  if [ -n "$c" ] && [ "$c" != 000 ]; then echo "[OK]      servidor responde ($SERVIDOR)"
+  else echo "[AVISO]   o servidor $SERVIDOR não respondeu agora (internet, DNS, firewall?): o agente instala e tenta a cada minuto"; fi
+fi
+[ "$req" = 0 ] || { echo "Corrija os itens [FALTA] e rode de novo. NADA foi alterado nesta máquina."; exit 1; }
+
 for c in curl openssl; do command -v $c >/dev/null || { apt-get install -y -q $c >/dev/null 2>&1 || dnf install -y -q $c >/dev/null 2>&1; }; done
 
 # Versão: instalação nova, atualização ou reinstalação (versao.env na pasta do agente;

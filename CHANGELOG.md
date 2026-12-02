@@ -16,6 +16,11 @@ Correções de segurança e melhorias herdadas das contribuições de **@weesrnp
 - **Windows, agentes:** revogar uma unidade no mesmo instante em que chega um sinal dela não devolve mais o IP; gravação dos arquivos com trava e substituição atômica, como no Linux (#2).
 - **`PORTA_AGENTES`** aceita só portas de 10 a 65535, sem zero na frente (`99999` quebrava o nginx; `0080` virava a porta 80).
 
+**Verificação prévia (novo)**
+- Os instaladores (proxy e agente, Linux e Windows) **conferem a máquina antes de mudar qualquer coisa**. Se faltar algo que impeça a proteção de funcionar, **param sem ter alterado nada** (nem instalado pacote) e dizem o que falta e como resolver.
+- Conferidos: administrador/root, versão do Windows e 64 bits, PowerShell 5.1, .NET 4.6.2, PowerShell sem modo restrito, **política de grupo bloqueando scripts** (pega mesmo quando o PowerShell nem consegue rodar), comandos e serviços do Windows (firewall, tarefas), systemd, bash e python3, comandos necessários (os que faltam e o gerenciador de pacotes instala são listados), **portas 80/443 usadas por outro programa** (IIS, Apache...; o e-SUS e a própria proxy são reconhecidos), portas internas, configuração atual do nginx já com erro, **SELinux** sem a liberação para o e-SUS, espaço e gravação em disco, relógio e internet, e-SUS respondendo e domínio resolvendo.
+- Também pode ser rodada à parte, sem instalar: `sudo ./scripts/verificar-requisitos.sh` (Linux).
+
 **Controle de versão (novo)**
 - Proxy e agente, no Linux e no Windows, gravam a **versão instalada** (`versao.env`) e um **histórico** (`versao-historico.log`). O instalador diz se é instalação nova, **atualização da versão X para a Y** ou reinstalação, e o diagnóstico mostra a versão.
 - **Downgrade só de propósito:** instalar uma versão mais antiga por cima de uma mais nova é recusado, a menos que seja pedido (`PERMITIR_DOWNGRADE=1` no Linux, `/PERMITIRDOWNGRADE=1` no Windows), para o caso de um problema crítico na versão nova.

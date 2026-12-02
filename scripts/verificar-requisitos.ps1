@@ -1,0 +1,129 @@
+# Sentinela Lite - verificacao previa (Windows). Confere TUDO o que a proxy (ou o agente,
+# com -Agente) precisa ANTES de mudar qualquer coisa; nao altera nada (so le).
+# Os instaladores rodam esta verificacao antes de copiar qualquer arquivo; se houver
+# impedimento, param sem ter mexido na maquina. A parte, para conferir uma maquina:
+#   powershell -ExecutionPolicy Bypass -File verificar-requisitos.ps1 [-Agente]
+# Saida: 0 = pode instalar (pode haver avisos); 1 = ha impedimento.
+#   [FALTA] impedimento   [AVISO] segue, mas confira
+# Escrito para rodar ate em PowerShell antigo (2.0): precisa conseguir DIZER que e antigo.
+param([switch]$Agente, [string]$Saida = '', [string]$Pasta = '')
+$ErrorActionPreference = 'Continue'
+$script:linhas = @(); $script:falta = 0; $script:aviso = 0
+function Ok([string]$m) { $script:linhas += "[OK]      $m" }
+function Aviso([string]$m) { $script:linhas += "[AVISO]   $m"; $script:aviso++ }
+function Falta([string]$m) { $script:linhas += "[FALTA]   $m"; $script:falta++ }
+function Test-Comando([string]$c) { return [bool](Get-Command $c -ErrorAction SilentlyContinue) }
+$quem = $(if ($Agente) { 'agente da UBS' } else { 'proxy' })
+$script:linhas += "== Sentinela Lite ($quem): verificacao previa ($(Get-Date -Format 'dd/MM/yyyy HH:mm:ss'))"
+
+# ---- quem executa ---------------------------------------------------------------------
+$adm = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if ($adm) { Ok 'executando como Administrador' } else { Falta 'execute como Administrador' }
+
+# ---- Windows ----------------------------------------------------------------------------
+$v = [Environment]::OSVersion.Version
+$cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue
+$nome = "$($cv.ProductName) (build $($cv.CurrentBuild))"
+if ($v.Major -ge 10) { Ok "Windows: $nome" }
+elseif ($v.Major -eq 6 -and $v.Minor -ge 2) { Aviso "Windows: $nome. Funciona, mas nao e testado: o recomendado e Windows 10/11 ou Windows Server 2016 ou mais novo" }
+else { Falta "Windows: $nome. Precisa de Windows 8 / Server 2012 ou mais novo (recomendado: Windows 10/11 ou Server 2016+)" }
+if ([Environment]::Is64BitOperatingSystem) { Ok 'Windows de 64 bits' } else { Falta 'Windows de 32 bits: o Sentinela Lite precisa de Windows de 64 bits' }
+
+# ---- PowerShell e .NET ----------------------------------------------------------------------
+$psv = $PSVersionTable.PSVersion
+if ($psv.Major -gt 5 -or ($psv.Major -eq 5 -and $psv.Minor -ge 1)) { Ok "PowerShell $psv" }
+else { Falta "PowerShell $($psv): precisa do 5.1 (instale o Windows Management Framework 5.1 da Microsoft)" }
+$rel = 0; $nd = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full' -ErrorAction SilentlyContinue
+if ($nd -and $nd.Release) { $rel = [int]$nd.Release }
+if ($rel -ge 394802) { Ok ".NET Framework 4.6.2 ou mais novo (release $rel)" }
+else { Falta ".NET Framework 4.6.2 ou mais novo nao encontrado (instale o .NET Framework 4.8 da Microsoft)" }
+$modo = $ExecutionContext.SessionState.LanguageMode
+if ("$modo" -eq 'FullLanguage') { Ok 'PowerShell sem restricao de linguagem' }
+else { Falta "PowerShell em modo restrito ($modo, por AppLocker/WDAC/politica): os scripts da protecao nao rodam" }
+foreach ($esc in 'MachinePolicy', 'UserPolicy') {
+    $p = "$(Get-ExecutionPolicy -Scope $esc)"
+    if ($p -eq 'AllSigned' -or $p -eq 'Restricted') { Falta "politica de grupo ($esc) exige scripts assinados ou bloqueia scripts ($p): libere os scripts do Sentinela Lite na GPO ou use RemoteSigned" }
+}
+
+# ---- comandos e servicos do Windows ----------------------------------------------------------
+$cmds = @('Register-ScheduledTask', 'New-ScheduledTaskAction', 'Get-ScheduledTask')
+if (-not $Agente) { $cmds += @('Get-NetFirewallRule', 'New-NetFirewallRule', 'Get-NetTCPConnection', 'Get-NetFirewallProfile') }
+$sem = @($cmds | Where-Object { -not (Test-Comando $_) })
+if ($sem.Count -eq 0) { Ok ('comandos de tarefas agendadas' + $(if (-not $Agente) { ', firewall e conexoes' } else { '' })) }
+else { Falta "comandos do Windows ausentes: $($sem -join ', ') (Windows antigo ou PowerShell sem os modulos ScheduledTasks/NetSecurity)" }
+$svc = Get-WmiObject Win32_Service -ErrorAction SilentlyContinue
+function Get-Svc([string]$n) { $svc | Where-Object { $_.Name -eq $n } | Select-Object -First 1 }
+$s = Get-Svc 'Schedule'
+if ($s -and $s.State -eq 'Running') { Ok 'Agendador de Tarefas em execucao' } else { Falta 'servico Agendador de Tarefas (Schedule) parado ou ausente' }
+if (-not $Agente) {
+    $s = Get-Svc 'MpsSvc'
+    if ($s -and $s.StartMode -ne 'Disabled') { Ok 'servico do Firewall do Windows disponivel' }
+    else { Falta 'servico do Firewall do Windows (MpsSvc) desativado: a protecao das portas internas depende dele' }
+}
+$s = Get-Svc 'W32Time'
+if ($s -and $s.State -eq 'Running') { Ok 'Horario do Windows (W32Time) em execucao' } else { Aviso 'Horario do Windows (W32Time) parado: os sinais dos agentes e os certificados dependem da hora certa (w32tm /resync)' }
+
+# ---- portas (so a proxy) ----------------------------------------------------------------------
+if (-not $Agente -and (Test-Comando 'Get-NetTCPConnection')) {
+    $nossoExe = $(if ($Pasta) { (Join-Path $Pasta 'nginx.exe') } else { '' })
+    function Get-Donos([int]$porta) {
+        $r = @()
+        foreach ($c in @(Get-NetTCPConnection -State Listen -LocalPort $porta -ErrorAction SilentlyContinue)) {
+            $pr = Get-Process -Id $c.OwningProcess -ErrorAction SilentlyContinue
+            $caminho = ''; try { $caminho = $pr.Path } catch { }
+            $r += New-Object PSObject -Property @{ Pid = $c.OwningProcess; Nome = $(if ($pr) { $pr.ProcessName } else { '?' }); Caminho = "$caminho" }
+        }
+        return $r
+    }
+    foreach ($porta in 80, 443) {
+        $donos = @(Get-Donos $porta)
+        if ($donos.Count -eq 0) { Ok "porta $porta livre"; continue }
+        $outros = @($donos | Where-Object {
+            -not ($_.Nome -eq 'nginx' -and ((-not $nossoExe) -or $_.Caminho -eq $nossoExe -or $_.Caminho -like '*nginx-acesso-restrito*')) -and
+            -not ($_.Caminho -like '*\e-SUS\*')
+        })
+        if ($outros.Count -eq 0) { Ok "porta $porta com a propria proxy ou com o e-SUS (o instalador ajusta, com backup)"; continue }
+        $desc = @(foreach ($o in $outros) {
+            if ($o.Pid -eq 4) {
+                $iis = Get-Svc 'W3SVC'
+                if ($iis -and $iis.State -eq 'Running') { 'IIS (servico W3SVC)' } else { 'servico do Windows pelo http.sys (veja: netsh http show servicestate)' }
+            } else { "$($o.Nome) (PID $($o.Pid))" }
+        }) | Select-Object -Unique
+        Falta "porta $porta ocupada por: $($desc -join ', '). Libere a porta (ex.: no IIS, pare o site padrao ou mude a porta dele) e rode de novo"
+    }
+    # portas internas (127.0.0.1): livres ou ja da propria proxy
+    $ev = @{}; if ($Pasta) { $ea = Join-Path $Pasta 'proxy\.env'; if (Test-Path $ea) { foreach ($l in [IO.File]::ReadAllLines($ea)) { if ($l -match '^\s*([A-Z_]+)=(.*)$') { $ev[$Matches[1]] = $Matches[2].Trim().Trim('"') } } } }
+    $internas = @(@{ P = $(if ($ev['INSPECAO_PORTA']) { $ev['INSPECAO_PORTA'] } else { '18089' }); D = 'inspecao do GraphQL'; E = 'nginx' })
+    if ($ev['OUVINTE'] -eq '1') { $internas += @{ P = $(if ($ev['OUVINTE_PORTA']) { $ev['OUVINTE_PORTA'] } else { '18090' }); D = 'ouvinte dos agentes'; E = 'powershell' } }
+    foreach ($i in $internas) {
+        $donos = @(Get-Donos ([int]$i.P) | Where-Object { $_.Nome -ne $i.E })
+        if ($donos.Count -eq 0) { Ok "porta $($i.P) livre ou da propria proxy ($($i.D))" }
+        else { Falta "porta $($i.P) ($($i.D)) ocupada por: $(@($donos | ForEach-Object { $_.Nome }) -join ', ')" }
+    }
+}
+
+# ---- disco, firewall ligado, internet ---------------------------------------------------------------
+$disco = Get-WmiObject Win32_LogicalDisk -Filter "DeviceID='$($env:SystemDrive)'" -ErrorAction SilentlyContinue
+if ($disco) {
+    $mb = [int]($disco.FreeSpace / 1MB)
+    if ($mb -lt 300) { Falta "pouco espaco no disco $($env:SystemDrive) - $mb MB (minimo 300 MB)" }
+    elseif ($mb -lt 1024) { Aviso "pouco espaco no disco $($env:SystemDrive) - $mb MB (recomendado 1 GB)" }
+    else { Ok "espaco no disco $($env:SystemDrive) - $mb MB" }
+} else { Aviso "nao deu para conferir o espaco em $($env:SystemDrive)" }
+try { $t = Join-Path $env:ProgramData ('.sentinela-teste-' + [Guid]::NewGuid().ToString('N')); [IO.File]::WriteAllText($t, 'x'); Remove-Item $t -Force; Ok 'gravacao em ProgramData' }
+catch { Falta "nao da para gravar em $($env:ProgramData) (permissao, disco ou antivirus)" }
+if (-not $Agente -and (Test-Comando 'Get-NetFirewallProfile')) {
+    $desl = @(Get-NetFirewallProfile -ErrorAction SilentlyContinue | Where-Object { -not $_.Enabled } | ForEach-Object { $_.Name })
+    if ($desl.Count) { Aviso "Firewall do Windows desligado em: $($desl -join ', ') (o instalador oferece ligar; desligado, a porta interna do e-SUS fica exposta)" }
+}
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $wr = [Net.WebRequest]::Create('https://nginx.org/'); $wr.Timeout = 8000; $wr.Method = 'HEAD'; $resp = $wr.GetResponse(); $resp.Close()
+    Ok 'acesso a internet (nginx.org)'
+} catch { Aviso 'sem acesso a https://nginx.org: a atualizacao automatica do nginx e o certificado Let''s Encrypt precisam da internet' }
+
+$script:linhas += "== Verificacao previa: $($script:falta) impedimento(s), $($script:aviso) aviso(s)."
+if ($script:falta) { $script:linhas += 'Corrija os itens [FALTA] e rode de novo. NADA foi alterado nesta maquina.' }
+$script:linhas | ForEach-Object { Write-Host $_ }
+if ($Saida) { try { [IO.File]::WriteAllText($Saida, (($script:linhas -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding($false))) } catch { } }
+exit $(if ($script:falta) { 1 } else { 0 })

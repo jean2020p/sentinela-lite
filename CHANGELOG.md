@@ -16,6 +16,11 @@ Correções de segurança e melhorias herdadas das contribuições de **@weesrnp
 - **Windows, agentes:** revogar uma unidade no mesmo instante em que chega um sinal dela não devolve mais o IP; gravação dos arquivos com trava e substituição atômica, como no Linux (#2).
 - **`PORTA_AGENTES`** aceita só portas de 10 a 65535, sem zero na frente (`99999` quebrava o nginx; `0080` virava a porta 80).
 
+**Controle de versão (novo)**
+- Proxy e agente, no Linux e no Windows, gravam a **versão instalada** (`versao.env`) e um **histórico** (`versao-historico.log`). O instalador diz se é instalação nova, **atualização da versão X para a Y** ou reinstalação, e o diagnóstico mostra a versão.
+- **Downgrade só de propósito:** instalar uma versão mais antiga por cima de uma mais nova é recusado, a menos que seja pedido (`PERMITIR_DOWNGRADE=1` no Linux, `/PERMITIRDOWNGRADE=1` no Windows), para o caso de um problema crítico na versão nova.
+- **Reversão (rollback) continua sempre liberada.** No Linux, a versão registrada volta junto com o backup, e reinstalar a versão nova depois funciona normalmente. Reversões manuais e automáticas ficam no histórico.
+
 **Correções**
 - **Instalação guiada no Linux (`instalar-linux.sh`):** a 1.0.0 recusava o endereço interno do e-SUS, até o padrão `http://127.0.0.1:8080`, e a **instalação nova parava** com "endereço interno inválido". Quem já tinha um `.env` e respondia **S** não era afetado. Encontrado pelo teste novo que instala a partir do pacote, como na documentação.
 - **Instalação no Linux que "dava certo" sem aplicar nada:** o `systemctl reload nginx` não avisa quando o nginx no ar recusa a configuração nova (ex.: `PORTA_AGENTES` trocada para uma porta já ocupada, ou certificado num caminho que o nginx confinado não enxerga). Ele seguia com a configuração antiga, e a instalação dizia "OK". Agora a instalação confere se o nginx aplicou a configuração; se não aplicou, mostra o erro e desfaz tudo.

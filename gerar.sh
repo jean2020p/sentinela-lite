@@ -6,6 +6,8 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 ENV_FILE="${1:-$DIR/.env}"
 T="$DIR/templates"
 SAIDA="$DIR/saida"
+# versão do Sentinela Lite (o instalador grava, e reconhece atualização e downgrade)
+SENTINELA_VERSAO="$(head -1 "$DIR/VERSION" 2>/dev/null | tr -d '\r ' || true)"
 
 # ---- leitura: variável de ambiente > .env > padrão -----------------------
 if [ -f "$ENV_FILE" ]; then
@@ -294,6 +296,7 @@ DOMINIOS=$(printf '%s' "$le_lista" | paste -sd, -)"
   if [ "$alvo" = linux ]; then
     grava "$base/instalar.env" "CONF_DIR=$conf_dir
 WWW_DIR=$(val WWW_DIR /var/www/acesso-restrito)
+SENTINELA_VERSAO=$SENTINELA_VERSAO
 # variavel de ambiente na hora de instalar tem prioridade sobre estes valores
 BLOQUEAR_ACESSO_DIRETO=\"\${BLOQUEAR_ACESSO_DIRETO:-$(val BLOQUEAR_ACESSO_DIRETO 1)}\"
 ATUALIZACAO_AUTOMATICA=\"\${ATUALIZACAO_AUTOMATICA:-$(val ATUALIZACAO_AUTOMATICA 1)}\"

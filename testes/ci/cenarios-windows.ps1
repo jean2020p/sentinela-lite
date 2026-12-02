@@ -95,6 +95,27 @@ Confere 'certificado provisorio registrado como pendente' 'True' (Test-Path "$N\
 $d = Invoke-Ferramenta @('diagnostico')
 Confere 'diagnostico aponta o certificado provisorio' 'True' ($d -match 'PROVISORIO')
 Confere 'diagnostico: nginx valido e servico no ar' 'True' (($d -match '\[OK\] configuracao do nginx valida') -and ($d -match '\[OK\] servico nginx-acesso-restrito em execucao'))
+$V = (Get-Content (Join-Path $Raiz 'VERSION') -TotalCount 1).Trim()
+function Get-VersaoEnv([string]$arq) { $h = @{}; if (Test-Path $arq) { foreach ($l in Get-Content $arq) { if ($l -match '^([A-Z_]+)=(.*)$') { $h[$Matches[1]] = $Matches[2] } } }; return $h }
+$HW = "$env:ProgramData\nginx-acesso-restrito-ip\versao-historico.log"
+$ve = Get-VersaoEnv "$N\versao.env"
+Confere 'versao gravada (instalacao nova)' "$V nova" "$($ve['VERSAO']) $($ve['INSTALACAO'])"
+Confere 'historico de versoes registrado' 'True' ([bool](Select-String -Path $HW -SimpleMatch "nova`t- -> $V" -Quiet -ErrorAction SilentlyContinue))
+Confere 'diagnostico mostra a versao' 'True' ($d -match [regex]::Escape("[OK] Sentinela Lite $V"))
+
+Secao '1b. Versoes: reinstalar, downgrade recusado e downgrade de proposito'
+$reg = 'HKLM:\SOFTWARE\nginx-acesso-restrito-ip'
+function Invoke-Instalador([string[]]$extra = @()) { $p = Start-Process $Instalador -ArgumentList (@('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') + $extra) -PassThru; [void]$p.WaitForExit(900000); return $p.ExitCode }
+$r = Invoke-Instalador; $ve = Get-VersaoEnv "$N\versao.env"
+Confere 'reinstalar a mesma versao: reinstalacao' "0 reinstalacao $V" "$r $($ve['INSTALACAO']) $($ve['VERSAO_ANTERIOR'])"
+Set-ItemProperty $reg -Name Version -Value '99.0.0'   # como se estivesse instalada uma versao mais nova
+$antes = (Get-FileHash "$N\versao.env").Hash
+$r = Invoke-Instalador
+Confere 'downgrade sem permissao: recusado e nada muda' 'True True' "$($r -ne 0) $($antes -eq (Get-FileHash "$N\versao.env").Hash)"
+$r = Invoke-Instalador @('/PERMITIRDOWNGRADE=1'); $ve = Get-VersaoEnv "$N\versao.env"
+Confere 'downgrade de proposito (/PERMITIRDOWNGRADE=1) instala e registra' "0 downgrade 99.0.0 $V" "$r $($ve['INSTALACAO']) $($ve['VERSAO_ANTERIOR']) $($ve['VERSAO'])"
+Confere 'registro do Windows volta para a versao instalada' $V (Get-ItemProperty $reg).Version
+Confere 'depois do downgrade: servico no ar e /reset bloqueado' 'Running 404' "$((Get-Service nginx-acesso-restrito).Status) $(Get-Cod $Fora '/reset')"
 
 Secao '2. Protecao do /reset'
 Confere 'de fora: /reset bloqueado com pagina generica' '404 sim' "$(Get-Cod $Fora '/reset') $(Test-Generica)"
@@ -220,6 +241,16 @@ if ($Agente -and (Test-Path $Agente)) {
     $sysLe = [bool]((Get-Acl "$DA\agente.conf").Access | Where-Object { try { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-18' } catch { $false } })
     Confere 'agente reinstalado: SYSTEM le o token' 'True' $sysLe
     Confere 'agente reinstalado: tarefa agendada existe' 'True' ([bool](Get-ScheduledTask -TaskName 'nginx-acesso-restrito-agente' -ErrorAction SilentlyContinue))
+    $va = Get-VersaoEnv "$DA\versao.env"
+    Confere 'agente: versao gravada (reinstalacao por cima)' "$V reinstalacao" "$($va['VERSAO']) $($va['INSTALACAO'])"
+    $ka = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{9D0B6A21-4E37-4C8B-A1F5-2B7E6C0D93A4}_is1'
+    Set-ItemProperty $ka -Name DisplayVersion -Value '99.0.0'   # como se o agente instalado fosse mais novo
+    $argsAg = @('/VERYSILENT', '/SUPPRESSMSGBOXES', "/SERVIDOR=https://$Dom", '/UNIDADE=UBS_WIN2', "/TOKEN=$tok3", '/INSEGURO=1')
+    $p = Start-Process $Agente -ArgumentList $argsAg -PassThru; [void]$p.WaitForExit(300000)
+    Confere 'agente: downgrade sem permissao recusado' 'True' ($p.ExitCode -ne 0)
+    $p = Start-Process $Agente -ArgumentList ($argsAg + @('/PERMITIRDOWNGRADE=1')) -PassThru; [void]$p.WaitForExit(300000)
+    $va = Get-VersaoEnv "$DA\versao.env"
+    Confere 'agente: downgrade de proposito instala e registra' "0 downgrade 99.0.0" "$($p.ExitCode) $($va['INSTALACAO']) $($va['VERSAO_ANTERIOR'])"
     Invoke-Ferramenta @('agente', 'revogar', 'UBS_WIN2') | Out-Null
 }
 
@@ -328,6 +359,8 @@ $p = Start-Process $Instalador -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES
 Confere 'reinstalar restaurando: sem erro' '0' $p.ExitCode
 Confere 'configuracao restaurada identica' $envAntes (Get-FileHash "$N\proxy\.env" -ErrorAction SilentlyContinue).Hash
 Confere 'protecao de volta: /reset bloqueado de fora' '404' (Get-Cod $Fora '/reset')
+$ve = Get-VersaoEnv "$N\versao.env"
+Confere 'reinstalar depois de desinstalar: versao anterior vem do historico' "reinstalacao $V" "$($ve['INSTALACAO']) $($ve['VERSAO_ANTERIOR'])"
 
 Set-Simulador $false
 Write-Host ''; Write-Host "=================== RESULTADO: $($script:ok) OK, $($script:falhou) falha(s) ==================="

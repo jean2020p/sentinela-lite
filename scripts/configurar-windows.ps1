@@ -11,7 +11,10 @@ param(
     [string]$Pasta = (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent),
     [string]$Respostas = '',
     [string]$Servico = 'nginx-acesso-restrito',
-    [switch]$SemServico   # so gera e instala a configuracao (sem servico, permissoes, firewall e tarefas)
+    [switch]$SemServico,  # so gera e instala a configuracao (sem servico, permissoes, firewall e tarefas)
+    [string]$Versao = '',          # so o instalador passa: grava a versao instalada (versao.env)
+    [string]$VersaoAnterior = '',  # versao que estava instalada (registro do Windows)
+    [switch]$Downgrade             # o instalador confirmou voltar para uma versao mais antiga
 )
 $ErrorActionPreference = 'Stop'
 $proxy = Join-Path $Pasta 'proxy'
@@ -26,6 +29,23 @@ function Invoke-Ps([string]$arquivo, [string[]]$argumentos) {   # roda outro .ps
 }
 $utf8 = New-Object Text.UTF8Encoding($false)
 $script:esusMexido = ''
+
+# Versao instalada: <pasta>\versao.env (o programa daquela versao ja foi copiado pelo
+# instalador) e uma linha por instalacao em ProgramData\...\versao-historico.log (fica
+# mesmo depois de desinstalar). Reinstalar depois de desinstalar: a anterior vem do historico.
+if ($Versao) {
+    $pdv = Join-Path $env:ProgramData 'nginx-acesso-restrito-ip'; New-Item -ItemType Directory -Force $pdv | Out-Null
+    $hist = Join-Path $pdv 'versao-historico.log'
+    $ant = $VersaoAnterior
+    if (-not $ant -and (Test-Path $hist)) {
+        $ult = @(Get-Content $hist -Encoding UTF8 | Where-Object { $_ -match '->\s*(\d+\.\d+\.\d+)' } | Select-Object -Last 1)
+        if ($ult -and $ult[0] -match '->\s*(\d+\.\d+\.\d+)') { $ant = $Matches[1] }
+    }
+    $tipo = $(if (-not $ant) { 'nova' } elseif ($ant -eq $Versao) { 'reinstalacao' } elseif ($Downgrade) { 'downgrade' } else { 'atualizacao' })
+    $agoraV = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+    [IO.File]::WriteAllText((Join-Path $Pasta 'versao.env'), ("# Sentinela Lite: versao instalada (gravado pelo instalador; nao edite)`r`nCOMPONENTE=proxy`r`nVERSAO=$Versao`r`nVERSAO_ANTERIOR=$ant`r`nINSTALACAO=$tipo`r`nINSTALADO_EM=$agoraV`r`n"), $utf8)
+    Add-Content -Path $hist -Encoding UTF8 -Value ("{0}`t{1}`t{2} -> {3}" -f $agoraV, $tipo, $(if ($ant) { $ant } else { '-' }), $Versao)
+}
 
 # Faixas privadas das placas de rede deste servidor (ex.: 192.168.0.0/24), sem as virtuais.
 function Get-RedesLocais {

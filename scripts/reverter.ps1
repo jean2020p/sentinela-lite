@@ -41,6 +41,15 @@ if (Restore-ArBackup $Pasta $alvo) {
     } else {
         Write-Host "OK: configuracao revertida. Para desfazer: .\reverter.ps1 -Backup $(Split-Path $seg -Leaf)"
     }
+    # historico de versoes: no Windows o rollback volta a CONFIGURACAO (o programa segue na
+    # mesma versao); voltar o programa e o instalador da versao anterior com /PERMITIRDOWNGRADE=1
+    try {
+        $v = '-'; $va = Join-Path $Pasta 'versao.env'
+        if (Test-Path $va) { $m = Select-String -Path $va -Pattern '^VERSAO=(.+)$' | Select-Object -First 1; if ($m) { $v = $m.Matches[0].Groups[1].Value } }
+        $tipo = $(if ($Remover) { 'remocao' } else { 'rollback' }); $para = $(if ($Remover) { '-' } else { $v })
+        $nota = $(if ($Remover) { '' } else { "`tconfiguracao revertida para $(Split-Path $alvo -Leaf)" })
+        Add-Content -Path (Join-Path $env:ProgramData 'nginx-acesso-restrito-ip\versao-historico.log') -Encoding UTF8 -Value ("{0}`t{1}`t{2} -> {3}{4}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $tipo, $v, $para, $nota)
+    } catch { }
     exit 0
 }
 Write-Host 'ERRO: o nginx nao aceitou o estado revertido; voltando ao estado anterior...'

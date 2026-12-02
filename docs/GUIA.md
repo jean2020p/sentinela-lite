@@ -350,6 +350,25 @@ O **nginx** (o motor da proteção) se atualiza **sozinho** todos os dias, confe
 - **Windows:** baixe o instalador novo em **Releases** e rode como administrador. A configuração, os certificados e os backups são mantidos.
 - **Linux:** baixe o pacote novo em **Releases** e descompacte. Copie o `.env` da pasta antiga para a nova, entre nela e rode `sudo ./instalar-linux.sh`, respondendo **S** para usar a configuração existente. Se você baixou com `git`, basta `git pull` e rodar o instalador.
 
+O instalador mostra o que está fazendo: **instalação nova**, **atualização da versão X para a Y** ou **reinstalação** da mesma versão. O agente das UBS também.
+
+**Qual versão está instalada:** a primeira linha do **diagnóstico** mostra, por exemplo, `[OK] Sentinela Lite 1.1.0 (atualização da 1.0.0 em 2026-12-02 10:15)`. O registro completo fica em:
+
+| | Versão instalada | Histórico (uma linha por instalação, atualização, rollback) |
+|---|---|---|
+| **Windows** | `C:\Program Files\nginx-acesso-restrito\versao.env` | `C:\ProgramData\nginx-acesso-restrito-ip\versao-historico.log` |
+| **Linux** | `/etc/nginx/acesso-restrito/versao.env` | `/var/backups/acesso-restrito/versao-historico.log` |
+| **Agente (Windows)** | `C:\ProgramData\nginx-acesso-restrito-agente\versao.env` | na mesma pasta, `versao-historico.log` |
+| **Agente (Linux)** | `/etc/nginx-acesso-restrito-agente/versao.env` | na mesma pasta, `versao-historico.log` |
+
+**Instalar uma versão mais antiga por cima de uma mais nova é recusado**, para ninguém voltar sem querer. Se a versão nova tiver um problema crítico e for preciso voltar o **programa** para a anterior (downgrade), faça de propósito:
+
+- **Windows:** rode o instalador da versão anterior com `/PERMITIRDOWNGRADE=1` (ex.: `sentinela-lite_setup_v1.0.0_Windows.exe /PERMITIRDOWNGRADE=1`). Na tela, ele ainda pede confirmação.
+- **Linux:** na pasta do pacote anterior, `sudo PERMITIR_DOWNGRADE=1 ./instalar-linux.sh`.
+- **Agente:** o mesmo `/PERMITIRDOWNGRADE=1` (Windows) ou `sudo PERMITIR_DOWNGRADE=1 ./instalar-agente.sh ...` (Linux).
+
+A configuração é mantida e a volta fica registrada no histórico. Para voltar só a **configuração** a um estado anterior, o caminho é a reversão (5.2), que nunca é bloqueada.
+
 ### 5.2 Voltar uma configuração anterior
 
 **Quando:** uma mudança deixou algo errado e você quer voltar como estava.
@@ -363,6 +382,8 @@ O **nginx** (o motor da proteção) se atualiza **sozinho** todos os dias, confe
   ```
 
 Toda reversão guarda também o estado atual: dá para desfazer.
+
+**Reversão (rollback) não é downgrade.** A reversão devolve o servidor ao estado de um backup e **sempre funciona**: é o que mantém o sistema no ar quando algo dá errado. Ela também acontece **sozinha** quando uma instalação ou atualização falha no meio. No Linux, ela volta junto os scripts e a versão registrada (se o backup era da 1.0.0, o diagnóstico passa a mostrar 1.0.0, e reinstalar a versão nova depois funciona normalmente como atualização). No Windows, ela volta a configuração e o programa segue na mesma versão. Toda reversão fica no histórico de versões (5.1).
 
 ### 5.3 Onde ficam os backups
 

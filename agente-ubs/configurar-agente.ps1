@@ -4,7 +4,8 @@
 # Grava a configuracao (so SYSTEM e Administradores leem: o token e segredo), cria a
 # tarefa agendada (na inicializacao e a cada minuto, como SYSTEM) e roda o diagnostico.
 # Saida: 0 = ok; 1 = configurado, mas o diagnostico achou problema; 2 = parametro invalido.
-param([string]$Servidor = '', [string]$Unidade = '', [string]$Token = '', [switch]$Inseguro, [switch]$Remover)
+param([string]$Servidor = '', [string]$Unidade = '', [string]$Token = '', [switch]$Inseguro, [switch]$Remover,
+      [string]$Versao = '', [string]$VersaoAnterior = '', [switch]$Downgrade)   # versao: passada pelo instalador
 $ErrorActionPreference = 'Stop'
 $Dir = Join-Path $env:ProgramData 'nginx-acesso-restrito-agente'
 $Tarefa = 'nginx-acesso-restrito-agente'
@@ -49,6 +50,16 @@ New-PastaProtegida $Dir
 $conf = "SERVIDOR=$Servidor`r`nUNIDADE=$Unidade`r`nTOKEN=$Token`r`nINTERVALO=300`r`nINSEGURO=$(if ($Inseguro) { 1 } else { 0 })`r`n"
 [IO.File]::WriteAllText((Join-Path $Dir 'agente.conf'), $conf, (New-Object Text.UTF8Encoding($false)))
 Remove-Item (Join-Path $Dir 'estado.json') -Force -ErrorAction SilentlyContinue
+# versao instalada (versao.env) e historico (uma linha por instalacao), na pasta protegida
+if ($Versao) {
+    $vArq = Join-Path $Dir 'versao.env'; $ant = $VersaoAnterior
+    if (-not $ant -and (Test-Path $vArq)) { $m = Select-String -Path $vArq -Pattern '^VERSAO=(.+)$' | Select-Object -First 1; if ($m) { $ant = $m.Matches[0].Groups[1].Value } }
+    $tipo = $(if (-not $ant) { 'nova' } elseif ($ant -eq $Versao) { 'reinstalacao' } elseif ($Downgrade) { 'downgrade' } else { 'atualizacao' })
+    $agoraV = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+    [IO.File]::WriteAllText($vArq, "# Sentinela Lite: versao instalada (gravado pelo instalador; nao edite)`r`nCOMPONENTE=agente`r`nVERSAO=$Versao`r`nVERSAO_ANTERIOR=$ant`r`nINSTALACAO=$tipo`r`nINSTALADO_EM=$agoraV`r`n", (New-Object Text.UTF8Encoding($false)))
+    Add-Content -Path (Join-Path $Dir 'versao-historico.log') -Encoding UTF8 -Value ("{0}`t{1}`t{2} -> {3}" -f $agoraV, $tipo, $(if ($ant) { $ant } else { '-' }), $Versao)
+    Write-Host "Agente da UBS $Versao ($tipo$(if ($ant -and $ant -ne $Versao) { " da $ant" }))."
+}
 try { if (-not [Diagnostics.EventLog]::SourceExists('nginx-acesso-restrito-agente')) { New-EventLog -LogName Application -Source 'nginx-acesso-restrito-agente' } } catch { }
 
 $script = Join-Path $PSScriptRoot 'agente-ubs.ps1'

@@ -47,6 +47,7 @@ sentinela-lite_setup_v<versão>_Windows.exe /VERYSILENT /IPS=203.0.113.10 /DOMIN
 | `/GESTAO=` | com `/FIREWALL` ou `/PROXYRESTRITA` | IPs fixos da equipe de TI |
 | `/PORTAAGENTES=` | não (`8443`) | Porta do sinal dos agentes com a proxy fechada |
 | `/RESTAURAR=1` | não | Restaurar o backup de uma instalação anterior |
+| `/PERMITIRDOWNGRADE=1` | não | Aceitar instalar esta versão por cima de uma **mais nova** (volta de propósito, ex.: problema crítico na versão nova). Sem ele, o downgrade é recusado. Veja [Versões](07-backup-e-reversao.md#versões-atualização-reversão-e-downgrade) |
 
 Os parâmetros só valem na **primeira** instalação; numa atualização, a configuração existente é mantida.
 

@@ -44,6 +44,23 @@ ar_caminhos_validos() {
 }
 ar_soma() { [ -f "$1" ] && sha256sum "$1" | cut -d' ' -f1; return 0; }
 
+# Versão instalada AGORA (versao.env na pasta da proxy; a 1.0.0 não gravava: instalação
+# existente sem versao.env = 1.0.0; nada instalado = "-"). Rollback (reverter.sh ou falha
+# na instalação) devolve a pasta inteira do backup, então a versão acompanha o rollback.
+ar_versao_instalada() {
+  local c v; c="$(ar_caminhos_atuais | head -1)"
+  v="$(sed -n 's/^VERSAO=//p' "$c/versao.env" 2>/dev/null | head -1 || true)"
+  if [ -z "$v" ] && [ -f "$c/instalacao.env" ]; then v=1.0.0; fi
+  printf '%s' "${v:--}"
+}
+# ar_historico <tipo> <de> <para> [nota]  -> uma linha em versao-historico.log
+#   tipos: nova, atualizacao, reinstalacao, downgrade (de propósito), rollback-automatico
+#   (instalação falhou e voltou sozinha), rollback (reverter.sh), remocao
+ar_historico() {
+  mkdir -p "$AR_BACKUPS"
+  printf '%s\t%s\t%s -> %s%s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" "${2:--}" "${3:--}" "${4:+	$4}" >> "$AR_BACKUPS/versao-historico.log"
+}
+
 # Guarda em <pasta> os caminhos da proxy como estão agora (o que não existe
 # fica registrado como ausente e é removido na reversão)
 ar_capturar() {

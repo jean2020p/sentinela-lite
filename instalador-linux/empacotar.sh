@@ -16,6 +16,9 @@ git_() { git -c safe.directory="$RAIZ" -c core.autocrlf=false "$@"; }   # safe.d
 git_ diff --quiet HEAD -- 2>/dev/null || echo "AVISO: há alterações não commitadas; o pacote usa o commit $(git_ rev-parse --short HEAD)."
 srv="sentinela-lite_v${V}_Linux.tar.gz"; ag="sentinela-lite-agente_v${V}_Linux.tar.gz"
 git_ archive --format=tar.gz --prefix="sentinela-lite-$V/" -o "$SAIDA/$srv" HEAD
-git_ archive --format=tar.gz --prefix="sentinela-lite-agente-$V/" -o "$SAIDA/$ag" HEAD:agente-ubs agente-ubs.sh instalar-agente.sh
+# o agente leva o VERSION (o instalar-agente.sh grava a versão e reconhece atualização);
+# --add-virtual-file precisa do git 2.38 ou mais novo
+git_ archive --format=tar.gz --prefix="sentinela-lite-agente-$V/" --add-virtual-file="sentinela-lite-agente-$V/VERSION:$V" \
+  -o "$SAIDA/$ag" HEAD:agente-ubs agente-ubs.sh instalar-agente.sh
 cd "$SAIDA"
 for f in "$srv" "$ag"; do sha256sum "$f" > "$f.sha256"; cat "$f.sha256"; done

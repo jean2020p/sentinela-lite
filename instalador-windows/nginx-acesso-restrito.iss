@@ -116,8 +116,8 @@ Filename: "{win}\notepad.exe"; Parameters: """{app}\logs\instalacao.log"""; \
 
 [Code]
 var
-  JaInstalado, Restaurar: Boolean;
-  BackupRestaurar: string;
+  JaInstalado, Restaurar, EhDowngrade: Boolean;
+  BackupRestaurar, VersaoPrev: string;
   PagRede, PagSistema, PagEmail, PagPagina, PagGestao: TInputQueryWizardPage;
   PagExtras: TInputOptionWizardPage;
   ChkRedeLocal: TNewCheckBox;
@@ -259,6 +259,8 @@ begin
   Result := True;
   ProtegerDados();   { antes de procurar backups para restaurar }
   prev := VersaoAnterior();
+  VersaoPrev := prev;
+  EhDowngrade := False;
   JaInstalado := (prev <> '') and FileExists(AddBackslash(DirRegistrado()) + 'proxy\.env');
   if not JaInstalado then
   begin
@@ -299,10 +301,24 @@ begin
   end;
   if CmpVersao('{#MyAppVersion}', prev) < 0 then
   begin
+    { Downgrade só de propósito (ex.: a versão nova teve um problema crítico e é preciso
+      voltar o PROGRAMA para a anterior): /PERMITIRDOWNGRADE=1, e na tela ainda confirma.
+      Voltar só a CONFIGURAÇÃO para um estado anterior é outra coisa: "Backups e reversão". }
+    if ExpandConstant('{param:PERMITIRDOWNGRADE|0}') = '1' then
+    begin
+      EhDowngrade := True;
+      if EhSilencioso() then exit;
+      Result := (MsgBox('Está instalada a versão ' + prev + ', MAIS NOVA que esta ({#MyAppVersion}).' + #13#10#13#10 +
+                 'Deseja VOLTAR o programa para a versão {#MyAppVersion}? A configuração (.env), os certificados ' +
+                 'e os backups são preservados, e a volta fica registrada no histórico de versões.',
+                 mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES);
+      exit;
+    end;
     if not EhSilencioso() then
       MsgBox('Já existe uma versão MAIS NOVA instalada (' + prev + ').' + #13#10 +
-             'Este instalador é da versão {#MyAppVersion}. Downgrade não é permitido.' + #13#10 +
-             'Para voltar a uma configuração anterior, use "Backups e reversão".', mbError, MB_OK);
+             'Este instalador é da versão {#MyAppVersion}.' + #13#10#13#10 +
+             'Para voltar a configuração a um estado anterior: menu Iniciar > Sentinela Lite > Backups e reversão.' + #13#10 +
+             'Para voltar o programa para esta versão (problema crítico na mais nova): execute este instalador com /PERMITIRDOWNGRADE=1.', mbError, MB_OK);
     Result := False;
     exit;
   end;
@@ -681,7 +697,9 @@ var
 begin
   if CurStep <> ssPostInstall then exit;
   params := '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\proxy\scripts\configurar-windows.ps1') +
-            '" -Pasta "' + ExpandConstant('{app}') + '"';
+            '" -Pasta "' + ExpandConstant('{app}') + '" -Versao "{#MyAppVersion}"';
+  if VersaoPrev <> '' then params := params + ' -VersaoAnterior "' + VersaoPrev + '"';
+  if EhDowngrade then params := params + ' -Downgrade';
   { Restaurar a configuração guardada na última desinstalação. }
   if Restaurar and not FileExists(ExpandConstant('{app}\proxy\.env')) then
   begin

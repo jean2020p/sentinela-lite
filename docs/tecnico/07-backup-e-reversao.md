@@ -18,6 +18,20 @@ Os backups ficam em **dois lugares permanentes**: a pasta protegida do sistema e
 | Voltar a um backup específico | `sudo .../reverter.sh <nome>` | `.\reverter.ps1 -Backup <nome>` |
 | Remover a proxy por completo | `sudo .../reverter.sh --remover` (tira também firewall, confinamento, timer e atualização automática) | `.\reverter.ps1 -Remover` (volta o `nginx.conf` original e tira a regra de firewall e a tarefa de atualização) |
 
+## Versões: atualização, reversão e downgrade
+
+Cada componente grava a versão instalada num `versao.env` (`COMPONENTE`, `VERSAO`, `VERSAO_ANTERIOR`, `INSTALACAO` = `nova` | `atualizacao` | `reinstalacao` | `downgrade`, `INSTALADO_EM`) e acrescenta uma linha no `versao-historico.log` a cada instalação, atualização, reversão e remoção. Os caminhos estão no [Guia, 5.1](../GUIA.md#51-atualizar-para-uma-versão-nova). O diagnóstico mostra a versão na primeira linha.
+
+| | Reversão (rollback) | Downgrade |
+|---|---|---|
+| O que é | Voltar o servidor ao estado de um backup | Instalar de propósito o pacote de uma versão mais antiga |
+| Quando | Algo deu errado: automática quando a instalação falha; manual com `reverter` | A versão nova tem um problema crítico e é preciso voltar o **programa** |
+| Bloqueada? | **Nunca** | Sim, a menos que seja pedida: `PERMITIR_DOWNGRADE=1` (Linux) ou `/PERMITIRDOWNGRADE=1` (Windows e agente Windows) |
+| A versão registrada | **Linux:** volta junto (a pasta inteira, com os scripts e o `versao.env`, vem do backup; backup da 1.0.0 = sem `versao.env` = 1.0.0). **Windows:** volta a configuração; o programa e a versão seguem os mesmos | Passa a ser a versão instalada, com `INSTALACAO=downgrade` |
+| No histórico | `rollback` (manual), `rollback-automatico` (instalação falhou) | `downgrade` |
+
+Depois de uma reversão, instalar de novo a versão mais nova funciona normalmente (é uma atualização).
+
 **Estado original da máquina (antes da primeira instalação), guardado uma única vez e nunca apagado:**
 
 | | Linux (`/var/backups/acesso-restrito/estado-original`) | Windows (`C:\ProgramData\nginx-acesso-restrito-ip\estado-original`) |

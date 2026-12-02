@@ -105,6 +105,32 @@ casa="$(getent passwd "${SUDO_USER:-root}" | cut -d: -f6)"
 confere "cópia redundante dos backups (pasta pessoal)" sim "$([ -d "${casa:-/root}/backup-nginx-acesso-restrito" ] && echo sim || echo nao)"
 acesso-restrito diagnostico > "$TRAB/diag.txt" 2>&1; r=$?
 confere "diagnóstico sem erros" 0 "$r"; [ "$r" = 0 ] || { grep ERRO "$TRAB/diag.txt"; anota error "diagnóstico" "$(grep ERRO "$TRAB/diag.txt")"; }
+VS=/etc/nginx/acesso-restrito/versao.env; HV=/var/backups/acesso-restrito/versao-historico.log; TAB=$'\t'
+V="$(head -1 "$TRAB/repo/VERSION" | tr -d '\r ')"
+vcampo() { sed -n "s/^$1=//p" "$VS" 2>/dev/null; }
+confere "versão gravada (guiado = nova; mudar configuração = reinstalação)" "$V reinstalacao $V" "$(vcampo VERSAO) $(vcampo INSTALACAO) $(vcampo VERSAO_ANTERIOR)"
+confere "histórico de versões tem a instalação nova" sim "$(grep -qF "nova${TAB}- -> $V" "$HV" && echo sim || echo nao)"
+confere "diagnóstico mostra a versão" sim "$(grep -qF "[OK] Sentinela Lite $V" "$TRAB/diag.txt" && echo sim || echo nao)"
+
+secao "1b. Versões: atualização, rollback (a versão volta junto) e downgrade (só de propósito)"
+sed -i 's/^VERSAO=.*/VERSAO=1.0.0/' "$VS"    # como se estivesse instalada a 1.0.0
+instala; r=$?
+confere "atualização 1.0.0 -> $V" "0 atualizacao 1.0.0 $V" "$r $(vcampo INSTALACAO) $(vcampo VERSAO_ANTERIOR) $(vcampo VERSAO)"
+confere "atualização avisada na instalação" sim "$(grep -qF "atualização da versão 1.0.0 para a $V" "$TRAB/instalar.log" && echo sim || echo nao)"
+/var/backups/acesso-restrito/reverter.sh --ultimo >"$TRAB/reverter.log" 2>&1; r=$?
+confere "rollback (reverter --ultimo): a versão volta junto" "0 1.0.0" "$r $(vcampo VERSAO)"
+confere "rollback registrado no histórico" sim "$(grep -qF "rollback${TAB}$V -> 1.0.0" "$HV" && echo sim || echo nao)"
+c="$(cod $FORA /reset)"; confere "depois do rollback: proteção no ar" 404 "$c"
+instala; r=$?
+confere "depois do rollback, reinstalar a $V não é bloqueado" "0 atualizacao $V" "$r $(vcampo INSTALACAO) $(vcampo VERSAO)"
+sed -i 's/^VERSAO=.*/VERSAO=99.0.0/' "$VS"   # como se estivesse instalada uma versão mais nova
+antes="$(hash_nginx)"; instala; r=$?
+confere "downgrade sem permissão: recusado" sim "$([ "$r" != 0 ] && grep -q 'MAIS NOVA' "$TRAB/instalar.log" && echo sim || echo nao)"
+confere "downgrade recusado: nada mudou" "$antes" "$(hash_nginx)"
+export PERMITIR_DOWNGRADE=1; instala; r=$?; unset PERMITIR_DOWNGRADE
+confere "downgrade de propósito (PERMITIR_DOWNGRADE=1) instala e registra" "0 downgrade 99.0.0 $V" "$r $(vcampo INSTALACAO) $(vcampo VERSAO_ANTERIOR) $(vcampo VERSAO)"
+confere "downgrade no histórico" sim "$(grep -qF "downgrade${TAB}99.0.0 -> $V" "$HV" && echo sim || echo nao)"
+c="$(cod $FORA /reset)"; confere "depois do downgrade: proteção no ar" 404 "$c"
 
 secao "2. Proteção do /reset (testar.sh) - de FORA"
 TESTAR_ORIGEM=$FORA PORTAS_INTERNAS="" TESTAR_LIMITE=1 bash "$TRAB/repo/testes/testar.sh" "$DOM" externo 127.0.0.1; confere "testar.sh externo: todos os casos" 0 $?
@@ -206,6 +232,15 @@ confere "pacote do agente: instalar-agente.sh sem erro" 0 "$r"
 confere "agente instalado: timer ativo" active "$(systemctl is-active nginx-acesso-restrito-agente.timer 2>/dev/null)"
 confere "agente instalado: token só para o root (600)" 600 "$(stat -c %a /etc/nginx-acesso-restrito-agente/agente.conf 2>/dev/null)"
 confere "agente instalado: atalho de emergência no sudoers válido" sim "$(visudo -cf /etc/sudoers.d/nginx-acesso-restrito-agente >/dev/null 2>&1 && echo sim || echo nao)"
+AV=/etc/nginx-acesso-restrito-agente/versao.env
+confere "agente: versão gravada (nova)" "$V nova" "$(sed -n 's/^VERSAO=//p' "$AV") $(sed -n 's/^INSTALACAO=//p' "$AV")"
+(cd "$TRAB/agente-pacote" && ./instalar-agente.sh "https://$DOM" UBS_INST "$tok5" --inseguro >>"$TRAB/inst-agente.log" 2>&1); r=$?
+confere "agente reinstalado: reinstalação" "0 reinstalacao" "$r $(sed -n 's/^INSTALACAO=//p' "$AV")"
+sed -i 's/^VERSAO=.*/VERSAO=99.0.0/' "$AV"
+(cd "$TRAB/agente-pacote" && ./instalar-agente.sh "https://$DOM" UBS_INST "$tok5" --inseguro >>"$TRAB/inst-agente.log" 2>&1); r=$?
+confere "agente: downgrade sem permissão recusado" sim "$([ "$r" != 0 ] && echo sim || echo nao)"
+(cd "$TRAB/agente-pacote" && PERMITIR_DOWNGRADE=1 ./instalar-agente.sh "https://$DOM" UBS_INST "$tok5" --inseguro >>"$TRAB/inst-agente.log" 2>&1); r=$?
+confere "agente: downgrade de propósito instala e registra" "0 downgrade 99.0.0" "$r $(sed -n 's/^INSTALACAO=//p' "$AV") $(sed -n 's/^VERSAO_ANTERIOR=//p' "$AV")"
 (cd "$TRAB/agente-pacote" && ./instalar-agente.sh --remover >/dev/null 2>&1); r=$?
 confere "agente removido (--remover)" "0 nao nao" "$r $(systemctl cat nginx-acesso-restrito-agente.timer >/dev/null 2>&1 && echo sim || echo nao) $([ -e /etc/nginx-acesso-restrito-agente ] && echo sim || echo nao)"
 acesso-restrito agente revogar UBS_INST >/dev/null 2>&1
@@ -297,6 +332,8 @@ echo "diretiva_que_nao_existe on;" >> "$TRAB/repo/saida/linux/acesso-restrito/si
 (cd "$TRAB/repo/saida/linux" && ./instalar.sh >"$TRAB/quebrado.log" 2>&1); r=$?
 confere "instalação quebrada é recusada" sim "$([ "$r" != 0 ] && echo sim || echo nao)"
 confere "/etc/nginx idêntico ao de antes (reversão automática)" "$antes" "$(hash_nginx)"
+confere "rollback automático: a versão instalada continua a mesma" "$V" "$(vcampo VERSAO)"
+confere "rollback automático registrado no histórico" sim "$(grep -qF "rollback-automatico${TAB}$V -> $V" "$HV" && echo sim || echo nao)"
 c="$(cod 127.0.0.1 /)"; confere "sistema seguiu no ar" 200 "$c"
 /var/backups/acesso-restrito/reverter.sh --ultimo >/dev/null 2>&1; confere "reverter --ultimo" 0 $?
 confere "nginx -t depois de reverter" 0 "$(nginx -t >/dev/null 2>&1; echo $?)"

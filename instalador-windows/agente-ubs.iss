@@ -78,6 +78,55 @@ Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile
 var
   Pag: TInputQueryWizardPage;
   Resultado: Integer;
+  VersaoPrevAg: string;
+  DowngradeAg: Boolean;
+
+{ "1.10.2" -> número comparável (cada parte até 999) }
+function VersaoNum(const s: string): Integer;
+var
+  t: string;
+  i, p, parte: Integer;
+begin
+  Result := 0; t := Trim(s) + '.';
+  for i := 1 to 3 do
+  begin
+    p := Pos('.', t);
+    if p = 0 then parte := 0 else begin parte := StrToIntDef(Copy(t, 1, p - 1), 0); Delete(t, 1, p); end;
+    Result := Result * 1000 + parte;
+  end;
+end;
+
+function Silencioso(): Boolean;
+begin
+  Result := WizardSilent() or (Pos('/VERYSILENT', Uppercase(GetCmdTail())) > 0) or (Pos('/SILENT', Uppercase(GetCmdTail())) > 0);
+end;
+
+{ Versão já instalada (a do desinstalador registrado). Downgrade só de propósito:
+  /PERMITIRDOWNGRADE=1 (ex.: a versão nova teve um problema crítico), e na tela confirma. }
+function InitializeSetup(): Boolean;
+begin
+  Result := True; DowngradeAg := False; VersaoPrevAg := '';
+  RegQueryStringValue(HKLM, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{9D0B6A21-4E37-4C8B-A1F5-2B7E6C0D93A4}_is1',
+    'DisplayVersion', VersaoPrevAg);
+  if (VersaoPrevAg <> '') and (VersaoNum('{#MyAppVersion}') < VersaoNum(VersaoPrevAg)) then
+  begin
+    if ExpandConstant('{param:PERMITIRDOWNGRADE|0}') = '1' then
+    begin
+      DowngradeAg := True;
+      if not Silencioso() then
+        Result := MsgBox('O agente instalado é da versão ' + VersaoPrevAg + ', MAIS NOVA que esta ({#MyAppVersion}).' + #13#10#13#10 +
+                         'Deseja VOLTAR o agente para a versão {#MyAppVersion}?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+    end
+    else
+    begin
+      if not Silencioso() then
+        MsgBox('O agente instalado é da versão ' + VersaoPrevAg + ', MAIS NOVA que esta ({#MyAppVersion}).' + #13#10 +
+               'Use o instalador mais novo. Para voltar para esta versão mesmo assim (problema crítico na mais nova), ' +
+               'execute este instalador com /PERMITIRDOWNGRADE=1.', mbError, MB_OK);
+      Result := False;
+    end;
+  end;
+end;
 
 procedure InitializeWizard();
 begin
@@ -115,6 +164,9 @@ begin
   p := '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\configurar-agente.ps1') + '" -Servidor "' +
        Trim(Pag.Values[0]) + '" -Unidade "' + Trim(Pag.Values[1]) + '" -Token "' + Lowercase(Trim(Pag.Values[2])) + '"';
   if ExpandConstant('{param:INSEGURO|0}') = '1' then p := p + ' -Inseguro';
+  p := p + ' -Versao "{#MyAppVersion}"';
+  if VersaoPrevAg <> '' then p := p + ' -VersaoAnterior "' + VersaoPrevAg + '"';
+  if DowngradeAg then p := p + ' -Downgrade';
   if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), p, '', SW_HIDE, ewWaitUntilTerminated, Resultado) then Resultado := -1;
   if (Resultado <> 0) and not WizardSilent() then
     MsgBox('O agente foi instalado, mas o DIAGNÓSTICO encontrou problema(s).' + #13#10#13#10 +

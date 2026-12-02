@@ -62,9 +62,15 @@ if [ -z "$alvo" ]; then echo "Removendo a proxy..."; else echo "Voltando para: $
 [ "${1:-}" = --original ] && grep -q '^proxy_ja_instalada=sim' "$alvo/info.txt" &&   echo "AVISO: quando esse estado foi registrado a proxy já existia; ela volta junto com o /etc/nginx."
 
 
+v_antes="$(ar_versao_instalada)"
 if ar_restaurar "$alvo"; then
-  if [ -z "$alvo" ]; then echo "OK: proxy removida. Para desfazer: sudo $0 $(basename "$seg")"
-  else echo "OK: configuração revertida. Para desfazer: sudo $0 $(basename "$seg")"; fi
+  v_depois="$(ar_versao_instalada)"
+  if [ -z "$alvo" ]; then echo "OK: proxy removida. Para desfazer: sudo $0 $(basename "$seg")"; ar_historico remocao "$v_antes" -
+  else
+    echo "OK: configuração revertida. Para desfazer: sudo $0 $(basename "$seg")"
+    [ "$v_antes" != "$v_depois" ] && echo "Versão instalada agora: $v_depois (antes: $v_antes)."
+    ar_historico rollback "$v_antes" "$v_depois" "reverter.sh para $(basename "$alvo")"
+  fi
   # Remoção completa: o e-SUS volta ao estado original também (a proxy já
   # liberou as portas). Para manter o e-SUS como está: --manter-esus
   if { [ "${1:-}" = --remover ] || [ "${1:-}" = --original ]; } && [ -f "$AR_BACKUPS/esus/estado.env" ] && [[ " $* " != *" --manter-esus "* ]]; then

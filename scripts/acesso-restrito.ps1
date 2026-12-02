@@ -276,6 +276,12 @@ function Show-Diagnostico([switch]$SemSair) {
     $env_ = @{}; $ea = Join-Path $Pasta 'proxy\.env'
     if (Test-Path $ea) { foreach ($l in [IO.File]::ReadAllLines($ea, $utf8)) { if ($l -match '^\s*([A-Z_][A-Z0-9_]*)\s*=(.*)$') { $env_[$Matches[1]] = $Matches[2].Trim().Trim('"') } } }
     Write-Host "== Diagnostico da maquina principal ($(Get-Date -Format 'dd/MM/yyyy HH:mm:ss')) =="
+    $va = Join-Path $Pasta 'versao.env'
+    if (Test-Path $va) {
+        $vv = @{}; foreach ($l in [IO.File]::ReadAllLines($va, $utf8)) { if ($l -match '^([A-Z_]+)=(.*)$') { $vv[$Matches[1]] = $Matches[2] } }
+        $como = switch ($vv['INSTALACAO']) { 'nova' { 'instalacao nova' } 'reinstalacao' { 'reinstalacao' } 'atualizacao' { "atualizacao da $($vv['VERSAO_ANTERIOR'])" } 'downgrade' { "voltou da $($vv['VERSAO_ANTERIOR'])" } default { $vv['INSTALACAO'] } }
+        Add-Resultado 'OK' "Sentinela Lite $($vv['VERSAO']) ($como em $($vv['INSTALADO_EM']))"
+    } else { Add-Resultado 'AVISO' 'versao instalada desconhecida (instalada pela 1.0.0; reinstale para registrar)' }
     $t = Invoke-ArNginx $Pasta @('-t'); if ($t[0] -eq 0) { Add-Resultado 'OK' 'configuracao do nginx valida' } else { Add-Resultado 'ERRO' "nginx -t FALHOU: $(($t[1] -split "`n" | Select-String 'emerg' | Select-Object -First 1))" }
     $s = Get-CimInstance Win32_Service | Where-Object { $_.Name -eq 'nginx-acesso-restrito' }
     if ($s -and $s.State -eq 'Running') { Add-Resultado 'OK' "servico nginx-acesso-restrito em execucao (conta $($s.StartName))" } else { Add-Resultado 'ERRO' 'servico nginx-acesso-restrito PARADO ou ausente' }

@@ -38,6 +38,8 @@ function Write-Saida([string]$caminho, [string]$texto, [switch]$Cru) {
 $RX_DOM  = '^[A-Za-z0-9.-]+$'
 $RX_UPS  = '^https?://[A-Za-z0-9.:\[\]-]+/?$'
 $RX_IP   = '^[0-9A-Fa-f:.]+(/[0-9]{1,3})?$'
+# versao do Sentinela Lite (o instalador grava, e reconhece atualizacao e downgrade)
+$sentinelaVersao = ''; $vArq = Join-Path $PSScriptRoot 'VERSION'; if (Test-Path $vArq) { $sentinelaVersao = ([IO.File]::ReadAllLines($vArq)[0]).Trim() }
 $RX_ROTA = '^/[A-Za-z0-9/_.-]+$'
 $RX_EMAIL = '^[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+\z'
 $RX_CAMINHO = '^/[A-Za-z0-9/_.-]+\z'
@@ -335,7 +337,7 @@ function New-Alvo([string]$alvo) {
 
     Write-Saida "$cfgOut\letsencrypt.conf" "EMAIL=$leEmail`nACME_ROOT=$acmeRoot`nSSL_DIR=$sslRef`nDOMINIOS=$($leLista -join ',')"
     if ($alvo -eq 'linux') {
-        $ie = "CONF_DIR=$confDir`nWWW_DIR=$(Get-Valor 'WWW_DIR' '/var/www/acesso-restrito')`n# variavel de ambiente na hora de instalar tem prioridade sobre estes valores"
+        $ie = "CONF_DIR=$confDir`nWWW_DIR=$(Get-Valor 'WWW_DIR' '/var/www/acesso-restrito')`nSENTINELA_VERSAO=$sentinelaVersao`n# variavel de ambiente na hora de instalar tem prioridade sobre estes valores"
         foreach ($k in 'BLOQUEAR_ACESSO_DIRETO', 'ATUALIZACAO_AUTOMATICA', 'CONFINAR_NGINX') { $ie += "`n$k=`"`${${k}:-$(Get-Valor $k '1')}`"" }
         $ie += "`nESUS_PREPARAR=`"`${ESUS_PREPARAR:-$(Get-Valor 'ESUS_PREPARAR' 'auto')}`""
         $ie += "`nESUS_ESCUTAR_LOCAL=`"`${ESUS_ESCUTAR_LOCAL:-$(Get-Valor 'ESUS_ESCUTAR_LOCAL' '0')}`""

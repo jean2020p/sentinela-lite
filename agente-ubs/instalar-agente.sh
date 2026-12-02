@@ -25,9 +25,30 @@ SERVIDOR="${SERVIDOR%/}"; UNIDADE="$(printf '%s' "$UNIDADE" | tr 'a-z' 'A-Z')"
 [[ "$TOKEN" =~ ^[0-9a-f]{64}$ ]] || { echo "Token inválido (64 caracteres hexadecimais)."; exit 1; }
 for c in curl openssl; do command -v $c >/dev/null || { apt-get install -y -q $c >/dev/null 2>&1 || dnf install -y -q $c >/dev/null 2>&1; }; done
 
+# Versão: instalação nova, atualização ou reinstalação (versao.env na pasta do agente;
+# histórico em versao-historico.log). Downgrade só de propósito: PERMITIR_DOWNGRADE=1.
+VNOVA="$(head -1 VERSION 2>/dev/null | tr -d '\r ' || true)"; [[ "$VNOVA" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || VNOVA=0.0.0
+VANT="$(sed -n 's/^VERSAO=//p' "$DIRC/versao.env" 2>/dev/null | head -1 || true)"
+[ -z "$VANT" ] && [ -f "$DIRC/agente.conf" ] && VANT=1.0.0   # a 1.0.0 não gravava a versão
+if [ -z "$VANT" ]; then TIPO=nova; echo "Agente da UBS $VNOVA: instalação nova"
+elif [ "$VANT" = "$VNOVA" ]; then TIPO=reinstalacao; echo "Agente da UBS $VNOVA: reinstalação"
+elif [ "$(printf '%s\n%s\n' "$VANT" "$VNOVA" | sort -V | head -1)" = "$VANT" ]; then TIPO=atualizacao; echo "Agente da UBS: atualização da versão $VANT para a $VNOVA"
+else
+  TIPO=downgrade
+  if [ "${PERMITIR_DOWNGRADE:-0}" != 1 ]; then
+    echo "Instalação interrompida: o agente instalado é da versão $VANT, MAIS NOVA que esta ($VNOVA)."
+    echo "  Use o pacote mais novo, ou, para voltar mesmo assim: sudo PERMITIR_DOWNGRADE=1 $0 ..."; exit 1
+  fi
+  echo "AVISO: voltando o agente da versão $VANT para a $VNOVA (PERMITIR_DOWNGRADE=1)."
+fi
+
 mkdir -p "$DIRC"; chmod 700 "$DIRC"
 printf 'SERVIDOR=%q\nUNIDADE=%q\nTOKEN=%q\nINTERVALO=300\nINSEGURO=%s\n' "$SERVIDOR" "$UNIDADE" "$TOKEN" "$([ "${4:-}" = --inseguro ] && echo 1 || echo 0)" > "$DIRC/agente.conf"
 chmod 600 "$DIRC/agente.conf"
+agora="$(date '+%Y-%m-%d %H:%M:%S')"
+printf '# Sentinela Lite: versão instalada (gravado pelo instalador; não edite)\nCOMPONENTE=agente\nVERSAO=%s\nVERSAO_ANTERIOR=%s\nINSTALACAO=%s\nINSTALADO_EM=%s\n' \
+  "$VNOVA" "$VANT" "$TIPO" "$agora" > "$DIRC/versao.env"
+printf '%s\t%s\t%s -> %s\n' "$agora" "$TIPO" "${VANT:--}" "$VNOVA" >> "$DIRC/versao-historico.log"
 install -m 755 agente-ubs.sh "$BIN"
 printf '[Unit]\nDescription=Agente da UBS: informa o IP publico a proxy (nginx-acesso-restrito-ip)\nWants=network-online.target\nAfter=network-online.target\n[Service]\nType=oneshot\nExecStart=%s\n' "$BIN" > "$U.service"
 printf '[Unit]\nDescription=Agente da UBS a cada minuto\n[Timer]\nOnBootSec=30s\nOnUnitActiveSec=60s\nAccuracySec=5s\n[Install]\nWantedBy=timers.target\n' > "$U.timer"

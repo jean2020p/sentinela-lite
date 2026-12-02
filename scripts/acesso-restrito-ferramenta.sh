@@ -260,6 +260,12 @@ cmd_diagnostico() {
   [ -f "$CONF_DIR/instalacao.env" ] && . "$CONF_DIR/instalacao.env"
   r() { saida+="[$1] $2"$'\n'; echo "[$1] $2"; [ "$1" = ERRO ] && erros=$((erros+1)); [ "$1" = AVISO ] && avisos=$((avisos+1)); return 0; }
   echo "== Diagnóstico da máquina principal ($(date '+%d/%m/%Y %H:%M:%S')) =="
+  if [ -f "$CONF_DIR/versao.env" ]; then
+    v="$(sed -n 's/^VERSAO=//p' "$CONF_DIR/versao.env")"; k="$(sed -n 's/^VERSAO_ANTERIOR=//p' "$CONF_DIR/versao.env")"
+    c="$(sed -n 's/^INSTALACAO=//p' "$CONF_DIR/versao.env")"; d="$(sed -n 's/^INSTALADO_EM=//p' "$CONF_DIR/versao.env")"
+    case "$c" in nova) c="instalação nova" ;; reinstalacao) c="reinstalação" ;; atualizacao) c="atualização da $k" ;; downgrade) c="voltou da $k" ;; esac
+    r OK "Sentinela Lite $v ($c em $d)"
+  else r AVISO "versão instalada desconhecida (instalada pela 1.0.0; reinstale para registrar)"; fi
   if nginx -t >/dev/null 2>&1; then r OK "configuração do nginx válida"; else r ERRO "nginx -t FALHOU: $(nginx -t 2>&1 | grep -m1 emerg)"; fi
   if systemctl is-active --quiet nginx; then r OK "nginx em execução"; else r ERRO "nginx PARADO (systemctl status nginx)"; fi
   if "$CONF_DIR/verificar-nginx.sh" >/dev/null 2>&1; then r OK "nginx sem vulnerabilidades conhecidas"; else r ERRO "nginx com vulnerabilidade conhecida: $CONF_DIR/verificar-nginx.sh"; fi

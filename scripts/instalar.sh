@@ -15,6 +15,33 @@ CONF_NOME="${CONF_NOME:-acesso-restrito.conf}"
 
 [ "$(id -u)" = 0 ] || { echo "Execute como root (sudo ./instalar.sh)."; exit 1; }
 
+# ---- Versão: instalação nova, atualização ou reinstalação ----------------------
+# A versão instalada fica em $CONF_DIR/versao.env; cada instalação vira uma linha em
+# $AR_BACKUPS/versao-historico.log. Voltar para uma versão MAIS ANTIGA só de propósito
+# (PERMITIR_DOWNGRADE=1): para desfazer uma atualização, o caminho é o reverter.sh.
+VERSAO_NOVA="${SENTINELA_VERSAO:-}"
+[[ "$VERSAO_NOVA" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "ERRO: versão do pacote não identificada (SENTINELA_VERSAO='$VERSAO_NOVA'). Gere de novo com ./gerar.sh."; exit 1; }
+VERSAO_ARQ="$CONF_DIR/versao.env"
+VERSAO_ANT="$(sed -n 's/^VERSAO=//p' "$VERSAO_ARQ" 2>/dev/null | head -1 || true)"
+# a 1.0.0 não gravava a versão: instalação existente sem versao.env é a 1.0.0
+if [ -z "$VERSAO_ANT" ] && [ -f "$CONF_DIR/instalacao.env" ]; then VERSAO_ANT=1.0.0; fi
+if [ -z "$VERSAO_ANT" ]; then
+  TIPO_INSTALACAO=nova; echo "== Sentinela Lite $VERSAO_NOVA: instalação nova"
+elif [ "$VERSAO_ANT" = "$VERSAO_NOVA" ]; then
+  TIPO_INSTALACAO=reinstalacao; echo "== Sentinela Lite $VERSAO_NOVA: reinstalação (mesma versão)"
+elif [ "$(printf '%s\n%s\n' "$VERSAO_ANT" "$VERSAO_NOVA" | sort -V | head -1)" = "$VERSAO_ANT" ]; then
+  TIPO_INSTALACAO=atualizacao; echo "== Sentinela Lite: atualização da versão $VERSAO_ANT para a $VERSAO_NOVA"
+else
+  TIPO_INSTALACAO=downgrade
+  if [ "${PERMITIR_DOWNGRADE:-0}" != 1 ]; then
+    echo "Instalação interrompida: está instalada a versão $VERSAO_ANT, MAIS NOVA que esta ($VERSAO_NOVA)."
+    echo "  Use o pacote da versão mais nova, ou desfaça a atualização: sudo /var/backups/acesso-restrito/reverter.sh"
+    echo "  Para voltar de versão mesmo assim:  sudo PERMITIR_DOWNGRADE=1 ./instalar.sh"
+    exit 1
+  fi
+  echo "AVISO: voltando da versão $VERSAO_ANT para a $VERSAO_NOVA (PERMITIR_DOWNGRADE=1)."
+fi
+
 # ---- Dependências: instala sozinho o que faltar (nada para fazer à mão) -----------
 instala_pacotes() { # pacote... (apt ou dnf)
   if command -v apt-get >/dev/null; then
@@ -84,6 +111,8 @@ falhou() {
     echo "Revertendo também o e-SUS..." >&2
     ./esus-preparar.sh reverter "$(basename "$ESUS_MEXIDO")" >&2 || true
   fi
+  # rollback automático: a versão volta junto com a pasta restaurada
+  ar_historico rollback-automatico "$VERSAO_NOVA" "$(ar_versao_instalada)" "instalação da $VERSAO_NOVA falhou na linha $1; voltou ao estado anterior"
   ar_espelhar >&2
   exit 1
 }
@@ -312,6 +341,12 @@ grep -h "server_name" "$CONF_DIR"/sistemas/*.conf | sort -u | sed 's/^ */  /'
 
 ar_espelhar   # segunda cópia dos backups, fora de /var/backups
 trap - ERR    # instalação concluída: daqui em diante nada é revertido
+
+# versão instalada (só agora, com tudo aplicado; a reversão traz de volta a versao.env anterior)
+agora="$(date '+%Y-%m-%d %H:%M:%S')"
+printf '# Sentinela Lite: versão instalada (gravado pelo instalador; não edite)\nCOMPONENTE=proxy\nVERSAO=%s\nVERSAO_ANTERIOR=%s\nINSTALACAO=%s\nINSTALADO_EM=%s\n' \
+  "$VERSAO_NOVA" "$VERSAO_ANT" "$TIPO_INSTALACAO" "$agora" > "$VERSAO_ARQ"
+ar_historico "$TIPO_INSTALACAO" "$VERSAO_ANT" "$VERSAO_NOVA"
 
 # ---- Certificado Let's Encrypt: emite sozinho enquanto o atual for o PROVISÓRIO ----
 . acesso-restrito/letsencrypt.conf 2>/dev/null || true

@@ -128,6 +128,11 @@ if ($Diagnostico) {
     $res = New-Object System.Collections.Generic.List[string]; $erros = 0
     function Add-Res([string]$nivel, [string]$m) { $script:res.Add("[$nivel] $m"); if ($nivel -eq 'ERRO') { $script:erros++ }; Write-Host "[$nivel] $m" }
     Write-Host "== Diagnostico do agente da UBS ($(Get-Date -Format 'dd/MM/yyyy HH:mm:ss')) =="
+    $vArq = Join-Path $Dir 'versao.env'
+    if (Test-Path $vArq) {
+        $vv = @{}; foreach ($l in Get-Content $vArq) { if ($l -match '^([A-Z_]+)=(.*)$') { $vv[$Matches[1]] = $Matches[2] } }
+        Add-Res 'OK' "agente versao $($vv['VERSAO']) ($($vv['INSTALACAO'])$(if ($vv['VERSAO_ANTERIOR'] -and $vv['VERSAO_ANTERIOR'] -ne $vv['VERSAO']) { " da $($vv['VERSAO_ANTERIOR'])" }) em $($vv['INSTALADO_EM']))"
+    }
     $c = $null
     if (-not (Test-Path $CONF)) { Add-Res 'ERRO' "configuracao nao encontrada: $CONF (reinstale o agente)" }
     else {

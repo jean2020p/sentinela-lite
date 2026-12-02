@@ -250,6 +250,21 @@ td.det .sub, td .sub.quebra { white-space: normal; }
 .grade > .cartao > form > button { margin-top: auto; align-self: flex-start; }
 .grade > .cartao > form > label:last-of-type { margin-bottom: 20px; }
 .tabela + form, .vazio + form, table + form { margin-top: 18px; }
+/* ---- botões de ação: um tamanho só, cor pelo significado ---- */
+/* bloquear = vermelho cheio; desbloquear = azul cheio; reverter/liberar = azul contorno;
+   remover/revogar/tirar = vermelho contorno; neutro = cinza contorno */
+button.azul, .botao.azul { background: var(--primaria); color: var(--primaria-texto); border-color: var(--primaria); }
+button.azul:hover, .botao.azul:hover { background: var(--primaria-hover); border-color: var(--primaria-hover); color: var(--primaria-texto); }
+button.azul-leve, .botao.azul-leve { background: transparent; color: var(--primaria); border-color: color-mix(in srgb, var(--primaria) 55%, transparent); }
+button.azul-leve:hover, .botao.azul-leve:hover { background: var(--primaria-suave); color: var(--primaria); border-color: var(--primaria); }
+td.acoes button, td.acoes .botao, .acoes-linha button, .acoes-linha .botao, .cartao-acoes .botao, .cartao-acoes button {
+  height: 34px; min-width: 106px; padding: 0 12px; font-size: 13.5px; font-weight: 600; border-width: 1px; border-style: solid; }
+.cartao-acoes .botao, .cartao-acoes button { min-width: 0; }
+td.acoes .acoes-linha { justify-content: flex-end; }
+td.texto { min-width: 200px; }
+.selos-col { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
+.abas { scrollbar-width: none; }
+.abas::-webkit-scrollbar { display: none; }
 hr { border: 0; border-top: 1px solid var(--borda); margin: 18px 0; }
 
 /* ---- celular e tablet ---- */

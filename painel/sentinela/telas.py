@@ -236,17 +236,17 @@ def consultar(h):
             if r["bloqueio"]:
                 bl = r["bloqueio"]
                 acoes.append(form("/bloqueios/desbloquear", cs, oculto("ip", bl["ip"]), "Desbloquear", "",
-                                  f'Desbloquear {bl["ip"]}?', "secundario"))
+                                  f'Desbloquear {bl["ip"]}?', "azul"))
                 if bl["automatico"]:
                     acoes.append(form("/bloqueios/desbloquear", cs, oculto("ip", bl["ip"]) + oculto("falso_positivo", "1"),
-                                      "Foi engano", "", f'Desbloquear {bl["ip"]} e marcar como falso positivo?', "secundario"))
+                                      "Foi engano", "", f'Desbloquear {bl["ip"]} e marcar como falso positivo?', "azul-leve"))
             else:
                 acoes.append(f'<a class="botao perigo" href="{e(url("/bloqueios", ip=r["ip"]))}">{icone("bloqueio")}Bloquear</a>')
             for c, b in sorted(r["bloqueio_clientes"].items()):
                 acoes.append(form("/bloqueios/desbloquear", cs, oculto("ip", b["ip"]) + oculto("cliente", c), f"Desbloquear no cliente {c}",
-                                  "", f'Desbloquear {b["ip"]} no cliente {c}?', "secundario"))
+                                  "", f'Desbloquear {b["ip"]} no cliente {c}?', "azul"))
             if not r["zona"]:
-                acoes.append(f'<a class="botao secundario" href="{e(url("/excecoes", ip=r["ip"]))}">{icone("escudo")}Liberar numa zona</a>')
+                acoes.append(f'<a class="botao azul-leve" href="{e(url("/excecoes", ip=r["ip"]))}">{icone("escudo")}Liberar numa zona</a>')
             linhas = [f'<tr><td><strong>{e(a["sistema"])}</strong><span class="sub">{e(a["dominio"])}'
                       f'{"" if a["porta"] == 443 else ":" + str(a["porta"])}</span></td><td>{_cli_selo(a["cliente"], "Sem cliente")}</td>'
                       f'<td>{selo("Permitido", "ok") if a["ok"] else selo("Negado", "perigo")}</td><td>{e(a["por"])}</td></tr>'
@@ -350,23 +350,23 @@ def bloqueios(h, confirmar=None):
     linhas = []
     for b in vis:
         acoes = form("/bloqueios/desbloquear", cs, oculto("ip", b["ip"]) + oculto("cliente", b["cliente"]), "Desbloquear", "",
-                     f'Desbloquear {b["ip"]}? Ele volta a acessar como antes.', "discreto")
+                     f'Desbloquear {b["ip"]}? Ele volta a acessar como antes.', "azul")
         if not b["cliente"]:   # o bloqueio automático só usa a lista geral
             acoes += form("/bloqueios/desbloquear", cs, oculto("ip", b["ip"]) + oculto("falso_positivo", "1"), "Foi engano", "",
                           f'Desbloquear {b["ip"]} e marcar como falso positivo? O bloqueio automático não vai pegá-lo de novo.',
-                          "secundario")
+                          "azul-leve")
         linhas.append(f'<tr><td class="mono">{e(b["ip"])}</td>'
-                      f'<td>{selo("Automático", "aviso") if b["automatico"] else selo("Manual", "neutro")}</td>'
-                      f'<td>{_cli_selo(b["cliente"], "Todos os sistemas")}</td>'
+                      f'<td><div class="selos-col">{selo("Automático", "aviso") if b["automatico"] else selo("Manual", "neutro")}'
+                      f'{_cli_selo(b["cliente"], "Todos os sistemas")}</div></td>'
                       f'<td class="data">{_quando(b)}<span class="sub">{"" if b["automatico"] else _quem_curto(b["quem"])}</span></td>'
-                      f'<td>{_validade(b, agora)}</td><td>{e(b["motivo"] or "-")}</td>'
+                      f'<td>{_validade(b, agora)}</td><td class="texto">{e(b["motivo"] or "-")}</td>'
                       f'<td class="acoes"><div class="acoes-linha">{acoes}</div></td></tr>')
     n_auto = sum(1 for b in todos if b["automatico"])
     ab = abas([("", f"Todos ({len(todos)})", "/bloqueios"), ("auto", f"Automáticos ({n_auto})", "/bloqueios?filtro=auto"),
                ("manual", f"Manuais ({len(todos) - n_auto})", "/bloqueios?filtro=manual")], filtro)
     fps = s.falsos_positivos()
     lfp = [f'<tr><td class="mono">{e(f["ip"])}</td><td>{e(f["quando"] or "-")}</td><td>{_quem_selo(f["quem"])}</td>'
-           f'<td>{e(f["motivo"] or "-")}</td><td class="acoes">'
+           f'<td class="texto">{e(f["motivo"] or "-")}</td><td class="acoes">'
            + form("/bloqueios/falso-positivo-remover", cs, oculto("ip", f["ip"]), "Tirar da lista", "",
                   f'Tirar {f["ip"]} da lista de falsos positivos? O bloqueio automático volta a valer para ele.', "perigo-leve")
            + "</td></tr>" for f in fps]
@@ -374,20 +374,19 @@ def bloqueios(h, confirmar=None):
     lsus = [f'<tr><td class="mono">{e(c["ip"])}</td><td>{c["n"]}</td><td>{e(time.strftime("%d/%m %H:%M", time.localtime(c["ultimo"])))}</td>'
             f'<td class="acoes">'
             + form("/bloqueios/bloquear", cs, oculto("ip", c["ip"]) + oculto("motivo", f'{c["n"]} sinais errados na rota dos agentes')
-                   + oculto("validade", "24h"), "Bloquear 24 h", "", f'Bloquear {c["ip"]} por 24 horas?', "perigo-leve")
+                   + oculto("validade", "24h"), "Bloquear 24 h", "", f'Bloquear {c["ip"]} por 24 horas?', "perigo")
             + "</td></tr>" for c in sus]
     corpo = (_nao_instalado(h) + aviso_conf
              + cartao("Bloquear um IP", novo, descricao="O bloqueio vence a zona e a rede interna. A ferramenta recusa sozinha "
                                                        "o seu próprio IP, o servidor e os sistemas protegidos.")
-             + cartao("Bloqueados", ab + tabela(["IP / faixa", "Origem", "Vale para", "Desde", "Validade", "Motivo", ""], linhas,
+             + cartao("Bloqueados", ab + tabela(["IP / faixa", "Origem e alcance", "Desde", "Validade", "Motivo", ""], linhas,
                                                 "Nenhum bloqueio" + (" neste filtro." if filtro else ".")),
                       descricao="Bloqueio automático errado? Use <strong>Foi engano</strong>: desbloqueia e o automático não pega mais esse IP.")
-             + '<div class="grade">'
              + cartao("Suspeitos sem bloqueio (24 h)", tabela(["IP", "Sinais errados", "Último", ""], lsus, "Nenhum suspeito solto."),
                       descricao="IPs que erraram a rota dos agentes e ainda não foram bloqueados.")
              + cartao("Falsos positivos", tabela(["IP", "Desde", "Por", "Era", ""], lfp, "Lista vazia."),
                       descricao="O bloqueio automático nunca pega estes IPs (o manual continua valendo).")
-             + '</div>')
+             )
     _pagina(h, "Bloqueios", corpo, "/bloqueios", subtitulo="Manuais e automáticos, com validade e reversão",
             cod=409 if confirmar else 200)
 
@@ -532,7 +531,7 @@ def registros(h):
         for v in evs:
             acao = ""
             if v["cat"] in servidor.SUSPEITAS and v["ip"] not in ("", "?") and not any(servidor.contem(r, v["ip"]) for r in bloq):
-                acao = (f'<a class="botao perigo-leve" href="{e(url("/bloqueios", ip=v["ip"], motivo="sinais errados na rota dos agentes"))}">'
+                acao = (f'<a class="botao perigo" href="{e(url("/bloqueios", ip=v["ip"], motivo="sinais errados na rota dos agentes"))}">'
                         f'Bloquear</a>')
             elif v["cat"] in servidor.SUSPEITAS:
                 acao = selo("bloqueado", "neutro") if v["ip"] not in ("", "?") else ""

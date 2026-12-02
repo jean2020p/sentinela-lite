@@ -278,6 +278,25 @@ a.pag-num:hover { background: var(--neutro-suave); color: var(--texto); }
 .pag-reticencias { color: var(--suave); padding: 0 2px; }
 .paginacao .botao { height: 34px; }
 .botao.desligado { opacity: .45; pointer-events: none; }
+/* ---- formulários de configuração ---- */
+fieldset.secao { border: 1px solid var(--borda); border-radius: 12px; padding: 16px 18px 18px; margin: 0 0 16px; min-width: 0; }
+fieldset.secao legend { padding: 0 8px; font-weight: 700; font-size: 14px; color: var(--texto); }
+fieldset.secao > .miudo { margin: 0 0 12px; }
+fieldset.secao .linha-form + .interruptor, fieldset.secao .interruptor + .linha-form, fieldset.secao .interruptor + label { margin-top: 16px; }
+textarea { min-height: 76px; resize: vertical; line-height: 1.5; }
+.interruptor { display: flex; align-items: flex-start; gap: 12px; margin: 0 0 12px; cursor: pointer; }
+.interruptor input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.interruptor .trilho { flex: none; width: 40px; height: 22px; border-radius: 999px; background: var(--borda-forte); position: relative; margin-top: 1px;
+  transition: background .15s; }
+.interruptor .trilho::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: transform .15s; }
+.interruptor input:checked + .trilho { background: var(--primaria); }
+.interruptor input:checked + .trilho::after { transform: translateX(18px); }
+.interruptor input:focus-visible + .trilho { outline: 3px solid var(--primaria-suave); outline-offset: 2px; }
+.texto-interruptor strong { display: block; font-weight: 600; }
+.texto-interruptor small { display: block; color: var(--suave); font-size: 13px; }
+.acoes-linha.esquerda { justify-content: flex-start; margin-top: 8px; }
+.form-acoes form { margin: 0; }
 hr { border: 0; border-top: 1px solid var(--borda); margin: 18px 0; }
 
 /* ---- tabelas que se adaptam: sem espaço para as colunas, cada linha vira um cartão com os

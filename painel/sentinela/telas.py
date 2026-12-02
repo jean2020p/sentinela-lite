@@ -149,7 +149,7 @@ def visao_geral(h):
                      "t-perigo" if prob else ("t-ok" if res["agentes"] and con == res["agentes"] else "t-aviso" if res["agentes"] else ""),
                      "/agentes", "agente")
             + numero(res["sistemas"], "Sistemas protegidos", f'{res["clientes"]} cliente(s)' if res["clientes"] else "atrás da proxy",
-                     "", "/clientes" if res["clientes"] else "/sistemas", "sistema"))
+                     "", "/clientes" if res["clientes"] else "/config/hosts", "sistema"))
 
     itens = []
     if not s.instalado():
@@ -625,7 +625,10 @@ def clientes(h):
             '<li><strong>Unidades próprias:</strong> zonas e agentes do cliente entram só nos sistemas dele, mesmo com TODAS as zonas.</li>'
             '<li><strong>Bloqueios:</strong> a lista geral (robôs, ameaças, bloqueio automático) vale sempre, para todos. '
             'Cada cliente pode ter a lista dele a mais.</li></ul>')
-    corpo = _nao_instalado(h) + cartoes + cartao("Como funciona o isolamento", como)
+    from . import telas_config
+    base = telas_config._base(h)
+    cadastro = telas_config.clientes_lista(h, base, h.sessao["csrf"]) if base is not None else ""
+    corpo = _nao_instalado(h) + cadastro + cartoes + cartao("Como funciona o isolamento", como)
     _pagina(h, "Clientes", corpo, "/clientes", subtitulo="Municípios ou empresas isolados no mesmo servidor")
 
 

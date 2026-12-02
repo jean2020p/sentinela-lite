@@ -18,7 +18,7 @@ import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import auditoria, cifra, contas, executor, identidade, paginas, qr, servidor, telas, totp
+from . import auditoria, cifra, contas, executor, identidade, paginas, qr, servidor, telas, telas_config, totp
 from .banco import Banco
 from .paginas import e
 
@@ -57,6 +57,7 @@ class Painel:
         if cfg.executor == "simulado":
             if not self.servidor.instalado():
                 executor.criar_demonstracao(cfg.conf_dir)
+            executor.garantir_env_demonstracao(cfg.conf_dir)
             self.executor = executor.Simulado(cfg.conf_dir)
             paginas.DEMO = True
         else:
@@ -517,6 +518,7 @@ ROTAS = {
     ("POST", "/conta/recuperacao"): (conta_recuperacao, "ok"),
 }
 ROTAS.update(telas.ROTAS)
+ROTAS.update(telas_config.ROTAS)
 
 
 def servir(cfg=None, pronto=None):

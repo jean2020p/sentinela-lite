@@ -16,7 +16,9 @@ import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
+import tempfile
 import threading
 import time
 
@@ -24,6 +26,17 @@ from . import listas
 
 RX_ZONA = re.compile(r"^[A-Z][A-Z0-9_]{1,30}$")
 RX_CLIENTE = re.compile(r"^[A-Z][A-Z0-9]{1,11}$")
+RX_ID_CONFIG = re.compile(r"^[0-9]{14}$")
+# chaves que o painel configura (igual à ferramenta: o resto, como pastas e portas internas, fica no .env)
+RX_CHAVE_CONFIG = re.compile(
+    r"^(SISTEMAS|CLIENTES|IPS_LIBERADOS|USAR_CLOUDFLARE|LETSENCRYPT_EMAIL|TITULO|SUBTITULO|ORG_NOME|ORG_SETOR|RESPONSAVEL|"
+    r"APENAS_DOMINIO|HTTP2|TLS_SESSION_TICKETS|TLS_EARLY_DATA|LIMITE_REQ_POR_SEGUNDO|LIMITE_REQ_RAJADA|LIMITE_CONEXOES_POR_IP|"
+    r"TEMPO_LIMITE_CLIENTE|OCULTAR_ERROS_DO_SISTEMA|OUVINTE|AGENTE_EXPIRA|AUTOBLOQUEIO|AUTOBLOQUEIO_LIMITE|AUTOBLOQUEIO_HORAS|"
+    r"FIREWALL_RESTRITO|IPS_GESTAO|PORTAS_PUBLICAS|FIREWALL_PROXY_RESTRITA|PORTA_AGENTES|"
+    r"[A-Z][A-Z0-9_]{0,30}_(ATIVO|NOME|DOMINIO|UPSTREAM|SSL|SSL_CERT|SSL_KEY|ROTAS_RESTRITAS|PROTEGER_GRAPHQL_RESET|ZONAS|PORTA|"
+    r"CLIENTE|IPS_LIBERADOS))$")
+RX_FORA_CONFIG = re.compile(r"^(OUVINTE_PORTA|INSPECAO_PORTA|PAINEL.*)$")
+ACOES_LENTAS = ("config-aplicar", "config-reverter")   # gera e reinstala: pode levar minutos
 VALIDADES = {"": "permanente", "1h": "1 hora", "24h": "24 horas", "7d": "7 dias", "30d": "30 dias"}
 SEGUNDOS = {"1h": 3600, "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400}
 
@@ -44,6 +57,8 @@ class Resultado:
         self.token = m.group(1) if m else ""
         m = re.search(r"unidade ([A-Z][A-Z0-9_]{1,30})\.", self.saida)
         self.unidade = m.group(1) if m else ""
+        m = re.search(r"(?m)^PENDENTE ([0-9]{14}) ([0-9]+)", self.saida)
+        self.pendente = (m.group(1), int(m.group(2))) if m else None
 
     def mensagem(self):
         """Primeira linha útil (sem o token, sem os prefixos OK:/ERRO:)."""
@@ -109,7 +124,42 @@ def _montar(acao, p):
         return ["agente", acao.split("-", 1)[1], _zona(p.get("unidade"))]
     if acao == "diagnostico":
         return ["diagnostico"]
+    if acao in ("config-mostrar", "config-situacao"):
+        return ["config", acao.split("-", 1)[1]]
+    if acao in ("config-confirmar", "config-reverter"):
+        i = str(p.get("id", ""))
+        if not RX_ID_CONFIG.fullmatch(i):
+            raise ErroAcao("identificação da configuração inválida")
+        return ["config", acao.split("-", 1)[1], i]
+    if acao == "config-aplicar":
+        conteudo_config(p.get("conteudo", ""))   # valida antes de qualquer coisa
+        seg = str(p.get("confirmar_em", "0"))
+        if not re.fullmatch(r"[0-9]{1,4}", seg):
+            raise ErroAcao("tempo de confirmação inválido")
+        return ["config", "aplicar", "<ARQUIVO>"] + (["--confirmar-em", seg] if int(seg) else [])
     raise ErroAcao("ação desconhecida")
+
+
+def conteudo_config(texto):
+    """Valida o texto CHAVE=valor da configuração nova (só chaves do painel, sem caracteres perigosos)."""
+    if not isinstance(texto, str) or len(texto) > 65536:
+        raise ErroAcao("configuração grande demais")
+    vistos = set()
+    for n, l in enumerate(texto.splitlines(), 1):
+        if not l.strip() or l.lstrip().startswith("#"):
+            continue
+        m = re.match(r"^([A-Z_][A-Z0-9_]*)=(.*)$", l)
+        if not m:
+            raise ErroAcao(f"linha {n} da configuração inválida")
+        k, v = m.groups()
+        if not RX_CHAVE_CONFIG.match(k) or RX_FORA_CONFIG.match(k):
+            raise ErroAcao(f"{k} não pode ser configurada pelo painel (fica no .env)")
+        if re.search(r'[\x00-\x1f\x7f"`$\\]', v) or len(v) > 2000:
+            raise ErroAcao(f"valor inválido em {k}")
+        if k in vistos:
+            raise ErroAcao(f"{k} repetida")
+        vistos.add(k)
+    return texto
 
 
 def _quem(t):
@@ -141,13 +191,26 @@ class Ferramenta:
     def executar(self, acao, p, quem="", ip_admin=""):
         args = montar(acao, p)
         env = dict(os.environ, AR_QUEM=_quem(quem), AR_IP_ADMIN=_ip_admin(ip_admin), LC_ALL="C.UTF-8")
+        arq = None
+        if "<ARQUIVO>" in args:   # a configuração nova vai num arquivo temporário (só leitura para os outros)
+            fd, arq = tempfile.mkstemp(prefix="sentinela-config-", suffix=".env")
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+                f.write(p.get("conteudo", ""))
+            os.chmod(arq, 0o644)
+            args[args.index("<ARQUIVO>")] = arq
         try:
-            r = subprocess.run(self.base + args, stdin=subprocess.DEVNULL, capture_output=True, timeout=self.timeout,
-                               env=env, shell=False)
+            r = subprocess.run(self.base + args, stdin=subprocess.DEVNULL, capture_output=True,
+                               timeout=900 if acao in ACOES_LENTAS else self.timeout, env=env, shell=False)
         except FileNotFoundError:
             return Resultado(127, f"ERRO: ferramenta não encontrada ({self.caminho}). A proxy está instalada?")
         except subprocess.TimeoutExpired:
             return Resultado(124, "ERRO: a ferramenta demorou demais para responder; confira em Registros se a ação foi aplicada.")
+        finally:
+            if arq:
+                try:
+                    os.remove(arq)
+                except OSError:
+                    pass
         saida = (r.stdout + b"\n" + r.stderr).decode("utf-8", "replace")
         if r.returncode != 0 and "a password is required" in saida:
             saida = "ERRO: o sudo não está liberado para a conta do painel (veja a instalação do painel)."
@@ -218,6 +281,14 @@ class Simulado:
     def executar(self, acao, p, quem="", ip_admin=""):
         args = montar(acao, p)
         quem = _quem(quem)
+        with self.trava:
+            self._vencer_pendente()
+        if args[0] == "config":
+            with self.trava:
+                try:
+                    return Resultado(0, self._config(args, p, quem))
+                except ErroAcao as x:
+                    return Resultado(1, f"ERRO: {x}")
         self.cli = ""
         if "--cliente" in args:
             i = args.index("--cliente")
@@ -342,6 +413,144 @@ class Simulado:
         self._log(quem, "agente-revogado", un)
         return f"OK: agente {un} revogado; o IP dele saiu da lista e o nginx foi recarregado."
 
+    # ---- configuração pelo painel (demonstração: valida com o gerador de verdade) ------------
+    def _c(self, n):
+        return os.path.join(self.conf, n)
+
+    def _ler_env(self, arq):
+        d = {}
+        try:
+            for l in open(arq, encoding="utf-8"):
+                m = re.match(r"^\s*([A-Z_][A-Z0-9_]*)\s*=(.*)$", l.rstrip("\r\n"))
+                if m:
+                    d[m.group(1)] = m.group(2).strip().strip('"')
+        except OSError:
+            pass
+        return d
+
+    def _pendente(self):
+        try:
+            return json.load(open(self._c("config-pendente.json"), encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
+    def _vencer_pendente(self):
+        """Faz o papel do temporizador do servidor: passou do prazo sem confirmar, volta."""
+        p = self._pendente()
+        if p and time.time() >= p["ate"]:
+            self._restaurar(p["id"], "automático")
+
+    def _restaurar(self, ident, quem):
+        h = self._c(os.path.join("config-historico", f"painel-{ident}.env"))
+        if not os.path.isfile(h):
+            raise ErroAcao(f"versão {ident} não encontrada no histórico")
+        t = open(h, encoding="utf-8").read()
+        if t.strip():
+            open(self._c("painel.env"), "w", encoding="utf-8", newline="\n").write(t)
+        elif os.path.exists(self._c("painel.env")):
+            os.remove(self._c("painel.env"))
+        saida = self._gerar(self._c("painel.env") if t.strip() else None)
+        if saida:
+            self._instalar_demo(saida)
+        p = self._pendente()
+        if p and p["id"] == ident:
+            os.remove(self._c("config-pendente.json"))
+        self._log(quem, "config-revertida", ident)
+
+    @staticmethod
+    def _bash():
+        for b in (r"C:\Program Files\Git\bin\bash.exe", "/bin/bash", "/usr/bin/bash"):
+            if os.path.isfile(b):
+                return b
+        return shutil.which("bash") if os.name != "nt" else None
+
+    def _gerar(self, painel_env):
+        """Roda o gerador do projeto (se houver) com o .env da demonstração + painel.env; devolve a
+        pasta saida/linux/acesso-restrito ou None (sem gerador). ErroAcao se a configuração não passar."""
+        raiz = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        bash = self._bash()
+        if not (bash and os.path.isfile(os.path.join(raiz, "gerar.sh"))):
+            return None
+        tmp = tempfile.mkdtemp(prefix="sentinela-demo-")
+        for i in ("gerar.sh", "templates", "scripts", "VERSION", "versoes-seguras.conf"):
+            o = os.path.join(raiz, i)
+            (shutil.copytree if os.path.isdir(o) else shutil.copy)(o, os.path.join(tmp, i))
+        env = dict(os.environ, AR_PAINEL_ENV=(painel_env or os.path.join(tmp, "nenhum.env")).replace("\\", "/"))
+        r = subprocess.run([bash, "./gerar.sh", self._c("sentinela.env").replace("\\", "/")], cwd=tmp, env=env,
+                           capture_output=True, timeout=180, stdin=subprocess.DEVNULL)
+        if r.returncode != 0:
+            msg = next((l[6:] for l in (r.stdout + r.stderr).decode("utf-8", "replace").splitlines() if l.startswith("ERRO:")),
+                       "o gerador recusou a configuração")
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise ErroAcao(f"a configuração não passou na validação: {msg}")
+        self._tmp = tmp
+        return os.path.join(tmp, "saida", "linux", "acesso-restrito")
+
+    def _instalar_demo(self, saida):
+        """Copia o que o gerador produziu para a pasta da demonstração (como a instalação faz)."""
+        for d in ("sistemas", "clientes"):
+            shutil.rmtree(self._c(d), ignore_errors=True)
+            if os.path.isdir(os.path.join(saida, d)):
+                shutil.copytree(os.path.join(saida, d), self._c(d))
+        for f in ("comum.conf", "ips-liberados.conf", "portas-sistemas.conf"):
+            if os.path.isfile(os.path.join(saida, f)):
+                shutil.copy(os.path.join(saida, f), self._c(f))
+        for f in os.listdir(os.path.join(saida, "listas")):   # listas novas (ex.: bloqueio de um cliente novo)
+            if not os.path.exists(self._a(f)):
+                shutil.copy(os.path.join(saida, "listas", f), self._a(f))
+        shutil.rmtree(getattr(self, "_tmp", ""), ignore_errors=True)
+
+    def _config(self, a, p, quem):
+        sub = a[1]
+        if sub == "mostrar":
+            v = {**self._ler_env(self._c("sentinela.env")), **self._ler_env(self._c("painel.env"))}
+            return "".join(f"{k}={v[k]}\n" for k in sorted(v) if RX_CHAVE_CONFIG.match(k) and not RX_FORA_CONFIG.match(k))
+        if sub == "situacao":
+            pe = self._pendente()
+            return (f"PENDENTE {pe['id']}\nATE {pe['ate']}\n" if pe else "NADA PENDENTE\n") + "GERADOR demonstração\n"
+        if sub == "aplicar":
+            if self._pendente():
+                raise ErroAcao("há uma configuração esperando confirmação; confirme ou reverta antes")
+            texto = conteudo_config(p.get("conteudo", ""))
+            fd, novo = tempfile.mkstemp(suffix=".env")
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+                f.write(texto)
+            try:
+                saida = self._gerar(novo)
+            finally:
+                os.remove(novo)
+            ident = time.strftime("%Y%m%d%H%M%S")
+            while os.path.exists(self._c(os.path.join("config-historico", f"painel-{ident}.env"))):
+                time.sleep(1)
+                ident = time.strftime("%Y%m%d%H%M%S")
+            os.makedirs(self._c("config-historico"), exist_ok=True)
+            anterior = open(self._c("painel.env"), encoding="utf-8").read() if os.path.isfile(self._c("painel.env")) else ""
+            open(self._c(os.path.join("config-historico", f"painel-{ident}.env")), "w", encoding="utf-8", newline="\n").write(anterior)
+            open(self._c("painel.env"), "w", encoding="utf-8", newline="\n").write(
+                f"# Configuração feita pelo painel administrativo (demonstração)\n# {time.strftime('%d/%m/%Y %H:%M:%S')} por {quem}\n" + texto)
+            if saida:
+                self._instalar_demo(saida)
+            self._log(quem, "config-aplicada", ident)
+            r = ""
+            if "--confirmar-em" in a:
+                ate = int(time.time()) + int(a[a.index("--confirmar-em") + 1])
+                json.dump({"id": ident, "ate": ate}, open(self._c("config-pendente.json"), "w", encoding="utf-8"))
+                r = f"PENDENTE {ident} {ate}\n"
+            return r + f"OK: configuração aplicada ({ident}). (demonstração)"
+        if sub == "confirmar":
+            pe = self._pendente()
+            if not pe:
+                raise ErroAcao("nenhuma configuração esperando confirmação")
+            if pe["id"] != a[2]:
+                raise ErroAcao(f"a configuração esperando confirmação é a {pe['id']}")
+            os.remove(self._c("config-pendente.json"))
+            self._log(quem, "config-confirmada", a[2])
+            return f"OK: configuração {a[2]} mantida."
+        if sub == "reverter":
+            self._restaurar(a[2], quem)
+            return f"OK: configuração anterior à {a[2]} restaurada."
+        raise ErroAcao("subcomando desconhecido")
+
     def _diagnostico(self, a, quem, _adm):
         return ("Diagnóstico (demonstração: não há nginx nesta máquina)\n"
                 "  OK   listas de zonas e bloqueios legíveis\n"
@@ -356,6 +565,57 @@ def _sobrepoe(a, b):
     except ValueError:
         return False
     return x.version == y.version and (x.subnet_of(y) or y.subnet_of(x))
+
+
+ENV_DEMONSTRACAO = """# .env da demonstração (o básico da instalação; o painel grava o painel.env por cima)
+IPS_LIBERADOS=192.168.10.0/24
+LETSENCRYPT_EMAIL=ti@servidor.exemplo
+TITULO=Segurança
+SUBTITULO=Acesso restrito aos sistemas internos
+ORG_NOME=Consórcio de Saúde (demonstração)
+ORG_SETOR=Tecnologia da Informação
+RESPONSAVEL=
+OUVINTE=1
+CLIENTES=ITABUNA,ILHEUS
+ITABUNA_NOME=Prefeitura Municipal de Itabuna
+ITABUNA_IPS_LIBERADOS=198.51.100.128/28
+ILHEUS_NOME=Prefeitura Municipal de Ilhéus
+ILHEUS_IPS_LIBERADOS=203.0.113.40
+SISTEMAS=ESUSITA,ESUSILH,RELATORIOS,SITE
+ESUSITA_ATIVO=1
+ESUSITA_NOME=e-SUS PEC Itabuna
+ESUSITA_DOMINIO=esus.itabuna.exemplo
+ESUSITA_UPSTREAM=http://192.168.10.20:8080
+ESUSITA_ROTAS_RESTRITAS=/reset
+ESUSITA_PROTEGER_GRAPHQL_RESET=1
+ESUSITA_ZONAS=TODAS
+ESUSITA_CLIENTE=ITABUNA
+ESUSILH_ATIVO=1
+ESUSILH_NOME=e-SUS PEC Ilhéus
+ESUSILH_DOMINIO=esus.ilheus.exemplo
+ESUSILH_UPSTREAM=http://192.168.10.30:8080
+ESUSILH_ROTAS_RESTRITAS=/reset
+ESUSILH_ZONAS=TODAS
+ESUSILH_CLIENTE=ILHEUS
+ESUSILH_PORTA=9443
+RELATORIOS_ATIVO=1
+RELATORIOS_NOME=Relatórios regionais
+RELATORIOS_DOMINIO=relatorios.exemplo
+RELATORIOS_UPSTREAM=http://192.168.10.21:80
+RELATORIOS_ZONAS=SECRETARIA
+SITE_ATIVO=1
+SITE_NOME=Portal
+SITE_DOMINIO=portal.exemplo
+SITE_UPSTREAM=http://192.168.10.22:80
+SITE_ZONAS=
+"""
+
+
+def garantir_env_demonstracao(conf_dir):
+    arq = os.path.join(conf_dir, "sentinela.env")
+    if not os.path.isfile(arq):
+        with open(arq, "w", encoding="utf-8", newline="\n") as f:
+            f.write(ENV_DEMONSTRACAO)
 
 
 def criar_demonstracao(conf_dir, agora=None):
@@ -442,3 +702,4 @@ def criar_demonstracao(conf_dir, agora=None):
     for arq, t in arqs.items():
         with open(arq, "w", encoding="utf-8", newline="\n") as f:
             f.write(t)
+    garantir_env_demonstracao(conf_dir)

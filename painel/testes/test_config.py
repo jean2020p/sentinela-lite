@@ -1,0 +1,145 @@
+"""Configuração pelo painel: formulários, rascunho, diferenças/risco e o fluxo de aplicar
+(com o executor de demonstração, que valida com o gerador de verdade quando há bash)."""
+import os
+import re
+import sys
+import tempfile
+import threading
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from sentinela import configuracao as C  # noqa: E402
+from sentinela import contas, executor, paginas, web  # noqa: E402
+from test_web import SENHA, Cliente  # noqa: E402
+
+BASE = C.ler(executor.ENV_DEMONSTRACAO)
+HOST = {"prefixo": "REGULA", "nome": "Regulação", "dominio": "regula.itabuna.exemplo", "ativo": "1", "protocolo": "http",
+        "endereco": "192.168.10.40", "porta_interna": "9000", "porta_externa": "443", "ssl": "letsencrypt",
+        "cliente": "ITABUNA", "acesso": "todas", "rotas": "/admin, /reset"}
+
+
+class Formularios(unittest.TestCase):
+    def test_host(self):
+        h = C.host_do_formulario(HOST, BASE)
+        self.assertEqual((h["UPSTREAM"], h["ZONAS"], h["ROTAS_RESTRITAS"], h["CLIENTE"]),
+                         ("http://192.168.10.40:9000", "TODAS", "/admin,/reset", "ITABUNA"))
+        for campo, valor, trecho in [("dominio", "https://x.com", "Domínio"), ("porta_externa", "80", "443 ou"),
+                                     ("porta_interna", "0", "Porta interna"), ("prefixo", "ESUSITA", "Já existe"),
+                                     ("prefixo", "x y", "Código"), ("cliente", "OUTRO", "Cliente inexistente"),
+                                     ("rotas", "reset", "Rota"), ("endereco", "a b", "Endereço")]:
+            with self.assertRaises(C.ErroConfig, msg=campo) as cm:
+                C.host_do_formulario(dict(HOST, **{campo: valor}), BASE)
+            self.assertIn(trecho, str(cm.exception), campo)
+        with self.assertRaises(C.ErroConfig):
+            C.host_do_formulario(dict(HOST, acesso="zonas", zonas=""), BASE)
+        with self.assertRaises(C.ErroConfig):
+            C.host_do_formulario(dict(HOST, ssl="arquivo", ssl_cert="", ssl_key=""), BASE)
+
+    def test_gravar_remover_e_graphql_unico(self):
+        cfg = C.gravar_host(BASE, C.host_do_formulario(dict(HOST, graphql="1"), BASE))
+        self.assertIn("REGULA", C.lista(cfg["SISTEMAS"]))
+        self.assertEqual((cfg["REGULA_PROTEGER_GRAPHQL_RESET"], cfg["ESUSITA_PROTEGER_GRAPHQL_RESET"]), ("1", "0"))
+        cfg = C.remover_host(cfg, "REGULA")
+        self.assertNotIn("REGULA", cfg["SISTEMAS"])
+        self.assertNotIn("REGULA_DOMINIO", cfg)
+
+    def test_cliente(self):
+        c = C.cliente_do_formulario({"codigo": "una", "nome": "Prefeitura de Una", "ips": "200.1.2.0/28; 200.1.3.4"}, BASE)
+        self.assertEqual(c, {"codigo": "UNA", "nome": "Prefeitura de Una", "ips": "200.1.2.0/28,200.1.3.4"})
+        cfg = C.gravar_cliente(BASE, c)
+        self.assertEqual(cfg["CLIENTES"], "ITABUNA,ILHEUS,UNA")
+        with self.assertRaises(C.ErroConfig):
+            C.remover_cliente(cfg, "ITABUNA")                       # tem hosts
+        self.assertEqual(C.lista(C.remover_cliente(cfg, "UNA")["CLIENTES"]), ["ITABUNA", "ILHEUS"])
+        for f in ({"codigo": "PREF_A", "nome": "x"}, {"codigo": "ESUSITA", "nome": "x"}, {"codigo": "UNA2", "nome": ""},
+                  {"codigo": "UNA3", "nome": "x", "ips": "abc"}):
+            with self.assertRaises(C.ErroConfig, msg=f):
+                C.cliente_do_formulario(f, BASE)
+
+    def test_gerais(self):
+        cfg = C.gerais_do_formulario({"HTTP2": "1", "LIMITE_REQ_POR_SEGUNDO": "80", "LIMITE_REQ_RAJADA": "500",
+                                      "LIMITE_CONEXOES_POR_IP": "300", "TEMPO_LIMITE_CLIENTE": "15"}, BASE,
+                                     ["HTTP2", "TLS_EARLY_DATA", "LIMITE_REQ_POR_SEGUNDO", "LIMITE_REQ_RAJADA",
+                                      "LIMITE_CONEXOES_POR_IP", "TEMPO_LIMITE_CLIENTE"])
+        self.assertEqual((cfg["HTTP2"], cfg["TLS_EARLY_DATA"], cfg["LIMITE_REQ_POR_SEGUNDO"]), ("1", "0", "80"))
+        with self.assertRaises(C.ErroConfig):   # firewall restrito sem os IPs da TI: a equipe perderia o acesso
+            C.gerais_do_formulario({"FIREWALL_RESTRITO": "1", "IPS_GESTAO": ""}, BASE, ["FIREWALL_RESTRITO", "IPS_GESTAO"])
+        with self.assertRaises(C.ErroConfig):
+            C.gerais_do_formulario({"IPS_LIBERADOS": ""}, BASE, ["IPS_LIBERADOS"])
+
+    def test_diferencas_padrao_e_risco(self):
+        # ausente = padrão: gravar o padrão explicitamente não é alteração
+        self.assertEqual(C.diferencas(BASE, dict(BASE, HTTP2="0", LIMITE_REQ_POR_SEGUNDO="50", ESUSITA_PORTA="443")), [])
+        d = {x[0]: x for x in C.diferencas(BASE, dict(BASE, HTTP2="1", ESUSITA_PORTA="9443", TITULO="Outro"))}
+        self.assertEqual(set(d), {"HTTP2", "ESUSITA_PORTA", "TITULO"})
+        self.assertTrue(d["ESUSITA_PORTA"][4])          # porta: pede confirmação
+        self.assertFalse(d["HTTP2"][4])
+        self.assertEqual(d["ESUSITA_PORTA"][1], "Host ESUSITA: porta externa")
+
+    def test_conteudo_so_chaves_do_painel(self):
+        executor.conteudo_config("ESUS_DOMINIO=a.b\nHTTP2=1\n")
+        for t in ("INSPECAO_PORTA=1", "CONF_DIR=/etc", "PAINEL=0", "TITULO=a$(id)", "HTTP2=1\nHTTP2=0", "lixo"):
+            with self.assertRaises(executor.ErroAcao, msg=t):
+                executor.conteudo_config(t)
+
+
+@unittest.skipUnless(executor.Simulado._bash(), "sem bash: o gerador não roda aqui")
+class Fluxo(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cfg = web.Config({"PAINEL_DADOS": cls.dir.name, "PAINEL_PORTA": "0", "PAINEL_EXECUTOR": "simulado"})
+        pronto = threading.Event()
+
+        def guardar(srv):
+            cls.srv = srv
+            pronto.set()
+        threading.Thread(target=web.servir, args=(cfg, guardar), daemon=True).start()
+        pronto.wait(10)
+        contas.criar_admin(web.Handler.painel.banco, "admin", SENHA, "teste")
+        cls.cl = Cliente(cls.srv.server_address[1])
+        cls.cl.entrar()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        paginas.DEMO = False
+        cls.dir.cleanup()
+
+    def post(self, caminho, dados):
+        cs = self.cl.csrf(self.cl.req("GET", "/").texto)
+        r = self.cl.req("POST", caminho, dict(dados, csrf=cs))
+        return self.cl.req("GET", r.headers["Location"]).texto if r.status == 303 else r.texto
+
+    def test_salvar_revisar_aplicar_confirmar(self):
+        t = self.cl.req("GET", "/config/hosts").texto
+        self.assertIn("esus.itabuna.exemplo", t)
+        t = self.post("/config/hosts/salvar", HOST)
+        self.assertIn("salvo no rascunho", t)
+        self.assertIn("ainda não aplicadas", t)
+        t = self.post("/config/hosts/salvar", dict(HOST, prefixo="NOVO", dominio="x"))
+        self.assertIn("Domínio inválido", t)
+        t = self.cl.req("GET", "/config/aplicar").texto
+        self.assertIn("Host REGULA: domínio", t)
+        self.assertIn("2 minutos", t)                    # host novo: pede confirmação
+        t = self.post("/config/aplicar", {})
+        ident = re.search(r'name="id" value="([0-9]{14})"', t)
+        self.assertTrue(ident, t[-600:])
+        self.assertIn("data-contagem", t)
+        self.assertIn("REGULA", self.cl.req("GET", "/sistemas").texto)   # gerado e instalado (demonstração)
+        t = self.post("/config/confirmar", {"id": ident.group(1)})
+        self.assertIn("mantida", t)
+        self.assertIn("Nenhuma alteração esperando", self.cl.req("GET", "/config/aplicar").texto)
+        # configuração inválida para o gerador: recusada, nada muda
+        self.post("/config/hosts/salvar", dict(HOST, prefixo="DUPLO", dominio="esus.itabuna.exemplo", porta_externa="9000",
+                                               porta_interna="9000", endereco="127.0.0.1"))
+        t = self.post("/config/aplicar", {})
+        self.assertIn("não passou na validação", t)
+        self.post("/config/descartar", {})
+        aud = self.cl.req("GET", "/auditoria").texto
+        self.assertIn("config-aplicar", aud)
+        self.assertIn("config-confirmar", aud)
+
+
+if __name__ == "__main__":
+    unittest.main()

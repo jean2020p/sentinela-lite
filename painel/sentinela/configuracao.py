@@ -1,0 +1,348 @@
+"""Configuração feita pelo painel (painel.env): leitura, rascunho, diferenças e riscos.
+
+A configuração é um dicionário CHAVE -> valor, com as mesmas chaves do .env (a ferramenta
+"acesso-restrito config mostrar" devolve os valores atuais; "config aplicar" recebe o
+conjunto novo). Aqui ficam só a organização em hosts/clientes, a validação de formulário
+(a validação definitiva é a do gerador, no servidor) e o cálculo do que muda.
+
+O rascunho (edições ainda não aplicadas) fica num arquivo JSON na pasta de dados do painel."""
+import ipaddress
+import json
+import os
+import re
+
+RX_PREFIXO = re.compile(r"^[A-Z][A-Z0-9_]{1,20}$")
+RX_CLIENTE = re.compile(r"^[A-Z][A-Z0-9]{1,11}$")
+RX_DOMINIO = re.compile(r"^(?=.{4,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$")
+RX_HOST = re.compile(r"^(?:[A-Za-z0-9.-]{1,253}|\[[0-9A-Fa-f:]+\])$")
+RX_ROTA = re.compile(r"^/[A-Za-z0-9/_.-]+$")
+RX_ZONA = re.compile(r"^[A-Z][A-Z0-9_]{1,30}$")
+RX_EMAIL = re.compile(r"^[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$")
+RX_ARQ = re.compile(r"^[A-Za-z0-9/_.:-]+$")
+CAMPOS_HOST = ("ATIVO", "NOME", "DOMINIO", "UPSTREAM", "SSL", "SSL_CERT", "SSL_KEY", "ROTAS_RESTRITAS",
+               "PROTEGER_GRAPHQL_RESET", "ZONAS", "PORTA", "CLIENTE")
+
+# rótulos legíveis das chaves gerais (na tela de diferenças)
+ROTULOS = {
+    "IPS_LIBERADOS": "Rede interna geral", "USAR_CLOUDFLARE": "Cloudflare", "LETSENCRYPT_EMAIL": "E-mail do Let's Encrypt",
+    "APENAS_DOMINIO": "Só pelo domínio", "HTTP2": "HTTP/2", "TLS_SESSION_TICKETS": "TLS session tickets",
+    "TLS_EARLY_DATA": "TLS 0-RTT (early data)", "LIMITE_REQ_POR_SEGUNDO": "Requisições por segundo por IP",
+    "LIMITE_REQ_RAJADA": "Rajada de requisições", "LIMITE_CONEXOES_POR_IP": "Conexões por IP",
+    "TEMPO_LIMITE_CLIENTE": "Tempo limite do cliente (s)", "OCULTAR_ERROS_DO_SISTEMA": "Ocultar erros do sistema",
+    "OUVINTE": "Agentes das UBS", "AGENTE_EXPIRA": "Validade do IP do agente (s)", "AUTOBLOQUEIO": "Bloqueio automático de robôs",
+    "AUTOBLOQUEIO_LIMITE": "Bloqueio automático: tentativas", "AUTOBLOQUEIO_HORAS": "Bloqueio automático: horas",
+    "FIREWALL_RESTRITO": "Firewall restrito", "IPS_GESTAO": "IPs da equipe de TI (gestão)", "PORTAS_PUBLICAS": "Portas públicas",
+    "FIREWALL_PROXY_RESTRITA": "Proxy fechada no firewall", "PORTA_AGENTES": "Porta dos agentes", "SISTEMAS": "Hosts (lista)",
+    "CLIENTES": "Clientes (lista)", "TITULO": "Página de bloqueio: título", "SUBTITULO": "Página de bloqueio: subtítulo",
+    "ORG_NOME": "Página de bloqueio: órgão", "ORG_SETOR": "Página de bloqueio: setor", "RESPONSAVEL": "Página de bloqueio: responsável",
+}
+ROTULOS_HOST = {"ATIVO": "ligado", "NOME": "nome", "DOMINIO": "domínio", "UPSTREAM": "destino interno", "SSL": "certificado",
+                "SSL_CERT": "certificado (arquivo)", "SSL_KEY": "chave (arquivo)", "ROTAS_RESTRITAS": "rotas restritas",
+                "PROTEGER_GRAPHQL_RESET": "proteção do GraphQL", "ZONAS": "quem acessa", "PORTA": "porta externa",
+                "CLIENTE": "cliente", "IPS_LIBERADOS": "rede interna", "NOME_CLIENTE": "nome"}
+# mudanças que podem cortar o acesso do administrador: ficam só com confirmação
+RISCO_GERAL = {"IPS_LIBERADOS", "IPS_GESTAO", "FIREWALL_RESTRITO", "FIREWALL_PROXY_RESTRITA", "PORTAS_PUBLICAS",
+               "PORTA_AGENTES", "USAR_CLOUDFLARE", "APENAS_DOMINIO", "SISTEMAS"}
+RISCO_HOST = {"ATIVO", "DOMINIO", "PORTA", "UPSTREAM", "SSL", "SSL_CERT", "SSL_KEY", "CLIENTE"}
+SEGUNDOS_CONFIRMAR = 120
+
+
+class ErroConfig(Exception):
+    pass
+
+
+def ler(texto):
+    """Saída de "config mostrar" (CHAVE=valor por linha) -> dicionário."""
+    d = {}
+    for linha in (texto or "").splitlines():
+        m = re.match(r"^([A-Z_][A-Z0-9_]*)=(.*)$", linha.strip())
+        if m:
+            d[m.group(1)] = m.group(2)
+    return d
+
+
+def lista(v):
+    return [x for x in re.split(r"[,;\s]+", v or "") if x]
+
+
+def hosts(cfg):
+    """[{prefixo, ATIVO, NOME, ...}] na ordem de SISTEMAS."""
+    saida = []
+    for p in lista(cfg.get("SISTEMAS", "ESUS,SAIS")):
+        h = {"prefixo": p}
+        for c in CAMPOS_HOST:
+            h[c] = cfg.get(f"{p}_{c}", "")
+        saida.append(h)
+    return saida
+
+
+def clientes(cfg):
+    return [{"codigo": c, "nome": cfg.get(f"{c}_NOME", ""), "ips": cfg.get(f"{c}_IPS_LIBERADOS", "")}
+            for c in lista(cfg.get("CLIENTES", "").upper())]
+
+
+def destino(upstream):
+    """"http://127.0.0.1:8080" -> ("http", "127.0.0.1", "8080")."""
+    m = re.match(r"^(https?)://(\[[^\]]+\]|[^:/]+)(?::([0-9]{1,5}))?/?$", upstream or "")
+    if not m:
+        return "http", "", ""
+    return m.group(1), m.group(2), m.group(3) or ("443" if m.group(1) == "https" else "80")
+
+
+# ---- validação dos formulários (mensagens para quem não conhece o .env) ---------------
+def _ips(texto, campo, obrigatorio=False):
+    itens = lista(texto)
+    if obrigatorio and not itens:
+        raise ErroConfig(f"{campo}: informe pelo menos um IP ou faixa")
+    for i in itens:
+        try:
+            ipaddress.ip_network(i, strict=False)
+        except ValueError:
+            raise ErroConfig(f"{campo}: '{i}' não é um IP nem uma faixa (ex.: 200.10.20.30 ou 192.168.0.0/16)")
+    return ",".join(itens)
+
+
+def _porta(texto, campo, minimo=1):
+    if not re.fullmatch(r"[0-9]{1,5}", texto or "") or not minimo <= int(texto) <= 65535:
+        raise ErroConfig(f"{campo}: porta inválida")
+    return str(int(texto))
+
+
+def host_do_formulario(f, cfg, prefixo_original=""):
+    """Formulário do host -> {prefixo, CAMPO: valor}. ErroConfig com a explicação."""
+    p = (prefixo_original or f.get("prefixo", "")).strip().upper()
+    if not RX_PREFIXO.fullmatch(p):
+        raise ErroConfig("Código do host: letras maiúsculas, números e _ (ex.: ESUS, REGULACAO), começando por letra")
+    if not prefixo_original and p in lista(cfg.get("SISTEMAS", "")):
+        raise ErroConfig(f"Já existe um host com o código {p}")
+    if p in ("CLIENTES", "SISTEMAS") or RX_CLIENTE.fullmatch(p) and p in lista(cfg.get("CLIENTES", "")):
+        raise ErroConfig(f"O código {p} já é usado por um cliente; escolha outro")
+    nome = re.sub(r"[\x00-\x1f\x7f\"`$\\]", "", f.get("nome", "")).strip()[:80] or p
+    dom = f.get("dominio", "").strip().lower()
+    if not RX_DOMINIO.fullmatch(dom):
+        raise ErroConfig("Domínio inválido (ex.: esus.seumunicipio.ba.gov.br, sem https:// e sem barra)")
+    proto = f.get("protocolo", "http") if f.get("protocolo") in ("http", "https") else "http"
+    endereco = f.get("endereco", "").strip()
+    if not RX_HOST.fullmatch(endereco):
+        raise ErroConfig("Endereço interno inválido (ex.: 127.0.0.1 ou 192.168.0.20)")
+    pint = _porta(f.get("porta_interna", ""), "Porta interna")
+    externa = f.get("porta_externa", "443").strip() or "443"
+    externa = _porta(externa, "Porta externa")
+    if externa != "443" and not 1024 <= int(externa) <= 65535:
+        raise ErroConfig("Porta externa: use 443 ou uma porta de 1024 a 65535")
+    ssl = f.get("ssl", "letsencrypt") if f.get("ssl") in ("letsencrypt", "arquivo") else "letsencrypt"
+    cert = key = ""
+    if ssl == "arquivo":
+        cert, key = f.get("ssl_cert", "").strip(), f.get("ssl_key", "").strip()
+        if not (RX_ARQ.fullmatch(cert) and RX_ARQ.fullmatch(key)):
+            raise ErroConfig("Certificado próprio: informe o caminho do certificado e da chave no servidor (sem espaços)")
+    rotas = lista(f.get("rotas", ""))
+    for r in rotas:
+        if not RX_ROTA.fullmatch(r):
+            raise ErroConfig(f"Rota restrita inválida: '{r}' (ex.: /reset, /admin)")
+    cli = f.get("cliente", "").strip().upper()
+    if cli and cli not in lista(cfg.get("CLIENTES", "").upper()):
+        raise ErroConfig("Cliente inexistente")
+    acesso = f.get("acesso", "livre")
+    if acesso == "todas":
+        zonas = "TODAS"
+    elif acesso == "zonas":
+        zz = [z.upper() for z in lista(f.get("zonas", ""))]
+        if not zz:
+            raise ErroConfig("Escolha pelo menos uma zona (ou marque 'todas as zonas')")
+        for z in zz:
+            if not RX_ZONA.fullmatch(z):
+                raise ErroConfig(f"Zona inválida: '{z}'")
+        zonas = ",".join(zz)
+    else:
+        zonas = ""
+    return {"prefixo": p, "ATIVO": "1" if f.get("ativo") == "1" else "0", "NOME": nome, "DOMINIO": dom,
+            "UPSTREAM": f"{proto}://{endereco}:{pint}", "SSL": ssl, "SSL_CERT": cert, "SSL_KEY": key,
+            "ROTAS_RESTRITAS": ",".join(rotas), "PROTEGER_GRAPHQL_RESET": "1" if f.get("graphql") == "1" else "0",
+            "ZONAS": zonas, "PORTA": externa, "CLIENTE": cli}
+
+
+def gravar_host(cfg, h):
+    novo = dict(cfg)
+    p = h["prefixo"]
+    sis = lista(novo.get("SISTEMAS", "ESUS,SAIS"))
+    if p not in sis:
+        sis.append(p)
+    novo["SISTEMAS"] = ",".join(sis)
+    for c in CAMPOS_HOST:
+        novo[f"{p}_{c}"] = h[c]
+    if h["PROTEGER_GRAPHQL_RESET"] == "1":   # só um host por vez inspeciona o GraphQL do reset
+        for outro in sis:
+            if outro != p and novo.get(f"{outro}_PROTEGER_GRAPHQL_RESET") == "1":
+                novo[f"{outro}_PROTEGER_GRAPHQL_RESET"] = "0"
+    return novo
+
+
+def remover_host(cfg, p):
+    novo = dict(cfg)
+    sis = [x for x in lista(novo.get("SISTEMAS", "")) if x != p]
+    if not any(novo.get(f"{x}_ATIVO") == "1" for x in sis):
+        raise ErroConfig("Não dá para remover o último host ligado")
+    novo["SISTEMAS"] = ",".join(sis)
+    for c in CAMPOS_HOST:
+        novo.pop(f"{p}_{c}", None)
+    return novo
+
+
+def cliente_do_formulario(f, cfg, codigo_original=""):
+    c = (codigo_original or f.get("codigo", "")).strip().upper()
+    if not RX_CLIENTE.fullmatch(c):
+        raise ErroConfig("Código do cliente: 2 a 12 letras maiúsculas e números, sem _ (ex.: ITABUNA)")
+    if not codigo_original and c in lista(cfg.get("CLIENTES", "").upper()):
+        raise ErroConfig(f"Já existe o cliente {c}")
+    if c in lista(cfg.get("SISTEMAS", "")):
+        raise ErroConfig(f"O código {c} já é usado por um host; escolha outro")
+    nome = re.sub(r"[\x00-\x1f\x7f\"`$\\]", "", f.get("nome", "")).strip()[:80]
+    if not nome:
+        raise ErroConfig("Informe o nome do cliente (ex.: Prefeitura Municipal de Itabuna)")
+    return {"codigo": c, "nome": nome, "ips": _ips(f.get("ips", ""), "Rede interna do cliente")}
+
+
+def gravar_cliente(cfg, c):
+    novo = dict(cfg)
+    cl = lista(novo.get("CLIENTES", "").upper())
+    if c["codigo"] not in cl:
+        cl.append(c["codigo"])
+    novo["CLIENTES"] = ",".join(cl)
+    novo[f"{c['codigo']}_NOME"] = c["nome"]
+    novo[f"{c['codigo']}_IPS_LIBERADOS"] = c["ips"]
+    return novo
+
+
+def remover_cliente(cfg, codigo):
+    em_uso = [h["prefixo"] for h in hosts(cfg) if h["CLIENTE"] == codigo]
+    if em_uso:
+        raise ErroConfig(f"O cliente {codigo} tem hosts ({', '.join(em_uso)}); troque o cliente deles antes")
+    novo = dict(cfg)
+    novo["CLIENTES"] = ",".join(x for x in lista(novo.get("CLIENTES", "").upper()) if x != codigo)
+    novo.pop(f"{codigo}_NOME", None)
+    novo.pop(f"{codigo}_IPS_LIBERADOS", None)
+    return novo
+
+
+GERAIS = {   # chave -> (tipo, validação)
+    "IPS_LIBERADOS": "ips_obrigatorio", "IPS_GESTAO": "ips", "LETSENCRYPT_EMAIL": "email",
+    "USAR_CLOUDFLARE": "liga", "APENAS_DOMINIO": "liga", "HTTP2": "liga", "TLS_SESSION_TICKETS": "liga", "TLS_EARLY_DATA": "liga",
+    "OCULTAR_ERROS_DO_SISTEMA": "liga", "OUVINTE": "liga", "AUTOBLOQUEIO": "liga", "FIREWALL_RESTRITO": "liga",
+    "FIREWALL_PROXY_RESTRITA": "liga",
+    "LIMITE_REQ_POR_SEGUNDO": "num:0:99999", "LIMITE_REQ_RAJADA": "num:0:99999", "LIMITE_CONEXOES_POR_IP": "num:0:99999",
+    "TEMPO_LIMITE_CLIENTE": "num:0:99999", "AGENTE_EXPIRA": "num:60:999999", "AUTOBLOQUEIO_LIMITE": "num:5:1000",
+    "AUTOBLOQUEIO_HORAS": "num:0:8760", "PORTA_AGENTES": "num:1:65535", "PORTAS_PUBLICAS": "portas",
+    "TITULO": "texto", "SUBTITULO": "texto", "ORG_NOME": "texto", "ORG_SETOR": "texto", "RESPONSAVEL": "texto",
+}
+
+
+def gerais_do_formulario(f, cfg, chaves):
+    """Só as chaves da seção enviada (os checkboxes desmarcados não vêm no formulário)."""
+    novo = dict(cfg)
+    for k in chaves:
+        t = GERAIS[k]
+        v = f.get(k, "")
+        if t == "liga":
+            novo[k] = "1" if v == "1" else "0"
+        elif t == "ips_obrigatorio":
+            novo[k] = _ips(v, ROTULOS[k], obrigatorio=True)
+        elif t == "ips":
+            novo[k] = _ips(v, ROTULOS[k])
+        elif t == "email":
+            v = v.strip()
+            if v and not RX_EMAIL.fullmatch(v):
+                raise ErroConfig("E-mail inválido")
+            novo[k] = v
+        elif t.startswith("num:"):
+            _, a, b = t.split(":")
+            if not re.fullmatch(r"[0-9]{1,6}", v.strip()) or not int(a) <= int(v) <= int(b):
+                raise ErroConfig(f"{ROTULOS[k]}: use um número de {a} a {b}")
+            novo[k] = str(int(v))
+        elif t == "portas":
+            pp = lista(v)
+            for x in pp:
+                _porta(x, ROTULOS[k])
+            novo[k] = ",".join(pp)
+        else:
+            novo[k] = re.sub(r"[\x00-\x1f\x7f\"`$\\]", "", v).strip()[:200]
+    if novo.get("FIREWALL_RESTRITO") == "1" and not lista(novo.get("IPS_GESTAO", "")):
+        raise ErroConfig("Firewall restrito exige os IPs da equipe de TI (gestão), senão a equipe perde o acesso à máquina")
+    if novo.get("FIREWALL_PROXY_RESTRITA") == "1" and novo.get("FIREWALL_RESTRITO") != "1":
+        raise ErroConfig("Proxy fechada no firewall exige o firewall restrito ligado")
+    return novo
+
+
+# ---- diferenças e risco ------------------------------------------------------------------
+def rotulo(chave, cfg):
+    if chave in ROTULOS:
+        return ROTULOS[chave]
+    for p in lista(cfg.get("SISTEMAS", "")) + lista(cfg.get("CLIENTES", "")):
+        if chave.startswith(p + "_"):
+            c = chave[len(p) + 1:]
+            tipo = "Cliente" if p in lista(cfg.get("CLIENTES", "")) else "Host"
+            return f"{tipo} {p}: {ROTULOS_HOST.get(c, c.lower())}"
+    return chave
+
+
+# valores padrão do gerador: chave ausente = padrão (não conta como alteração)
+PADROES = {"USAR_CLOUDFLARE": "0", "APENAS_DOMINIO": "1", "HTTP2": "0", "TLS_SESSION_TICKETS": "0", "TLS_EARLY_DATA": "0",
+           "OCULTAR_ERROS_DO_SISTEMA": "1", "LIMITE_REQ_POR_SEGUNDO": "50", "LIMITE_REQ_RAJADA": "500", "LIMITE_CONEXOES_POR_IP": "300",
+           "TEMPO_LIMITE_CLIENTE": "15", "OUVINTE": "0", "AGENTE_EXPIRA": "1800", "AUTOBLOQUEIO": "1", "AUTOBLOQUEIO_LIMITE": "20",
+           "AUTOBLOQUEIO_HORAS": "24", "FIREWALL_RESTRITO": "0", "PORTAS_PUBLICAS": "", "FIREWALL_PROXY_RESTRITA": "0",
+           "PORTA_AGENTES": "8443", "SISTEMAS": "ESUS,SAIS"}
+PADROES_HOST = {"ATIVO": "0", "SSL": "letsencrypt", "PROTEGER_GRAPHQL_RESET": "0", "PORTA": "443"}
+
+
+def efetivo(cfg, k):
+    if k in cfg:
+        return cfg[k]
+    if k in PADROES:
+        return PADROES[k]
+    sufixo = k.split("_", 1)[1] if "_" in k else ""
+    return PADROES_HOST.get(sufixo, "")
+
+
+def diferencas(atual, novo):
+    """[(chave, rótulo, antes, depois, arriscada)] ordenado; chave ausente vale o padrão."""
+    saida = []
+    base = {**atual, **{k: v for k, v in novo.items()}}
+    for k in sorted(set(atual) | set(novo)):
+        a, d = efetivo(atual, k), efetivo(novo, k)
+        if a == d:
+            continue
+        sufixo = k.split("_", 1)[1] if "_" in k else ""
+        arriscada = k in RISCO_GERAL or sufixo in RISCO_HOST or k.endswith("_IPS_LIBERADOS")
+        saida.append((k, rotulo(k, base), a, d, arriscada))
+    return saida
+
+
+def conteudo(cfg):
+    """Dicionário -> texto CHAVE=valor (o que vai para o servidor)."""
+    return "".join(f"{k}={v}\n" for k, v in sorted(cfg.items()))
+
+
+# ---- rascunho (edições ainda não aplicadas) ------------------------------------------------
+class Rascunho:
+    def __init__(self, pasta):
+        self.arq = os.path.join(pasta, "rascunho-config.json")
+
+    def ler(self):
+        try:
+            with open(self.arq, encoding="utf-8") as f:
+                d = json.load(f)
+            return d if isinstance(d, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in d.items()) else None
+        except (OSError, ValueError):
+            return None
+
+    def gravar(self, cfg):
+        tmp = self.arq + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, ensure_ascii=False, sort_keys=True)
+        os.replace(tmp, self.arq)
+
+    def descartar(self):
+        try:
+            os.remove(self.arq)
+        except OSError:
+            pass

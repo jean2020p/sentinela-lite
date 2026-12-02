@@ -32,10 +32,24 @@ try {
     New-Item -ItemType Directory -Force $cfg | Out-Null
     Copy-Item (Join-Path $Origem 'conf\acesso-restrito\*') $cfg -Recurse -Force -Exclude 'listas'
     # zonas e bloqueios: as listas sao do administrador; so cria se nao existirem
-    New-Item -ItemType Directory -Force (Join-Path $cfg 'listas') | Out-Null
+    $listasDir = Join-Path $cfg 'listas'
+    New-Item -ItemType Directory -Force $listasDir | Out-Null
     foreach ($f in @(Get-ChildItem (Join-Path $Origem 'conf\acesso-restrito\listas') -File)) {
-        $dst = Join-Path $cfg "listas\$($f.Name)"; if (-not (Test-Path $dst)) { Copy-Item $f.FullName $dst }
+        $dst = Join-Path $listasDir $f.Name; if (-not (Test-Path $dst)) { Copy-Item $f.FullName $dst }
     }
+    try {
+        $soAdm = @('*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F')
+        $soAdmArq = @('*S-1-5-32-544:F', '*S-1-5-18:F')
+        & icacls $listasDir /inheritance:r /grant:r @soAdm '*S-1-5-19:RX' | Out-Null
+        foreach ($arqNginx in 'zonas.conf', 'bloqueados.conf', 'zonas-dinamicas.conf') {
+            $fp = Join-Path $listasDir $arqNginx
+            if (Test-Path $fp) { & icacls $fp /inheritance:r /grant:r @soAdmArq '*S-1-5-19:R' | Out-Null }
+        }
+        foreach ($arqSec in 'agentes.conf', 'agentes-estado.json', 'agentes-maquinas.json', 'agentes.log', 'alteracoes.log') {
+            $fp = Join-Path $listasDir $arqSec
+            if (Test-Path $fp) { & icacls $fp /inheritance:r /grant:r @soAdmArq | Out-Null }
+        }
+    } catch { }
     New-Item -ItemType Directory -Force (Join-Path $Pasta 'html') | Out-Null
     Copy-Item (Join-Path $Origem 'html\acme') (Join-Path $Pasta 'html') -Recurse -Force
     # certificados: nao sobrescreve os existentes (ex.: Let's Encrypt ja emitido)

@@ -24,6 +24,10 @@ if (-not $admin) {
     Start-Process powershell.exe -Verb RunAs -ArgumentList $a; exit 0
 }
 if (-not ((Test-Path $ZON) -and (Test-Path $BLQ))) { Write-Host "Listas nao encontradas em $L. A proxy esta instalada?"; exit 1 }
+# --confirmar (em qualquer posicao): bloqueio de IP de agente/zona/rede interna sem perguntar
+$Confirmar = $false; $rc = 0
+if ($Arg3 -eq '--confirmar') { $Confirmar = $true; $Arg3 = '' }
+if ($Resto -contains '--confirmar') { $Confirmar = $true; $Resto = @($Resto | Where-Object { $_ -ne '--confirmar' }) }
 
 # ---- IPs ---------------------------------------------------------------------------
 function Get-Rede([string]$t) {   # @(IPAddress, prefixo) ou $null
@@ -96,10 +100,40 @@ function Invoke-Liberar([string]$ip, [string]$zona, [string]$com) {
     foreach ($b in Get-Entradas $BLQ) { if (Test-Contem $b.Rede $ip.Split('/')[0]) { Write-Host "AVISO: $ip tambem esta BLOQUEADO ($($b.Rede)); o bloqueio vence a zona." } }
     Invoke-Aplicar 'liberar' $ip $z ([IO.File]::ReadAllLines($BLQ, $utf8)) "$zona $com"
 }
+function Test-Sobrepoe([string]$a, [string]$b) { (Test-Contem $a $b.Split('/')[0]) -or (Test-Contem $b $a.Split('/')[0]) }
+# Protecao contra autobloqueio (mesma regra do Linux): R = recusado; C = so com confirmacao
+function Get-Protegidos {
+    $s = New-Object System.Collections.Generic.List[object]
+    function Add-P($t, $r, $d) { if ($r -and (Get-Rede $r)) { $s.Add([pscustomobject]@{ T = $t; Rede = $r; Desc = $d }) } }
+    # quem esta administrando agora: sessao RDP/console nao tem IP de rede; pelo painel, AR_IP_ADMIN
+    if ($env:AR_IP_ADMIN) { Add-P 'R' $env:AR_IP_ADMIN 'o IP de onde voce esta administrando agora (perderia o acesso)' }
+    try { foreach ($c in (Get-NetTCPConnection -LocalPort 3389 -State Established -ErrorAction Stop)) { Add-P 'R' $c.RemoteAddress 'uma sessao de Area de Trabalho Remota aberta neste servidor (perderia o acesso)' } } catch { }
+    try { foreach ($a in (Get-NetIPAddress -ErrorAction Stop | Where-Object { $_.IPAddress -notmatch '^(127\.|::1$|fe80:)' })) { Add-P 'R' ($a.IPAddress -replace '%.*$', '') 'um endereco do proprio servidor' } } catch { }
+    foreach ($f in (Get-ChildItem (Join-Path $cfg 'sistemas\*.conf') -ErrorAction SilentlyContinue)) {
+        foreach ($m in [regex]::Matches([IO.File]::ReadAllText($f.FullName, $utf8), 'proxy_pass https?://([0-9.]+)')) { if ($m.Groups[1].Value -notmatch '^127\.') { Add-P 'R' $m.Groups[1].Value 'o endereco de um sistema protegido (upstream)' } }
+    }
+    $comum = Join-Path $cfg 'comum.conf'
+    if (Test-Path $comum) { foreach ($m in [regex]::Matches([IO.File]::ReadAllText($comum, $utf8), '(?m)^\s*set_real_ip_from\s+([0-9A-Fa-f:./]+);')) { Add-P 'R' $m.Groups[1].Value 'uma faixa da Cloudflare (bloquear nao tem efeito; bloqueie o IP real do visitante)' } }
+    $din = Join-Path $L 'zonas-dinamicas.conf'
+    if (Test-Path $din) { foreach ($e in Get-Entradas $din) { Add-P 'C' $e.Rede "o IP atual do agente $($e.Valor) (bloquear corta o acesso de toda a unidade)" } }
+    foreach ($e in Get-Entradas $ZON) { Add-P 'C' $e.Rede "a zona $($e.Valor) (liberada para os sistemas dela)" }
+    $il = Join-Path $cfg 'ips-liberados.conf'
+    if (Test-Path $il) { foreach ($e in Get-Entradas $il) { Add-P 'C' $e.Rede 'a rede interna/gestao (IPS_LIBERADOS ou IPS_GESTAO)' } }
+    return $s
+}
 function Invoke-Bloquear([string]$ip, [string]$com) {
-    if (-not (Test-IpValido $ip)) { return }
-    foreach ($r in Get-Entradas (Join-Path $cfg 'ips-liberados.conf')) { if (Test-Contem $r.Rede $ip.Split('/')[0]) { Write-Host "AVISO: $ip esta na rede interna ($($r.Rede)): o bloqueio vale mesmo assim." } }
+    if (-not (Test-IpValido $ip)) { $script:rc = 1; return }
+    $conf = @(Get-Protegidos | Where-Object { Test-Sobrepoe $ip $_.Rede })
+    $rec = @($conf | Where-Object { $_.T -eq 'R' } | ForEach-Object { "$($_.Rede): $($_.Desc)" } | Sort-Object -Unique)
+    $cfm = @($conf | Where-Object { $_.T -eq 'C' } | ForEach-Object { "$($_.Rede): $($_.Desc)" } | Sort-Object -Unique)
+    if ($rec.Count) { Write-Host "ERRO: $ip NAO pode ser bloqueado, porque inclui:"; $rec | ForEach-Object { Write-Host "  - $_" }; $script:rc = 1; return }
+    if ($cfm.Count -and -not $script:Confirmar) {
+        Write-Host "ATENCAO: $ip inclui:"; $cfm | ForEach-Object { Write-Host "  - $_" }
+        $x = $(if ($script:Interativo) { Read-Host 'Bloquear mesmo assim? Digite SIM para confirmar' } else { '' })   # so no menu
+        if ($x -cne 'SIM') { Write-Host "Nada foi alterado. Para bloquear mesmo assim: acesso-restrito.bat bloquear $ip `"motivo`" --confirmar"; $script:rc = 1; return }
+    }
     $com = Get-Limpo $com; if (-not $com) { $com = 'sem motivo' }
+    if ($cfm.Count) { $c1 = $cfm[0]; if ($c1.Length -gt 60) { $c1 = $c1.Substring(0, 60) }; $com = Get-Limpo "$com (confirmado apesar de: $c1)" }
     $b = Get-SemIp $BLQ $ip
     $b += ('{0,-22} 1;   # {1} {2}: {3}' -f $ip, (Get-Date -Format 'dd/MM/yyyy'), $quem, $com)
     Invoke-Aplicar 'bloquear' $ip ([IO.File]::ReadAllLines($ZON, $utf8)) $b $com
@@ -365,6 +399,7 @@ function Show-Diagnostico([switch]$SemSair) {
 }
 
 function Show-Menu {
+    $script:Interativo = $true
     while ($true) {
         Write-Host ''; Write-Host '== Sentinela Lite: zonas de seguranca, bloqueios e agentes =='
         Write-Host ' 1) Consultar um IP               2) Liberar IP de uma unidade (zona)'
@@ -391,7 +426,7 @@ switch ($Acao) {
     ''          { Show-Menu }
     'consultar' { Show-Consulta $Ip }
     'liberar'   { Invoke-Liberar $Ip $Arg3 ($Resto -join ' ') }
-    'bloquear'  { Invoke-Bloquear $Ip ((@($Arg3) + $Resto) -join ' ').Trim() }
+    'bloquear'  { Invoke-Bloquear $Ip ((@($Arg3) + $Resto) -join ' ').Trim(); exit $script:rc }
     'remover'   { Invoke-Remover $Ip }
     'listar'    { Show-Lista }
     'agente'    { Invoke-Agente $(if ($Ip) { $Ip } else { 'listar' }) $Arg3 }

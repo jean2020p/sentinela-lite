@@ -180,8 +180,22 @@ c="$(cod 127.0.0.1 /)"; confere "rede interna continua acessando" 200 "$c"
 acesso-restrito liberar $FORA UBS_CI "zona de teste" >/dev/null 2>&1; sleep 2
 c="$(cod $FORA /)"; confere "na zona: acessa o e-SUS" 200 "$c"
 c="$(cod $FORA /reset)"; confere "na zona: /reset continua bloqueado (só rede interna)" 404 "$c"
-acesso-restrito bloquear $FORA "bloqueio vence a zona" >/dev/null 2>&1; sleep 2
-c="$(cod $FORA /)"; confere "bloqueado vence a zona" 404 "$c"
+# proteção contra autobloqueio: IP de zona pede confirmação; sem ela, nada muda
+s="$(acesso-restrito bloquear $FORA "sem confirmar" </dev/null 2>&1)"; r=$?
+confere "bloquear IP de zona sem --confirmar: recusado e explica" "1 sim" "$r $(grep -q 'a zona UBS_CI' <<<"$s" && echo sim || echo nao)"
+c="$(cod $FORA /)"; confere "bloqueio não confirmado: a zona segue acessando" 200 "$c"
+s="$(acesso-restrito bloquear 127.0.0.0/30 "faixa" </dev/null 2>&1)"; r=$?
+confere "faixa que inclui o próprio servidor (127.0.0.1): recusada" 1 "$r"
+srv="$(ip -o -4 addr show scope global 2>/dev/null | awk '{print $4}' | head -1)"; srv="${srv%/*}"
+if [ -n "$srv" ]; then
+  s="$(acesso-restrito bloquear "$srv" "teste" --confirmar </dev/null 2>&1)"; r=$?
+  confere "IP do próprio servidor: recusado mesmo com --confirmar" "1 sim" "$r $(grep -q 'próprio servidor' <<<"$s" && echo sim || echo nao)"
+  s="$(acesso-restrito bloquear "${srv%.*}.0/24" "teste" --confirmar </dev/null 2>&1)"; r=$?
+  confere "faixa que contém o servidor: recusada" 1 "$r"
+fi
+acesso-restrito bloquear $FORA "bloqueio vence a zona" --confirmar >/dev/null 2>&1; sleep 2
+c="$(cod $FORA /)"; confere "bloqueado vence a zona (com --confirmar)" 404 "$c"
+confere "motivo registra que foi confirmado apesar da zona" sim "$(grep -q 'confirmado apesar de: .*zona UBS_CI' /etc/nginx/acesso-restrito/listas/bloqueados.conf && echo sim || echo nao)"
 acesso-restrito remover $FORA >/dev/null 2>&1; sleep 2
 
 secao "8. Agentes das UBS (ouvinte)"

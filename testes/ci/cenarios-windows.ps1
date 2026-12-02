@@ -207,8 +207,19 @@ Confere 'rede interna continua acessando' '200' (Get-Cod '127.0.0.1' '/')
 Invoke-Ferramenta @('liberar', $Fora, 'UBS_CI', 'zona de teste') | Out-Null; Start-Sleep 3
 Confere 'na zona: acessa o e-SUS' '200' (Get-Cod $Fora '/')
 Confere 'na zona: /reset continua bloqueado' '404' (Get-Cod $Fora '/reset')
-Invoke-Ferramenta @('bloquear', $Fora, 'bloqueio vence a zona') | Out-Null; Start-Sleep 3
-Confere 'bloqueado vence a zona' '404' (Get-Cod $Fora '/')
+# protecao contra autobloqueio: IP de zona pede confirmacao; sem ela, nada muda
+$s = Invoke-Ferramenta @('bloquear', $Fora, 'sem confirmar')
+Confere 'bloquear IP de zona sem --confirmar: recusado e explica' 'True' ($s -match 'a zona UBS_CI')
+Confere 'bloqueio nao confirmado: a zona segue acessando' '200' (Get-Cod $Fora '/')
+$srv = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notmatch '^(127\.|169\.254\.)' } | Select-Object -First 1).IPAddress
+if ($srv) {
+    $s = Invoke-Ferramenta @('bloquear', $srv, 'teste', '--confirmar')
+    Confere 'IP do proprio servidor: recusado mesmo com --confirmar' 'True' ($s -match 'proprio servidor')
+    Confere 'IP do proprio servidor: nao entrou na lista' 'False' ([bool](Select-String -Path "$N\conf\acesso-restrito\listas\bloqueados.conf" -SimpleMatch -Pattern "$srv " -Quiet))
+}
+Invoke-Ferramenta @('bloquear', $Fora, 'bloqueio vence a zona', '--confirmar') | Out-Null; Start-Sleep 3
+Confere 'bloqueado vence a zona (com --confirmar)' '404' (Get-Cod $Fora '/')
+Confere 'motivo registra que foi confirmado apesar da zona' 'True' ([bool](Select-String -Path "$N\conf\acesso-restrito\listas\bloqueados.conf" -Pattern 'confirmado apesar de: .*zona UBS_CI' -Quiet))
 Invoke-Ferramenta @('remover', $Fora) | Out-Null; Start-Sleep 2
 
 Secao '8. Agentes das UBS'

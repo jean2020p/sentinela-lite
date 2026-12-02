@@ -95,10 +95,49 @@ cmd_liberar() {
   entradas "$BLQ" | while read -r r _; do contem "$r" "${ip%/*}" && echo "AVISO: $ip também está BLOQUEADO ($r); o bloqueio vence a zona."; done
   aplicar liberar "$ip" "$nz" "$nb" "$zona ${com}"
 }
+# sobrepoe <a> <b>: 0 se as duas redes/IPs se cruzam (um contém o outro)
+sobrepoe() { contem "$1" "${2%/*}" || contem "$2" "${1%/*}"; }
+# Proteção contra autobloqueio: o que NÃO pode ser bloqueado (R = recusado) e o que só
+# com confirmação (C). Saída: "R|rede|descrição" ou "C|rede|descrição", uma por linha.
+protegidos() {
+  local r v x
+  # quem está administrando agora: a sessão SSH (who -m) e, pelo painel, AR_IP_ADMIN
+  x="$(who -m --ips 2>/dev/null | awk '{print $NF}' | tr -d '()')"
+  for r in $x ${SSH_CLIENT%% *} ${AR_IP_ADMIN:-}; do (eh_v4 "$r" || eh_v6 "$r") && echo "R|$r|o IP de onde você está administrando agora (perderia o acesso)"; done
+  # o próprio servidor e os sistemas protegidos (upstream)
+  while read -r r; do r="${r%/*}"; [ -n "$r" ] && echo "R|$r|um endereço do próprio servidor"; done < <(ip -o addr show 2>/dev/null | awk '{print $4}' | grep -vE '^(127\.|::1|fe80:)')
+  while read -r r; do echo "R|$r|o endereço de um sistema protegido (upstream)"; done < <(grep -hoE 'proxy_pass https?://[0-9.]+' "$CONF_DIR"/sistemas/*.conf 2>/dev/null | sed 's#.*://##' | grep -v '^127\.' | sort -u)
+  # Cloudflare (USAR_CLOUDFLARE=1): os visitantes chegam por essas faixas
+  while read -r r; do echo "R|$r|uma faixa da Cloudflare (bloquear não tem efeito; bloqueie o IP real do visitante)"; done < <(sed -n 's/^[[:space:]]*set_real_ip_from[[:space:]]\{1,\}\([0-9A-Fa-f:.\/]\{1,\}\);.*/\1/p' "$CONF_DIR"/comum.conf 2>/dev/null)
+  # pedem confirmação: agentes ativos, zonas e rede interna/gestão
+  [ -f "$DIN" ] && while read -r r v; do echo "C|$r|o IP atual do agente $v (bloquear corta o acesso de toda a unidade)"; done < <(entradas "$DIN")
+  while read -r r v; do echo "C|$r|a zona $v (liberada para os sistemas dela)"; done < <(entradas "$ZON")
+  while read -r r _; do echo "C|$r|a rede interna/gestão (IPS_LIBERADOS ou IPS_GESTAO)"; done < <(entradas "$CONF_DIR/ips-liberados.conf" 2>/dev/null)
+}
+# conflitos <ip/faixa> -> as linhas de protegidos() que se cruzam com o bloqueio
+conflitos() { local t r d; while IFS='|' read -r t r d; do sobrepoe "$1" "$r" && echo "$t|$r|$d"; done < <(protegidos); }
+
 cmd_bloquear() {
   local ip="${1:-}" com; com="$(limpa "${2:-}")"
   valida_ip "$ip" || return 1
-  local r; while read -r r _; do contem "$r" "${ip%/*}" && echo "AVISO: $ip está na rede interna ($r): o bloqueio vale mesmo assim."; done < <(entradas "$CONF_DIR/ips-liberados.conf")
+  local c recusa="" confirma=""
+  c="$(conflitos "$ip")"
+  recusa="$(grep '^R|' <<<"$c" | cut -d'|' -f2- | sed 's/|/: /' | sort -u)"
+  confirma="$(grep '^C|' <<<"$c" | cut -d'|' -f2- | sed 's/|/: /' | sort -u)"
+  if [ -n "$recusa" ]; then
+    erro "$ip NÃO pode ser bloqueado, porque inclui:"$'\n'"$(sed 's/^/  - /' <<<"$recusa")"; return 1
+  fi
+  if [ -n "$confirma" ] && [ "${CONFIRMAR:-0}" != 1 ]; then
+    echo "ATENÇÃO: $ip inclui:"; sed 's/^/  - /' <<<"$confirma"
+    if [ -t 0 ]; then
+      local x; read -r -p "Bloquear mesmo assim? Digite SIM para confirmar: " x
+      [ "$x" = SIM ] || { echo "Nada foi alterado."; return 1; }
+    else
+      erro "bloqueio não confirmado (nada foi alterado). Para bloquear mesmo assim: acesso-restrito bloquear $ip \"motivo\" --confirmar"; return 1
+    fi
+  fi
+  [ -n "$confirma" ] && com="${com:-sem motivo} (confirmado apesar de: $(head -1 <<<"$confirma" | cut -c1-60))"
+  com="$(limpa "$com")"
   local nz nb; nz="$(mktemp)"; cp "$ZON" "$nz"; nb="$(sem_ip "$BLQ" "$ip")"
   printf '%-22s 1;   # %s %s: %s\n' "$ip" "$(date +%d/%m/%Y)" "$QUEM" "${com:-sem motivo}" >> "$nb"
   aplicar bloquear "$ip" "$nz" "$nb" "$com"
@@ -380,6 +419,10 @@ menu() {
   done
 }
 
+# --confirmar (em qualquer posição): bloqueio de IP de agente/zona/rede interna sem perguntar
+CONFIRMAR=0; args=()
+for a in "$@"; do if [ "$a" = --confirmar ]; then CONFIRMAR=1; else args+=("$a"); fi; done
+set -- ${args[@]+"${args[@]}"}
 case "${1:-}" in
   "") menu ;;
   consultar) cmd_consultar "${2:-}" ;;

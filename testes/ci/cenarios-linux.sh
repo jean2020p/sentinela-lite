@@ -176,8 +176,8 @@ c="$(cod $FORA /)"; confere "token revogado: o IP não volta" 404 "$c"
 confere "tokens continuam 600 depois de revogar" 600 "$(stat -c %a $L/agentes.conf)"
 # corrida: revogar ENQUANTO a unidade manda sinais; o IP não pode voltar e os arquivos ficam íntegros
 tok3="$(acesso-restrito agente novo UBS_CORRIDA 2>&1 | grep -oE '\b[0-9a-f]{64}\b' | head -1)"
-( for _ in $(seq 10); do sinal UBS_CORRIDA "$tok3" valido >/dev/null 2>&1; sleep 1.1; done ) &
-sleep 4; acesso-restrito agente revogar UBS_CORRIDA >/dev/null 2>&1; wait; sleep 2
+( for _ in $(seq 10); do sinal UBS_CORRIDA "$tok3" valido >/dev/null 2>&1; sleep 1.1; done ) & pid_corrida=$!
+sleep 4; acesso-restrito agente revogar UBS_CORRIDA >/dev/null 2>&1; wait "$pid_corrida"; sleep 2
 c="$(cod $FORA /)"; confere "corrida: revogado durante os sinais, o IP não volta" 404 "$c"
 confere "corrida: unidade fora da lista dinâmica" nao "$(grep -q UBS_CORRIDA $L/zonas-dinamicas.conf && echo sim || echo nao)"
 confere "corrida: token fora da lista de agentes" nao "$(grep -qE '^\s*UBS_CORRIDA\s' $L/agentes.conf && echo sim || echo nao)"
@@ -231,9 +231,10 @@ except OSError:
 c = socket.create_connection(('198.51.100.77', 22), timeout=5, source_address=('198.51.100.78', 0))
 time.sleep(25)
 PY
+pid_ssh=$!
 sleep 2
 confere "sessão SSH achada pelo ss (sem SSH_CLIENT): aplicar recusado" sim "$(env -u SSH_CLIENT $R aplicar 2>&1 | grep -q '198.51.100.78' && echo sim || echo nao)"
-kill %% 2>/dev/null; wait 2>/dev/null
+kill "$pid_ssh" 2>/dev/null; wait "$pid_ssh" 2>/dev/null
 ip addr del 198.51.100.77/32 dev lo 2>/dev/null; ip addr del 198.51.100.78/32 dev lo 2>/dev/null
 
 secao "9b. Proxy fechada no firewall (FIREWALL_PROXY_RESTRITA=1)"

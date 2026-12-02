@@ -1,6 +1,6 @@
 # Acesso a "{{NOME}}": LIVRE ({{P}}_ZONAS vazio); só os IPs bloqueados ficam de fora.
 # ar-zonas: livre
-map $ar_bloqueado $ar_negar_{{SISTEMA}} {
+map {{BLOQ}} $ar_negar_{{SISTEMA}} {
     default 0;
     1       1;   # IP bloqueado
 }

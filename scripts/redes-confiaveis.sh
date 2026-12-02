@@ -26,6 +26,9 @@ CONF_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 [ -f "$CONF_DIR/redes-confiaveis.env" ] && . "$CONF_DIR/redes-confiaveis.env"
 [ "$(id -u)" = 0 ] || { echo "Execute como root."; exit 1; }
 TABELA=ar_redes
+# portas da proxy: 80 + as portas externas dos sistemas (443 e as de <SISTEMA>_PORTA)
+_ps="$(grep -E '^[0-9]+$' "$CONF_DIR/portas-sistemas.conf" 2>/dev/null | paste -sd, -)"
+PORTAS_PROXY="80,${_ps:-443}"
 
 redes() { # imprime "4 <rede>" / "6 <rede>" de todas as redes confiáveis
   python3 - "$CONF_DIR" "${IPS_GESTAO:-}" <<'PY'
@@ -134,7 +137,8 @@ case "${1:-status}" in
     v6="$(redes | awk '$1==6{print $2}' | paste -sd, - | sed 's/,/, /g')"
     restrita=0; [ "${FIREWALL_PROXY_RESTRITA:-0}" = 1 ] && restrita=1
     if [ "$restrita" = 1 ]; then pub="$(publicas_proxy_restrita | sed 's/,/, /g')"
-    else pub="$(printf '%s' "${PORTAS_PUBLICAS:-80,443}" | sed 's/,/, /g')"; fi
+    else pub="$(printf '%s,%s' "${PORTAS_PUBLICAS:-80,443}" "$PORTAS_PROXY" | tr ',' '\n' | grep -E '^[0-9]+$' | sort -un | paste -sd, - | sed 's/,/, /g')"; fi
+    pp="$(printf '%s' "$PORTAS_PROXY" | sed 's/,/, /g')"
     u4="$(unidades | awk '$1==4{print $2}' | paste -sd, - | sed 's/,/, /g')"
     u6="$(unidades | awk '$1==6{print $2}' | paste -sd, - | sed 's/,/, /g')"
     e4=""; [ -n "$v4" ] && e4="elements = { $v4 };"   # montado antes: "}" dentro de ${...} quebraria
@@ -157,8 +161,8 @@ case "${1:-status}" in
       echo "    ip saddr @confiaveis4 accept"
       echo "    ip6 saddr @confiaveis6 accept"
       if [ "$restrita" = 1 ]; then
-        echo "    ip saddr @unidades4 tcp dport { 80, 443 } accept    # unidades com agente: só a proxy"
-        echo "    ip6 saddr @unidades6 tcp dport { 80, 443 } accept"
+        echo "    ip saddr @unidades4 tcp dport { $pp } accept    # unidades com agente: só a proxy"
+        echo "    ip6 saddr @unidades6 tcp dport { $pp } accept"
         [ -n "$pub" ] && echo "    tcp dport { $pub } accept                # sinal dos agentes e Let's Encrypt"
       else
         echo "    tcp dport { $pub } accept                # proxy: agentes das UBS e Let's Encrypt (o nginx protege)"

@@ -443,6 +443,41 @@ env_set FIREWALL_PROXY_RESTRITA 0
 $R abrir >/dev/null 2>&1; confere "emergência (abrir) remove a restrição" nao "$(nft list table inet ar_redes >/dev/null 2>&1 && echo sim || echo nao)"
 env_set FIREWALL_RESTRITO 0; env_set OUVINTE 0; env_set ESUS_ZONAS ""; instala; confere "volta à configuração padrão" 0 $?
 
+secao "9c. Clientes isolados (vários municípios) e porta externa por sistema"
+LC=/etc/nginx/acesso-restrito/listas
+recarrega() { systemctl reload nginx 2>/dev/null || nginx -s reload; sleep 2; }
+env_set CLIENTES MUNA; env_set MUNA_NOME "Município A"; env_set MUNA_IPS_LIBERADOS 127.0.0.9
+env_set ESUS_CLIENTE MUNA; env_set ESUS_ZONAS TODAS; instala; confere "reinstalar com um cliente" 0 $?
+confere "nginx -t com cliente" 0 "$(nginx -t >/dev/null 2>&1; echo $?)"
+c="$(cod 127.0.0.9 /reset)"; confere "rede interna do cliente: /reset liberado" 200 "$c"
+c="$(cod 127.0.0.1 /reset)"; confere "rede interna geral continua valendo no cliente" 200 "$c"
+c="$(cod 127.0.0.10 /)"; confere "fora do cliente: sistema bloqueado" 404 "$c"
+printf '127.0.0.10             UBS_SEMCLI;   # CI\n' >> "$LC/zonas.conf"; recarrega
+c="$(cod 127.0.0.10 /)"; confere "zona SEM cliente não entra no sistema do cliente" 404 "$c"
+sed -i '/^127\.0\.0\.10 /d' "$LC/zonas.conf"; printf '127.0.0.10             MUNA__UBS_A;   # CI\n' >> "$LC/zonas.conf"; recarrega
+c="$(cod 127.0.0.10 /)"; confere "zona do cliente (MUNA__UBS_A) entra" 200 "$c"
+c="$(cod 127.0.0.10 /reset)"; confere "zona do cliente: /reset continua só da rede interna" 404 "$c"
+confere "lista de bloqueio do cliente criada pelo instalador" sim "$([ -f "$LC/bloqueados-MUNA.conf" ] && echo sim || echo nao)"
+printf '127.0.0.10             1;   # CI\n' >> "$LC/bloqueados-MUNA.conf"; recarrega
+c="$(cod 127.0.0.10 /)"; confere "lista de bloqueio do cliente vale" 404 "$c"
+sed -i '/^127\.0\.0\.10 /d' "$LC/bloqueados-MUNA.conf"; printf '127.0.0.10             1;   # CI\n' >> "$LC/bloqueados.conf"; recarrega
+c="$(cod 127.0.0.10 /)"; confere "lista GERAL vale também no cliente" 404 "$c"
+sed -i '/^127\.0\.0\.10 /d' "$LC/bloqueados.conf" "$LC/zonas.conf"; recarrega
+# porta alta: o sistema sai da 443 e vai para a 9443
+env_set ESUS_PORTA 9443; instala; confere "reinstalar com ESUS_PORTA=9443" 0 $?
+c="$(curl -sk -m 15 -o /dev/null -w '%{http_code}' --resolve "$DOM:9443:127.0.0.1" "https://$DOM:9443/" 2>/dev/null || true)"
+confere "sistema responde na 9443" 200 "$c"
+c="$(cod 127.0.0.1 /)"; confere "443 não serve mais o sistema (TLS recusado)" 000 "$c"
+c="$(curl -s -m 15 -o /dev/null -w '%{redirect_url}' --resolve "$DOM:80:127.0.0.1" "http://$DOM/x?y=1" 2>/dev/null || true)"
+confere "porta 80 redireciona para a 9443" "https://$DOM:9443/x?y=1" "$c"
+c="$(curl -sk -m 15 -o /dev/null -w '%{http_code}' --resolve "outro.teste.local:9443:127.0.0.1" "https://outro.teste.local:9443/" 2>/dev/null || true)"
+confere "9443 por domínio desconhecido: TLS recusado" 000 "$c"
+confere "porta registrada para o firewall" "443 9443" "$(paste -sd' ' /etc/nginx/acesso-restrito/portas-sistemas.conf 2>/dev/null || echo 443)"
+env_set ESUS_PORTA 443; env_set ESUS_CLIENTE ""; env_set CLIENTES ""; env_set ESUS_ZONAS ""
+instala; confere "volta sem cliente e na 443" 0 $?
+confere "pasta de clientes removida" nao "$([ -d /etc/nginx/acesso-restrito/clientes ] && echo sim || echo nao)"
+c="$(cod 127.0.0.1 /)"; confere "sistema de volta na 443" 200 "$c"
+
 secao "10. Reversão (backup e rollback)"
 antes="$(hash_nginx)"
 (cd "$TRAB/repo" && ./gerar.sh "$TRAB/.env" >/dev/null 2>&1)

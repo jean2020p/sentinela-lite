@@ -34,6 +34,11 @@ if (Test-Path $envArq) { foreach ($l in Get-Content $envArq -Encoding UTF8) { if
 $ligado = $env_['FIREWALL_RESTRITO'] -eq '1'
 $publicas = @(($(if ($env_['PORTAS_PUBLICAS']) { $env_['PORTAS_PUBLICAS'] } else { '80,443' })) -split '[,\s]+' | Where-Object { $_ -match '^\d+$' } | ForEach-Object { [int]$_ } | Sort-Object -Unique)
 $restrita = $env_['FIREWALL_PROXY_RESTRITA'] -eq '1'
+# portas da proxy: 80 + as portas externas dos sistemas (443 e as de <SISTEMA>_PORTA)
+$psArq = Join-Path $cfg 'portas-sistemas.conf'
+$portasProxy = @(80) + @($(if (Test-Path $psArq) { @(Get-Content $psArq | Where-Object { $_ -match '^\d+$' } | ForEach-Object { [int]$_ }) } else { @() }))
+if ($portasProxy.Count -lt 2) { $portasProxy = @(80, 443) }
+if (-not $restrita) { $publicas = @(@($publicas) + $portasProxy | Sort-Object -Unique) }   # os sistemas precisam estar alcancaveis
 $portaAgentes = $(if ($env_['PORTA_AGENTES'] -match '^\d{2,5}$') { [int]$env_['PORTA_AGENTES'] } else { 8443 })
 if ($restrita) {   # abertas a todos: so a porta dos agentes (com o ouvinte) e a 80 do Let's Encrypt
     $publicas = @()
@@ -42,7 +47,7 @@ if ($restrita) {   # abertas a todos: so a porta dos agentes (com o ouvinte) e a
     if ((Test-Path $le) -and (Select-String -Path $le -Pattern '^DOMINIOS=.+' -Quiet)) { $publicas += 80 }
 }
 # portas da proxy que, no modo restrito, so redes confiaveis e unidades com agente alcancam
-$proxyFechada = @(@(80, 443) | Where-Object { $_ -notin $publicas })
+$proxyFechada = @($portasProxy | Where-Object { $_ -notin $publicas })
 
 # ---- aritmetica de enderecos (IPv4 e IPv6 com BigInteger) --------------------------------
 function ConvertTo-Num([Net.IPAddress]$a) { $b = $a.GetAddressBytes(); [Array]::Reverse($b); return [Numerics.BigInteger]::new([byte[]]($b + [byte]0)) }
@@ -117,7 +122,7 @@ switch ($Acao) {
         }
         $nao = @(Get-Complemento 4) + @(Get-Complemento 6)
         # no modo restrito, a regra TCP geral deixa 80/443 para a regra da proxy, abaixo
-        $livresTcp = $(if ($restrita) { @($publicas) + @(80, 443) } else { $publicas })
+        $livresTcp = $(if ($restrita) { @($publicas) + $portasProxy } else { $publicas })
         $regras = @(
             @{ n = "$prefixo (TCP)"; p = 'TCP'; portas = Get-PortasBloqueadas $livresTcp; rem = $nao },
             @{ n = "$prefixo (UDP)"; p = 'UDP'; portas = Get-PortasBloqueadas @(68, 546); rem = $nao }   # DHCP / DHCPv6 (cliente)

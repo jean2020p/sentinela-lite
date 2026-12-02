@@ -1,6 +1,6 @@
 # Acesso a "{{NOME}}": SÓ a rede interna e as zonas {{ZONAS_TEXTO}} ({{P}}_ZONAS).
 # ar-zonas: {{ZONAS}}
-map "$ar_bloqueado|$rede_interna|$ar_zona" $ar_negar_{{SISTEMA}} {
+map "{{BLOQ}}|{{INTERNA}}|$ar_zona" $ar_negar_{{SISTEMA}} {
     default 1;                 # fora das zonas: negado
     "~^1\|"           1;   # IP bloqueado (vence zona e rede interna)
     "~^0\|1\|"        0;   # rede interna

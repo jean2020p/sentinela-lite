@@ -27,6 +27,8 @@ geo $ar_bloqueado {
     default 0;
     include {{CONF_DIR}}/listas/bloqueados.conf;
 }
+{{CLIENTES}}
+
 {{LIMITES_ZONAS}}
 {{OUVINTE_ZONA}}
 
@@ -63,14 +65,14 @@ map $request_body $ar_gql_sensivel {
     "~\xE0[\x80-\x9F]|\xF0[\x80-\x8F]" 1;   # UTF-8 "overlong" de 3 e 4 bytes
     ""                         1;   # corpo vazio/não lido: bloqueia (falha fechada)
 }
-map "$rede_interna:$ar_gql_sensivel" $ar_gql_bloquear {
+map "$ar_interna:$ar_gql_sensivel" $ar_gql_bloquear {
     default 0;
     "0:1"   1;
 }
 # Requisições externas ao GraphQL: o frontend só usa POST + JSON UTF-8 sem compressão.
 # O charset é exigido exato: com "application/json; charset=IBM037" (EBCDIC) o
 # backend decodificaria um corpo em que os nomes acima não aparecem em ASCII.
-map "$rede_interna|$request_method|$http_content_encoding|$content_type" $ar_gql_formato_bloqueado {
+map "$ar_interna|$request_method|$http_content_encoding|$content_type" $ar_gql_formato_bloqueado {
     default 0;
     "~^0\|(?!POST\|)"                         1;
     "~^0\|POST\|[^|]+\|"                      1;

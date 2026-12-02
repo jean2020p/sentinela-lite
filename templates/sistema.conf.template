@@ -2,6 +2,8 @@
 #  Sistema: {{NOME}}  ({{DOMINIO}} -> {{UPSTREAM}}) - GERADO.
 #  HTTPS para fora (certificado da proxy), HTTP/HTTPS interno no upstream.
 # =====================================================================
+# ar-cliente: {{CLIENTE}}
+# ar-porta: {{PORTA}}
 
 {{ZONAS_MAP}}
 
@@ -13,20 +15,20 @@ server {
     server_tokens off;
     access_log {{LOG_DIR}}/acesso-restrito-access.log ar_auditoria;
     include {{CONF_DIR}}/erro-paginas.conf;   # erros e redirecionamentos genéricos
-    if ($ar_bloqueado) { return 444; }        # IP bloqueado: fecha sem resposta
+    if ({{BLOQ}}) { return 444; }        # IP bloqueado: fecha sem resposta
 
     location ^~ /.well-known/acme-challenge/ {
         root {{ACME_ROOT}};
         default_type text/plain;
     }
     location / {
-        return 301 https://$host$request_uri;
+        return 301 https://$host{{PORTA_URL}}$request_uri;
     }
 }
 
 server {
-    listen 443 ssl;
-    listen [::]:443 ssl;
+    listen {{PORTA}} ssl;
+    listen [::]:{{PORTA}} ssl;
     server_name {{DOMINIO}};
     server_tokens off;
 
@@ -49,6 +51,8 @@ server {
     # acessar recebe a página genérica (404). A página de erro interna é exceção,
     # comparada direto no $uri: o valor do map fica em cache na requisição e,
     # sem a exceção, o redirecionamento para a página seria bloqueado de novo.
+    # rede interna deste sistema (a geral, ou a do cliente: {{CLIENTE}})
+    set $ar_interna {{INTERNA}};
     set $ar_negar $ar_negar_{{SISTEMA}};
     if ($uri = /__erro/pagina) { set $ar_negar 0; }
     if ($uri = /__erro/vazio)  { set $ar_negar 0; }

@@ -1,0 +1,17 @@
+# --- Cliente {{CLIENTE}}: {{NOME}} ---
+# Rede interna do cliente = IPS_LIBERADOS (geral) + {{CLIENTE}}_IPS_LIBERADOS.
+# Bloqueio do cliente = lista geral (robôs, ameaças, bloqueio automático) + a lista
+# própria (listas/bloqueados-{{CLIENTE}}.conf). A lista geral nunca é desligada.
+geo $rede_interna_{{C}} {
+    default 0;
+    include {{CONF_DIR}}/ips-liberados.conf;
+    include {{CONF_DIR}}/clientes/{{C}}-ips.conf;
+}
+geo $ar_bloqueado_{{C}} {
+    default 0;
+    include {{CONF_DIR}}/listas/bloqueados-{{CLIENTE}}.conf;
+}
+map "$ar_bloqueado$ar_bloqueado_{{C}}" $ar_bloq_{{C}} {
+    default 1;
+    "00"    0;
+}

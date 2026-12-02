@@ -92,7 +92,7 @@ fi
 zonas="# --- Limites por IP (a rede interna nunca e limitada) ----------------"; limites=""
 z() { zonas+=$'\n'"$1"; }; l() { limites+=$'\n'"    $1"; }
 if [ "$LIMITE_REQ_POR_SEGUNDO" != 0 ] || [ "$LIMITE_CONEXOES_POR_IP" != 0 ]; then
-  z 'map $rede_interna $ar_limite_chave {'; z '    default $binary_remote_addr;'; z '    1       "";'; z '}'
+  z 'map $ar_interna $ar_limite_chave {'; z '    default $binary_remote_addr;'; z '    1       "";'; z '}'
   z 'limit_req_status  429;'; z 'limit_conn_status 429;'
 fi
 if [ "$LIMITE_REQ_POR_SEGUNDO" != 0 ]; then
@@ -115,6 +115,20 @@ while read -r ip; do
   [ "$ip" = "127.0.0.1" ] || geo+=$'\n'"$ip 1;"
 done < <(lista "$(val IPS_LIBERADOS)")
 [ "$geo" != "127.0.0.1 1;" ] || falha "Defina IPS_LIBERADOS (IP público da rede interna)."
+
+# ---- clientes: vários municípios/empresas isolados no mesmo servidor -------------
+# Cada cliente tem rede interna própria (<C>_IPS_LIBERADOS, somada à IPS_LIBERADOS geral)
+# e lista de bloqueio própria (listas/bloqueados-<C>.conf, somada à geral). As zonas do
+# cliente se chamam <C>__<ZONA>; TODAS num sistema do cliente = só as zonas dele.
+CLIENTES_L="$(val CLIENTES | tr 'a-z' 'A-Z')"
+declare -A CLI_OK=()
+while read -r C; do
+  exige CLIENTES "$C" '^[A-Z][A-Z0-9]{1,11}$'
+  [ -z "${CLI_OK[$C]:-}" ] || falha "CLIENTES repete $C."
+  CLI_OK[$C]=1
+  sem_quebra "${C}_NOME" "$(val "${C}_NOME")"
+  while read -r ip; do exige "${C}_IPS_LIBERADOS" "$ip" "$RX_IP"; done < <(lista "$(val "${C}_IPS_LIBERADOS")")
+done < <(lista "$CLIENTES_L")
 
 real_ip="# Cloudflare desativada (USAR_CLOUDFLARE=0)"
 if [ "$(val USAR_CLOUDFLARE 0)" = "1" ]; then
@@ -189,11 +203,28 @@ include $conf_dir/sistemas/*.conf;"
   fi
   rm -rf "$cfg_out/sistemas"
 
+  # clientes: rede interna e lista de bloqueio de cada um
+  rm -rf "$cfg_out/clientes"
+  local cli_bloco="" C cm ips
+  while read -r C; do
+    cm="$(printf '%s' "$C" | tr 'A-Z' 'a-z')"
+    ips="# rede interna do cliente $C (${C}_IPS_LIBERADOS) - GERADO, ajuste o .env"
+    while read -r ip; do ips+=$'\n'"$ip 1;"; done < <(lista "$(val "${C}_IPS_LIBERADOS")")
+    grava "$cfg_out/clientes/$cm-ips.conf" "$ips"
+    grava "$cfg_out/listas/bloqueados-$C.conf" "$(<"$T/bloqueados.conf.template")"
+    local cb; cb="$(<"$T/cliente.conf.template")"
+    cb="$(troca "$cb" CLIENTE "$C")"; cb="$(troca "$cb" C "$cm")"; cb="$(troca "$cb" NOME "$(val "${C}_NOME" "$C")")"
+    cb="$(troca "$cb" CONF_DIR "$conf_dir")"
+    cli_bloco+="${cli_bloco:+$'\n\n'}$cb"
+  done < <(lista "$CLIENTES_L")
+  [ -n "$cli_bloco" ] || cli_bloco="# sem clientes (CLIENTES vazio): a rede interna e os bloqueios valem para todos os sistemas"
+
   local c
   c="$(<"$T/comum.conf.template")"
   for k in CONF_DIR:$conf_dir INSPECAO_PORTA:$INSPECAO_PORTA; do
     c="$(troca "$c" "${k%%:*}" "${k#*:}")"
   done
+  c="$(troca "$c" CLIENTES "$cli_bloco")"
   c="$(troca "$c" LIMITES_ZONAS "$zonas")"; c="$(troca "$c" OUVINTE_ZONA "$ouv_zona")"
   grava "$cfg_out/comum.conf" "$c"
   grava "$cfg_out/erro-paginas.conf" "$erro_paginas"
@@ -202,16 +233,11 @@ include $conf_dir/sistemas/*.conf;"
   grava "$cfg_out/listas/bloqueados.conf" "$(<"$T/bloqueados.conf.template")"
   grava "$cfg_out/listas/zonas-dinamicas.conf" "$(<"$T/zonas-dinamicas.conf.template")"
   grava "$cfg_out/listas/agentes.conf" "$(<"$T/agentes.conf.template")"
-  if [ "$(val APENAS_DOMINIO 1)" = 1 ]; then
-    grava "$cfg_out/apenas-dominio.conf" "$(troca "$(<"$T/apenas-dominio.conf.template")" LOG_DIR "$log_dir")"
-  else
-    grava "$cfg_out/apenas-dominio.conf" "# APENAS_DOMINIO=0: acesso pelo IP ou por domínio desconhecido segue o padrão do nginx."
-  fi
   grava "$cfg_out/proxy-comum.conf" "$(<"$T/proxy-comum.conf.template")"
   grava "$cfg_out/ips-liberados.conf" "$geo"
   grava "$cfg_out/real-ip.conf" "$real_ip"
 
-  local le_lista="" guardas=0 ativos=0 portas=""
+  local le_lista="" guardas=0 ativos=0 portas="" portas_sis=""
   while read -r P; do
     exige SISTEMAS "$P" '^[A-Z][A-Z0-9_]*$'
     [ "$(val "${P}_ATIVO" 0)" = "1" ] || { [ "$alvo" = linux ] && echo "  - $P: inativo"; continue; }
@@ -242,6 +268,23 @@ include $conf_dir/sistemas/*.conf;"
       *) falha "${P}_SSL deve ser letsencrypt (padrão) ou arquivo." ;;
     esac
 
+    # cliente (isolamento) e porta externa
+    local cli cm bloq interna porta porta_url
+    cli="$(val "${P}_CLIENTE" | tr 'a-z' 'A-Z')"
+    if [ -n "$cli" ]; then
+      [ -n "${CLI_OK[$cli]:-}" ] || falha "${P}_CLIENTE=$cli não está em CLIENTES."
+      cm="$(printf '%s' "$cli" | tr 'A-Z' 'a-z')"; bloq="\$ar_bloq_$cm"; interna="\$rede_interna_$cm"
+    else bloq='$ar_bloqueado'; interna='$rede_interna'; fi
+    porta="$(val "${P}_PORTA" 443)"; exige "${P}_PORTA" "$porta" '^[1-9][0-9]{1,4}$'
+    porta_url=""
+    if [ "$porta" != 443 ]; then
+      [ "$porta" -ge 1024 ] && [ "$porta" -le 65535 ] || falha "${P}_PORTA=$porta: use 443 ou uma porta de 1024 a 65535."
+      case "$porta" in "$OUVINTE_PORTA"|"$INSPECAO_PORTA") falha "${P}_PORTA não pode ser $porta (porta interna da proxy).";; esac
+      [ -z "$ag_padrao" ] || [ "$porta" != "$PORTA_AGENTES" ] || falha "${P}_PORTA não pode ser $porta (é a PORTA_AGENTES)."
+      porta_url=":$porta"
+    fi
+    portas_sis+=" $porta"
+
     local rotas="" r rx bloco
     while read -r r; do
       exige "${P}_ROTAS_RESTRITAS" "$r" "$RX_ROTA"; r="${r%/}"; rx="${r//./\\.}"
@@ -263,11 +306,24 @@ include $conf_dir/sistemas/*.conf;"
     if [ -z "$zonas" ]; then
       zm="$(troca "$(<"$T/zonas-livre.map.template")" P "$P")"
     else
-      if [ "$zonas" = TODAS ]; then rx='[A-Z0-9_]+'; else
-        zonas_lista="$(lista "$zonas" | paste -sd'|' -)"
+      if [ "$zonas" = TODAS ]; then
+        if [ -n "$cli" ]; then rx="${cli}__[A-Z0-9_]+"           # só as zonas do cliente
+        elif [ -n "$CLIENTES_L" ]; then rx='(?![A-Z0-9_]*__)[A-Z0-9_]+'   # zonas sem cliente
+        else rx='[A-Z0-9_]+'; fi
+      else
+        zonas_lista=""
+        while read -r z; do
+          if [ -n "$cli" ]; then
+            case "$z" in *__*) [ "${z%%__*}" = "$cli" ] || falha "${P}_ZONAS: a zona $z é de outro cliente (o sistema $P é do cliente $cli).";;
+                         *) z="${cli}__$z";; esac
+          else
+            case "$z" in *__*) falha "${P}_ZONAS: a zona $z é de um cliente, e o sistema $P não tem ${P}_CLIENTE.";; esac
+          fi
+          exige "${P}_ZONAS" "$z" '^[A-Z][A-Z0-9_]{1,30}$'
+          zonas_lista+="${zonas_lista:+,}$z"
+        done < <(lista "$zonas")
         [ -n "$zonas_lista" ] || falha "${P}_ZONAS inválido: '$zonas' não contém nenhuma zona."
-        while read -r z; do exige "${P}_ZONAS" "$z" '^[A-Z][A-Z0-9_]{1,30}$'; done < <(lista "$zonas")
-        rx="(?:$zonas_lista)"
+        zonas="$zonas_lista"; rx="(?:${zonas_lista//,/|})"
       fi
       zm="$(<"$T/zonas-restrito.map.template")"
       zm="$(troca "$zm" P "$P")"; zm="$(troca "$zm" ZONAS_TEXTO "${zonas//,/, }")"
@@ -280,16 +336,32 @@ include $conf_dir/sistemas/*.conf;"
     c="$(troca "$c" SERVIDOR_INSPECAO "$inspecao")"; c="$(troca "$c" LIMITES "$limites")"; c="$(troca "$c" ERROS_SISTEMA "$erros_sistema")"
     c="$(troca "$c" SERVIDOR_AGENTES "$ag_srv")"
     local n; n="$(printf '%s' "$P" | tr 'A-Z' 'a-z')"
-    for k in ACME_ROOT NOME DOMINIO UPSTREAM SSL_CERT SSL_KEY CONF_DIR LOG_DIR INSPECAO_PORTA TLS_PROTOCOLOS HTTP2 TLS_SESSION_TICKETS TLS_EARLY_DATA SISTEMA; do
+    for k in ACME_ROOT NOME DOMINIO UPSTREAM SSL_CERT SSL_KEY CONF_DIR LOG_DIR INSPECAO_PORTA TLS_PROTOCOLOS HTTP2 TLS_SESSION_TICKETS TLS_EARLY_DATA SISTEMA BLOQ INTERNA PORTA_URL PORTA CLIENTE; do
       case $k in ACME_ROOT) v="$acme_root";; NOME) v="$nome";; DOMINIO) v="$dom";; UPSTREAM) v="$ups";; SSL_CERT) v="$cert";; SSL_KEY) v="$key";;
                  CONF_DIR) v="$conf_dir";; LOG_DIR) v="$log_dir";; INSPECAO_PORTA) v="$INSPECAO_PORTA";; TLS_PROTOCOLOS) v="$TLS_PROTOCOLOS";;
-                 HTTP2) v="$HTTP2";; TLS_SESSION_TICKETS) v="$TLS_SESSION_TICKETS";; TLS_EARLY_DATA) v="$TLS_EARLY_DATA";; SISTEMA) v="$n";; esac
+                 HTTP2) v="$HTTP2";; TLS_SESSION_TICKETS) v="$TLS_SESSION_TICKETS";; TLS_EARLY_DATA) v="$TLS_EARLY_DATA";; SISTEMA) v="$n";;
+                 BLOQ) v="$bloq";; INTERNA) v="$interna";; PORTA_URL) v="$porta_url";; PORTA) v="$porta";; CLIENTE) v="${cli:--}";; esac
       c="$(troca "$c" "$k" "$v")"
     done
     grava "$cfg_out/sistemas/$n.conf" "$c"
-    [ "$alvo" = linux ] && echo "  + $P: $nome  https://$dom -> $ups  (ssl=$modo, rotas restritas: $(val "${P}_ROTAS_RESTRITAS" nenhuma), graphql-reset=$(val "${P}_PROTEGER_GRAPHQL_RESET" 0))"
+    [ "$alvo" = linux ] && echo "  + $P: $nome  https://$dom$porta_url -> $ups  (ssl=$modo, rotas restritas: $(val "${P}_ROTAS_RESTRITAS" nenhuma), graphql-reset=$(val "${P}_PROTEGER_GRAPHQL_RESET" 0)${cli:+, cliente: $cli})"
   done < <(lista "$(val SISTEMAS ESUS,SAIS)")
   [ "$ativos" -gt 0 ] || falha "Nenhum sistema ativo (defina <SISTEMA>_ATIVO=1)."
+  # portas externas dos sistemas (443 e as altas): firewall e servidor padrão de cada uma
+  portas_sis="$(printf '%s\n' $portas_sis | sort -un)"
+  local pi; for pi in $portas_sis; do
+    ! printf '%s\n' $portas | grep -qx "$pi" || falha "A porta externa $pi também é a porta interna de um sistema (<SISTEMA>_UPSTREAM em 127.0.0.1). Use outra."
+  done
+  grava "$cfg_out/portas-sistemas.conf" "$portas_sis"
+  if [ "$(val APENAS_DOMINIO 1)" = 1 ]; then
+    local ad; ad="$(troca "$(<"$T/apenas-dominio.conf.template")" LOG_DIR "$log_dir")"
+    for pi in $portas_sis; do
+      [ "$pi" = 443 ] || ad+=$'\n\n'"$(troca "$(troca "$(<"$T/porta-sistema-padrao.conf.template")" PORTA "$pi")" LOG_DIR "$log_dir")"
+    done
+    grava "$cfg_out/apenas-dominio.conf" "$ad"
+  else
+    grava "$cfg_out/apenas-dominio.conf" "# APENAS_DOMINIO=0: acesso pelo IP ou por domínio desconhecido segue o padrão do nginx."
+  fi
   [ -z "$ag_padrao" ] || grava "$cfg_out/sistemas/00-porta-agentes.conf" "$(troca "$ag_padrao" LOG_DIR "$log_dir")"
 
   grava "$cfg_out/letsencrypt.conf" "EMAIL=$LE_EMAIL
@@ -314,7 +386,8 @@ AUTOBLOQUEIO_LIMITE=\"\${AUTOBLOQUEIO_LIMITE:-$(val AUTOBLOQUEIO_LIMITE 20)}\"
 AUTOBLOQUEIO_HORAS=\"\${AUTOBLOQUEIO_HORAS:-$(val AUTOBLOQUEIO_HORAS 24)}\"
 FIREWALL_RESTRITO=\"\${FIREWALL_RESTRITO:-$(val FIREWALL_RESTRITO 0)}\"
 IPS_GESTAO=\"\${IPS_GESTAO:-$(val IPS_GESTAO)}\"
-PORTAS_PUBLICAS=\"\${PORTAS_PUBLICAS:-$(val PORTAS_PUBLICAS 80,443)}\"
+PORTAS_PUBLICAS=\"\${PORTAS_PUBLICAS:-$(val PORTAS_PUBLICAS "80,$(printf '%s' "$portas_sis" | paste -sd, -)")}\"
+PORTAS_SISTEMAS=$(printf '%s' "$portas_sis" | paste -sd, -)
 FIREWALL_PROXY_RESTRITA=\"\${FIREWALL_PROXY_RESTRITA:-$PROXY_RESTRITA}\"
 PORTA_AGENTES=\"\${PORTA_AGENTES:-$PORTA_AGENTES}\"
 INSPECAO_PORTA=$INSPECAO_PORTA"

@@ -100,7 +100,7 @@ if ($proxyRestrita -eq '1' -and $ouvinte -eq '1') {
 }
 $zonas = '# --- Limites por IP (a rede interna nunca e limitada) ----------------'; $limites = ''
 if ($lim['LIMITE_REQ_POR_SEGUNDO'] -ne '0' -or $lim['LIMITE_CONEXOES_POR_IP'] -ne '0') {
-    $zonas += "`nmap `$rede_interna `$ar_limite_chave {`n    default `$binary_remote_addr;`n    1       `"`";`n}`nlimit_req_status  429;`nlimit_conn_status 429;"
+    $zonas += "`nmap `$ar_interna `$ar_limite_chave {`n    default `$binary_remote_addr;`n    1       `"`";`n}`nlimit_req_status  429;`nlimit_conn_status 429;"
 }
 if ($lim['LIMITE_REQ_POR_SEGUNDO'] -ne '0') {
     $zonas += "`nlimit_req_zone  `$ar_limite_chave zone=ar_req:10m rate=$($lim['LIMITE_REQ_POR_SEGUNDO'])r/s;"
@@ -122,6 +122,20 @@ foreach ($ip in Get-Lista (Get-Valor 'IPS_LIBERADOS')) {
     if ($ip -ne '127.0.0.1') { $geo += "`n$ip 1;" }
 }
 if ($geo -eq '127.0.0.1 1;') { Stop-Erro 'Defina IPS_LIBERADOS (IP publico da rede interna).' }
+
+# ---- clientes: varios municipios/empresas isolados no mesmo servidor ----------------
+# Cada cliente tem rede interna propria (<C>_IPS_LIBERADOS, somada a IPS_LIBERADOS geral)
+# e lista de bloqueio propria (listas/bloqueados-<C>.conf, somada a geral). As zonas do
+# cliente se chamam <C>__<ZONA>; TODAS num sistema do cliente = so as zonas dele.
+$clientes = @(Get-Lista (Get-Valor 'CLIENTES').ToUpper())
+$cliOk = @{}
+foreach ($C in $clientes) {
+    Assert-Formato 'CLIENTES' $C '^[A-Z][A-Z0-9]{1,11}\z'
+    if ($cliOk.ContainsKey($C)) { Stop-Erro "CLIENTES repete $C." }
+    $cliOk[$C] = 1
+    Assert-SemQuebra "${C}_NOME" (Get-Valor "${C}_NOME")
+    foreach ($ip in Get-Lista (Get-Valor "${C}_IPS_LIBERADOS")) { Assert-Formato "${C}_IPS_LIBERADOS" $ip $RX_IP }
+}
 
 $realIp = '# Cloudflare desativada (USAR_CLOUDFLARE=0)'
 if ((Get-Valor 'USAR_CLOUDFLARE' '0') -eq '1') {
@@ -242,23 +256,32 @@ function New-Alvo([string]$alvo) {
     }
     if (Test-Path "$cfgOut\sistemas") { Remove-Item -Recurse -Force "$cfgOut\sistemas" }
 
-    Write-Saida "$cfgOut\comum.conf" ((Read-Modelo 'comum.conf.template').Replace('{{CONF_DIR}}', $confDir).Replace('{{INSPECAO_PORTA}}', $porta).Replace('{{LIMITES_ZONAS}}', $zonas).Replace('{{OUVINTE_ZONA}}', $ouvZona))
+    # clientes: rede interna e lista de bloqueio de cada um
+    if (Test-Path "$cfgOut\clientes") { Remove-Item -Recurse -Force "$cfgOut\clientes" }
+    $cliBloco = ''
+    foreach ($C in $clientes) {
+        $cm = $C.ToLower()
+        $ips = "# rede interna do cliente $C (${C}_IPS_LIBERADOS) - GERADO, ajuste o .env"
+        foreach ($ip in Get-Lista (Get-Valor "${C}_IPS_LIBERADOS")) { $ips += "`n$ip 1;" }
+        Write-Saida "$cfgOut\clientes\$cm-ips.conf" $ips
+        Write-Saida "$cfgOut\listas\bloqueados-$C.conf" (Read-Modelo 'bloqueados.conf.template')
+        $cb = (Read-Modelo 'cliente.conf.template').Replace('{{CLIENTE}}', $C).Replace('{{C}}', $cm).Replace('{{NOME}}', (Get-Valor "${C}_NOME" $C)).Replace('{{CONF_DIR}}', $confDir)
+        if ($cliBloco) { $cliBloco += "`n`n" }
+        $cliBloco += $cb
+    }
+    if (-not $cliBloco) { $cliBloco = '# sem clientes (CLIENTES vazio): a rede interna e os bloqueios valem para todos os sistemas' }
+    Write-Saida "$cfgOut\comum.conf" ((Read-Modelo 'comum.conf.template').Replace('{{CONF_DIR}}', $confDir).Replace('{{INSPECAO_PORTA}}', $porta).Replace('{{CLIENTES}}', $cliBloco).Replace('{{LIMITES_ZONAS}}', $zonas).Replace('{{OUVINTE_ZONA}}', $ouvZona))
     Write-Saida "$cfgOut\erro-paginas.conf" $erroPaginas
     # listas iniciais (vazias): o instalador so copia se ainda nao existirem
     Write-Saida "$cfgOut\listas\zonas.conf" (Read-Modelo 'zonas.conf.template')
     Write-Saida "$cfgOut\listas\bloqueados.conf" (Read-Modelo 'bloqueados.conf.template')
     Write-Saida "$cfgOut\listas\zonas-dinamicas.conf" (Read-Modelo 'zonas-dinamicas.conf.template')
     Write-Saida "$cfgOut\listas\agentes.conf" (Read-Modelo 'agentes.conf.template')
-    if ((Get-Valor 'APENAS_DOMINIO' '1') -eq '1') {
-        Write-Saida "$cfgOut\apenas-dominio.conf" ((Read-Modelo 'apenas-dominio.conf.template').Replace('{{LOG_DIR}}', $logDir))
-    } else {
-        Write-Saida "$cfgOut\apenas-dominio.conf" ("# APENAS_DOMINIO=0: acesso pelo IP ou por dom" + [char]0xED + "nio desconhecido segue o padr" + [char]0xE3 + "o do nginx.")
-    }
     Write-Saida "$cfgOut\proxy-comum.conf" (Read-Modelo 'proxy-comum.conf.template')
     Write-Saida "$cfgOut\ips-liberados.conf" $geo
     Write-Saida "$cfgOut\real-ip.conf" $realIp
 
-    $leLista = @(); $guardas = 0; $ativos = 0; $portas = @()
+    $leLista = @(); $guardas = 0; $ativos = 0; $portas = @(); $portasSis = @()
     foreach ($P in Get-Lista (Get-Valor 'SISTEMAS' 'ESUS,SAIS')) {
         Assert-Formato 'SISTEMAS' $P '^[A-Z][A-Z0-9_]*$'
         if ((Get-Valor "${P}_ATIVO" '0') -ne '1') { if ($alvo -eq 'linux') { Write-Host "  - ${P}: inativo" }; continue }
@@ -295,6 +318,22 @@ function New-Alvo([string]$alvo) {
             default { Stop-Erro "${P}_SSL deve ser letsencrypt (padrao) ou arquivo." }
         }
 
+        # cliente (isolamento) e porta externa
+        $cli = (Get-Valor "${P}_CLIENTE").ToUpper()
+        if ($cli) {
+            if (-not $cliOk.ContainsKey($cli)) { Stop-Erro "${P}_CLIENTE=$cli nao esta em CLIENTES." }
+            $bloq = '$ar_bloq_' + $cli.ToLower(); $interna = '$rede_interna_' + $cli.ToLower()
+        } else { $bloq = '$ar_bloqueado'; $interna = '$rede_interna' }
+        $portaSis = Get-Valor "${P}_PORTA" '443'; Assert-Formato "${P}_PORTA" $portaSis '^[1-9][0-9]{1,4}$'
+        $portaUrl = ''
+        if ($portaSis -ne '443') {
+            if ([int]$portaSis -lt 1024 -or [int]$portaSis -gt 65535) { Stop-Erro "${P}_PORTA=${portaSis}: use 443 ou uma porta de 1024 a 65535." }
+            if ($portaSis -in @($ouvPorta, $porta)) { Stop-Erro "${P}_PORTA nao pode ser $portaSis (porta interna da proxy)." }
+            if ($agPadrao -and $portaSis -eq $portaAgentes) { Stop-Erro "${P}_PORTA nao pode ser $portaSis (e a PORTA_AGENTES)." }
+            $portaUrl = ":$portaSis"
+        }
+        $portasSis += [int]$portaSis
+
         $rotas = ''
         foreach ($r in Get-Lista (Get-Valor "${P}_ROTAS_RESTRITAS")) {
             Assert-Formato "${P}_ROTAS_RESTRITAS" $r $RX_ROTA
@@ -312,10 +351,23 @@ function New-Alvo([string]$alvo) {
         if (-not $zonas) {
             $zm = (Read-Modelo 'zonas-livre.map.template').Replace('{{P}}', $P)
         } else {
-            if ($zonas -eq 'TODAS') { $rxz = '[A-Z0-9_]+' } else {
-                $itensZ = @(Get-Lista $zonas)
+            if ($zonas -eq 'TODAS') {
+                if ($cli) { $rxz = "${cli}__[A-Z0-9_]+" }                     # so as zonas do cliente
+                elseif ($clientes.Count) { $rxz = '(?![A-Z0-9_]*__)[A-Z0-9_]+' }   # zonas sem cliente
+                else { $rxz = '[A-Z0-9_]+' }
+            } else {
+                $itensZ = @()
+                foreach ($z in Get-Lista $zonas) {
+                    if ($cli) {
+                        if ($z.Contains('__')) {
+                            if ($z.Substring(0, $z.IndexOf('__')) -ne $cli) { Stop-Erro "${P}_ZONAS: a zona $z e de outro cliente (o sistema $P e do cliente $cli)." }
+                        } else { $z = "${cli}__$z" }
+                    } elseif ($z.Contains('__')) { Stop-Erro "${P}_ZONAS: a zona $z e de um cliente, e o sistema $P nao tem ${P}_CLIENTE." }
+                    Assert-Formato "${P}_ZONAS" $z '^[A-Z][A-Z0-9_]{1,30}$'
+                    $itensZ += $z
+                }
                 if (-not $itensZ.Count) { Stop-Erro "${P}_ZONAS invalido: '$zonas' nao contem nenhuma zona." }
-                foreach ($z in $itensZ) { Assert-Formato "${P}_ZONAS" $z '^[A-Z][A-Z0-9_]{1,30}$' }
+                $zonas = $itensZ -join ','
                 $rxz = '(?:' + ($itensZ -join '|') + ')'
             }
             $zm = (Read-Modelo 'zonas-restrito.map.template').Replace('{{P}}', $P).Replace('{{ZONAS_TEXTO}}', $zonas.Replace(',', ', ')).
@@ -327,15 +379,31 @@ function New-Alvo([string]$alvo) {
             Replace('{{SERVIDOR_AGENTES}}', $agSrv)
         $map = [ordered]@{ ACME_ROOT = $acmeRoot; NOME = $nome; DOMINIO = $dom; UPSTREAM = $ups; SSL_CERT = $cert; SSL_KEY = $key
                            CONF_DIR = $confDir; LOG_DIR = $logDir; INSPECAO_PORTA = $porta; TLS_PROTOCOLOS = $tlsProt
-                           HTTP2 = $http2; TLS_SESSION_TICKETS = $tlsTickets; TLS_EARLY_DATA = $tlsEarly; SISTEMA = $P.ToLower() }
+                           HTTP2 = $http2; TLS_SESSION_TICKETS = $tlsTickets; TLS_EARLY_DATA = $tlsEarly; SISTEMA = $P.ToLower()
+                           BLOQ = $bloq; INTERNA = $interna; PORTA_URL = $portaUrl; PORTA = $portaSis; CLIENTE = $(if ($cli) { $cli } else { '-' }) }
         foreach ($k in $map.Keys) { $c = $c.Replace("{{$k}}", [string]$map[$k]) }
         Write-Saida "$cfgOut\sistemas\$($P.ToLower()).conf" $c
         if ($alvo -eq 'linux') {
             $rr = Get-Valor "${P}_ROTAS_RESTRITAS" 'nenhuma'; $gq = Get-Valor "${P}_PROTEGER_GRAPHQL_RESET" '0'
-            Write-Host "  + ${P}: $nome  https://$dom -> $ups  (ssl=$modo, rotas restritas: $rr, graphql-reset=$gq)"
+            Write-Host "  + ${P}: $nome  https://$dom$portaUrl -> $ups  (ssl=$modo, rotas restritas: $rr, graphql-reset=$gq$(if ($cli) { ", cliente: $cli" }))"
         }
     }
     if ($ativos -eq 0) { Stop-Erro 'Nenhum sistema ativo (defina <SISTEMA>_ATIVO=1).' }
+    # portas externas dos sistemas (443 e as altas): firewall e servidor padrao de cada uma
+    $portasSis = @($portasSis | Sort-Object -Unique)
+    foreach ($pi in $portasSis) {
+        if ($pi -in $portas) { Stop-Erro "A porta externa $pi tambem e a porta interna de um sistema (<SISTEMA>_UPSTREAM em 127.0.0.1). Use outra." }
+    }
+    Write-Saida "$cfgOut\portas-sistemas.conf" ($portasSis -join "`n")
+    if ((Get-Valor 'APENAS_DOMINIO' '1') -eq '1') {
+        $ad = (Read-Modelo 'apenas-dominio.conf.template').Replace('{{LOG_DIR}}', $logDir)
+        foreach ($pi in $portasSis) {
+            if ($pi -ne 443) { $ad += "`n`n" + (Read-Modelo 'porta-sistema-padrao.conf.template').Replace('{{PORTA}}', [string]$pi).Replace('{{LOG_DIR}}', $logDir) }
+        }
+        Write-Saida "$cfgOut\apenas-dominio.conf" $ad
+    } else {
+        Write-Saida "$cfgOut\apenas-dominio.conf" ("# APENAS_DOMINIO=0: acesso pelo IP ou por dom" + [char]0xED + "nio desconhecido segue o padr" + [char]0xE3 + "o do nginx.")
+    }
     if ($agPadrao) { Write-Saida "$cfgOut\sistemas\00-porta-agentes.conf" $agPadrao.Replace('{{LOG_DIR}}', $logDir) }
 
     Write-Saida "$cfgOut\letsencrypt.conf" "EMAIL=$leEmail`nACME_ROOT=$acmeRoot`nSSL_DIR=$sslRef`nDOMINIOS=$($leLista -join ',')"
@@ -351,7 +419,8 @@ function New-Alvo([string]$alvo) {
         $ie += "`nAUTOBLOQUEIO_HORAS=`"`${AUTOBLOQUEIO_HORAS:-$(Get-Valor 'AUTOBLOQUEIO_HORAS' '24')}`""
         $ie += "`nFIREWALL_RESTRITO=`"`${FIREWALL_RESTRITO:-$(Get-Valor 'FIREWALL_RESTRITO' '0')}`""
         $ie += "`nIPS_GESTAO=`"`${IPS_GESTAO:-$(Get-Valor 'IPS_GESTAO')}`""
-        $ie += "`nPORTAS_PUBLICAS=`"`${PORTAS_PUBLICAS:-$(Get-Valor 'PORTAS_PUBLICAS' '80,443')}`""
+        $ie += "`nPORTAS_PUBLICAS=`"`${PORTAS_PUBLICAS:-$(Get-Valor 'PORTAS_PUBLICAS' ('80,' + ($portasSis -join ',')))}`""
+        $ie += "`nPORTAS_SISTEMAS=$($portasSis -join ',')"
         $ie += "`nFIREWALL_PROXY_RESTRITA=`"`${FIREWALL_PROXY_RESTRITA:-$proxyRestrita}`"`nPORTA_AGENTES=`"`${PORTA_AGENTES:-$portaAgentes}`"`nINSPECAO_PORTA=$porta"
         Copy-Item (Join-Path $PSScriptRoot 'scripts\esus-preparar.sh') "$base\esus-preparar.sh" -Force
         foreach ($f in 'ouvinte.py', 'redes-confiaveis.sh') { Copy-Item (Join-Path $PSScriptRoot "scripts\$f") "$cfgOut\$f" -Force }

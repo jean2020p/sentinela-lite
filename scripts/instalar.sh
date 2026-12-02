@@ -137,6 +137,8 @@ if [ -d "$AR_BACKUPS/dados-anteriores" ] && [ ! -e "$CONF_DIR/listas/zonas.conf"
 fi
 rm -rf "$CONF_DIR/sistemas"
 cp -r acesso-restrito/sistemas "$CONF_DIR/"
+# clientes (CLIENTES no .env): rede interna de cada um; recriada a cada instalação
+rm -rf "$CONF_DIR/clientes"; [ -d acesso-restrito/clientes ] && cp -r acesso-restrito/clientes "$CONF_DIR/"
 cp acesso-restrito/*.conf "$CONF_DIR/"
 # zonas e bloqueios: as listas são do administrador; só cria se não existirem
 mkdir -p "$CONF_DIR/listas"; cp -n acesso-restrito/listas/*.conf "$CONF_DIR/listas/"

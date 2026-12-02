@@ -230,7 +230,11 @@ try {
     Write-Passo 'Configurando o Firewall do Windows...'
     $nome = 'nginx-acesso-restrito-ip: libera HTTP/HTTPS'
     Get-NetFirewallRule -DisplayName $nome -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-    $portasProxy = @('80', '443')   # + porta dos agentes com a proxy fechada no firewall (FIREWALL_PROXY_RESTRITA=1)
+    # 80 + portas externas dos sistemas (443 e as de <SISTEMA>_PORTA) + porta dos agentes com a
+    # proxy fechada no firewall (FIREWALL_PROXY_RESTRITA=1)
+    $psArq = Join-Path $Pasta 'conf\acesso-restrito\portas-sistemas.conf'
+    $portasProxy = @('80') + @($(if (Test-Path $psArq) { @(Get-Content $psArq | Where-Object { $_ -match '^\d+$' }) } else { @() }))
+    if ($portasProxy.Count -lt 2) { $portasProxy = @('80', '443') }
     if ((Get-EnvVal 'FIREWALL_PROXY_RESTRITA' '0') -eq '1' -and (Get-EnvVal 'OUVINTE' '0') -eq '1') { $portasProxy += (Get-EnvVal 'PORTA_AGENTES' '8443') }
     New-NetFirewallRule -DisplayName $nome -Direction Inbound -Action Allow -Protocol TCP -LocalPort $portasProxy -Program (Join-Path $Pasta 'nginx.exe') | Out-Null
     $c = Invoke-Ps (Join-Path $Pasta 'proteger-portas.ps1') @()

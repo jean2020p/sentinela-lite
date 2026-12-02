@@ -1,0 +1,11 @@
+# Porta {{PORTA}} (usada por um sistema com <SISTEMA>_PORTA={{PORTA}}): acesso pelo IP ou por
+# domínio desconhecido tem o TLS recusado, como na 443 (APENAS_DOMINIO=1).
+server {
+    listen {{PORTA}} ssl default_server;
+    listen [::]:{{PORTA}} ssl default_server;
+    server_name _;
+    server_tokens off;
+    ssl_reject_handshake on;
+    access_log {{LOG_DIR}}/acesso-restrito-access.log ar_auditoria;
+    return 444;
+}

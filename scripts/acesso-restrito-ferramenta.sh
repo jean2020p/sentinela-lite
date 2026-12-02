@@ -100,10 +100,10 @@ sobrepoe() { contem "$1" "${2%/*}" || contem "$2" "${1%/*}"; }
 # Proteção contra autobloqueio: o que NÃO pode ser bloqueado (R = recusado) e o que só
 # com confirmação (C). Saída: "R|rede|descrição" ou "C|rede|descrição", uma por linha.
 protegidos() {
-  local r v x
+  local r v x s="${SSH_CLIENT:-}"   # set -u: sem sessão SSH a variável nem existe
   # quem está administrando agora: a sessão SSH (who -m) e, pelo painel, AR_IP_ADMIN
   x="$(who -m --ips 2>/dev/null | awk '{print $NF}' | tr -d '()')"
-  for r in $x ${SSH_CLIENT%% *} ${AR_IP_ADMIN:-}; do (eh_v4 "$r" || eh_v6 "$r") && echo "R|$r|o IP de onde você está administrando agora (perderia o acesso)"; done
+  for r in $x ${s%% *} ${AR_IP_ADMIN:-}; do if eh_v4 "$r" || eh_v6 "$r"; then echo "R|$r|o IP de onde você está administrando agora (perderia o acesso)"; fi; done
   # o próprio servidor e os sistemas protegidos (upstream)
   while read -r r; do r="${r%/*}"; [ -n "$r" ] && echo "R|$r|um endereço do próprio servidor"; done < <(ip -o addr show 2>/dev/null | awk '{print $4}' | grep -vE '^(127\.|::1|fe80:)')
   while read -r r; do echo "R|$r|o endereço de um sistema protegido (upstream)"; done < <(grep -hoE 'proxy_pass https?://[0-9.]+' "$CONF_DIR"/sistemas/*.conf 2>/dev/null | sed 's#.*://##' | grep -v '^127\.' | sort -u)
@@ -113,15 +113,22 @@ protegidos() {
   [ -f "$DIN" ] && while read -r r v; do echo "C|$r|o IP atual do agente $v (bloquear corta o acesso de toda a unidade)"; done < <(entradas "$DIN")
   while read -r r v; do echo "C|$r|a zona $v (liberada para os sistemas dela)"; done < <(entradas "$ZON")
   while read -r r _; do echo "C|$r|a rede interna/gestão (IPS_LIBERADOS ou IPS_GESTAO)"; done < <(entradas "$CONF_DIR/ips-liberados.conf" 2>/dev/null)
+  echo "FIM||"   # marca de que a conferência rodou até o fim
 }
-# conflitos <ip/faixa> -> as linhas de protegidos() que se cruzam com o bloqueio
-conflitos() { local t r d; while IFS='|' read -r t r d; do sobrepoe "$1" "$r" && echo "$t|$r|$d"; done < <(protegidos); }
+# conflitos <ip/faixa> -> as linhas de protegidos() que se cruzam com o bloqueio.
+# Falha (código 1) se a conferência não rodou inteira: aí o bloqueio é recusado.
+conflitos() {
+  local t r d p
+  p="$(protegidos)"; [[ "$p" == *"FIM||"* ]] || return 1
+  while IFS='|' read -r t r d; do [ "$t" = FIM ] && continue; if sobrepoe "$1" "$r"; then echo "$t|$r|$d"; fi; done <<<"$p"
+  return 0
+}
 
 cmd_bloquear() {
   local ip="${1:-}" com; com="$(limpa "${2:-}")"
   valida_ip "$ip" || return 1
   local c recusa="" confirma=""
-  c="$(conflitos "$ip")"
+  c="$(conflitos "$ip")" || { erro "não foi possível conferir se $ip atinge agentes, zonas ou o próprio servidor; nada foi alterado"; return 1; }
   recusa="$(grep '^R|' <<<"$c" | cut -d'|' -f2- | sed 's/|/: /' | sort -u)"
   confirma="$(grep '^C|' <<<"$c" | cut -d'|' -f2- | sed 's/|/: /' | sort -u)"
   if [ -n "$recusa" ]; then

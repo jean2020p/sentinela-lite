@@ -278,7 +278,7 @@ def linha_conf(item, valor, quem, agora=None):
     fim = ""
     if item.get("expira"):
         fim = f" [expira {time.strftime('%d/%m/%Y %H:%M', time.localtime(item['expira']))} exp={int(item['expira'])}]"
-    quem = re.sub(r"[^A-Za-z0-9_.@ áéíóúâêôãõçÁÉÍÓÚÂÊÔÃÕÇ-]", "", quem or "")[:40] or "painel"
+    quem = re.sub(r"[^A-Za-z0-9_.@/ áéíóúâêôãõçÁÉÍÓÚÂÊÔÃÕÇ-]", "", quem or "")[:40] or "painel"
     return f"{item['ip']:<22} {valor};   # {time.strftime('%d/%m/%Y %H:%M', time.localtime(agora))} {quem}: {limpar_motivo(item.get('motivo')) or 'sem motivo'}{fim}"
 
 

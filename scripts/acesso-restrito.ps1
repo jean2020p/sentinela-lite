@@ -92,6 +92,8 @@ function Get-SemIp([string]$arq, [string]$ip) {
 }
 function Get-Limpo([string]$t) { $t = ($t -replace '[\x00-\x1F;{}]', ''); if ($t.Length -gt 120) { $t = $t.Substring(0, 120) }; return $t }
 $quem = $env:USERNAME
+# pelo painel administrativo: quem entrou no painel
+if ($env:AR_QUEM -cmatch '^painel/[A-Za-z0-9_.@-]{1,30}$') { $quem = $env:AR_QUEM }
 
 function Invoke-Aplicar([string]$acao, [string]$ip, [string[]]$zonas, [string[]]$bloq, [string]$motivo) {
     $h = Join-Path $L ('historico\' + (Get-Date -Format 'yyyyMMdd-HHmmss') + "-$acao")

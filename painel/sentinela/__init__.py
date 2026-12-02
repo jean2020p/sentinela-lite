@@ -9,6 +9,12 @@ Módulos:
   auditoria   registro só de inserção, encadeado por hash
   contas      administrador único (master), login, esperas por login + IP, sessões
   web         servidor HTTP (atrás do nginx), páginas, CSRF, CSP
+  telas       telas administrativas: visão geral, consultar IP, exceções, bloqueios, agentes,
+              registros, sistemas, diagnóstico
+  servidor    leitura das listas da proxy (zonas, bloqueios, agentes, eventos)
+  executor    ações pela ferramenta acesso-restrito (lista fechada); PAINEL_EXECUTOR=simulado
+              para demonstração/desenvolvimento, sem nginx
+  listas      importar/exportar listas (JSON, CSV, texto)
   cli         comandos do servidor: criar-admin, redefinir-senha, redefinir-2fa...
 """
 VERSAO_ESQUEMA = 1

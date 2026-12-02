@@ -38,6 +38,8 @@ fi
 L="$CONF_DIR/listas"; ZON="$L/zonas.conf"; BLQ="$L/bloqueados.conf"; LOG="$L/alteracoes.log"
 DIN="$L/zonas-dinamicas.conf"; AGT="$L/agentes.conf"; EST="$L/agentes-estado.json"
 QUEM="${SUDO_USER:-$(id -un)}"
+# pelo painel administrativo: quem entrou no painel (o sudoers repassa só AR_QUEM e AR_IP_ADMIN)
+[[ "${AR_QUEM:-}" =~ ^painel/[A-Za-z0-9_.@-]{1,30}$ ]] && QUEM="$AR_QUEM"
 
 erro() { echo "ERRO: $*" >&2; return 1; }
 [ "$(id -u)" = 0 ] || { echo "Execute como root: sudo acesso-restrito"; exit 1; }

@@ -8,3 +8,14 @@ document.addEventListener("submit", function (ev) {
   var b = f.querySelector('button[type="submit"]');
   if (b) { setTimeout(function () { b.disabled = true; }, 0); }   // evita clique duplo
 });
+document.addEventListener("click", function (ev) {
+  var b = ev.target.closest ? ev.target.closest("[data-copiar]") : null;
+  if (!b) { return; }
+  var alvo = document.getElementById(b.getAttribute("data-copiar"));
+  if (!alvo || !navigator.clipboard) { return; }
+  navigator.clipboard.writeText(alvo.textContent).then(function () {
+    var t = b.lastChild.textContent;
+    b.lastChild.textContent = "Copiado";
+    setTimeout(function () { b.lastChild.textContent = t; }, 1600);
+  });
+});

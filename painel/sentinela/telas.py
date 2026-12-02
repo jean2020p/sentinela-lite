@@ -1,0 +1,579 @@
+"""Telas administrativas: visão geral, consultar IP, exceções (zonas), bloqueios, agentes,
+registros, sistemas e diagnóstico. Leitura pelo Servidor (servidor.py); alterações SÓ
+pelo executor (lista fechada, executor.py), sempre com auditoria."""
+import os
+import re
+import time
+import urllib.parse
+
+from . import auditoria, executor, servidor
+from .paginas import (abas, campo, cartao, copiavel, e, escolha, form, icone, layout, numero, oculto, selo, tabela, url)
+
+SIT_TIPO = {"Conectado": "ok", "Atrasado": "aviso", "Sem sinal": "neutro", "Nunca conectou": "info", "Problema": "perigo"}
+CAT_TIPO = {"AUTENTICADO": "ok", "TESTE": "info", "DESCONHECIDO": "perigo", "FALHA": "perigo", "REPETIDO": "perigo",
+            "ALERTA": "aviso", "IP_DIVERGENTE": "aviso", "FORA_DA_JANELA": "aviso"}
+ACAO_ROTULO = {"liberar": "Exceção criada", "bloquear": "Bloqueio", "remover": "Removido", "desbloquear": "Desbloqueio",
+               "expirou": "Bloqueio venceu", "agente-novo": "Agente criado", "agente-revogado": "Agente revogado",
+               "falso-positivo-removido": "Falso positivo removido"}
+
+
+def _q(h):
+    return dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(h.path).query))
+
+
+def _u(h):
+    return h.painel.banco.um("SELECT * FROM usuarios WHERE id = ?", h.sessao["usuario_id"])
+
+
+def _srv(h):
+    return h.painel.servidor
+
+
+def _pagina(h, titulo, corpo, ativo, subtitulo="", acoes="", cod=200, aviso="", erro=""):
+    fa, fe = h.pegar_aviso()
+    h.html(layout(titulo, corpo, _u(h), h.sessao["csrf"], aviso=aviso or fa, erro=erro or fe, ativo=ativo,
+                  subtitulo=subtitulo, acoes=acoes, volta=h.path), cod)
+
+
+def _nao_instalado(h):
+    if _srv(h).instalado():
+        return ""
+    return (f'<div class="msg msg-erro">{icone("alerta")}<p>As listas da proxy não foram encontradas em '
+            f'<code>{e(_srv(h).conf)}</code>. A proxy está instalada nesta máquina? '
+            f'(variável PAINEL_CONF_DIR do painel)</p></div>')
+
+
+def _executar(h, acao, p, alvo=""):
+    """Roda uma ação da lista fechada; registra na auditoria. Devolve o Resultado (ou None se inválida)."""
+    u = _u(h)
+    quem = u["login"] if u["login_tipo"] == "nome" else "admin"
+    try:
+        r = h.painel.executor.executar(acao, p, quem=quem, ip_admin=h.ip)
+    except executor.ErroAcao as x:
+        h.audit(acao, "recusado", alvo, {"motivo": str(x)})
+        h.avisar(erro=str(x))
+        return None
+    h.audit(acao, "ok" if r.ok else ("confirmar" if r.pede_confirmacao else "erro"), alvo,
+            {"saida": r.mensagem()[:300], "codigo": r.rc})
+    return r
+
+
+def _resultado(h, r, destino, sucesso=""):
+    if r is not None:
+        if r.ok:
+            h.avisar(aviso=sucesso or r.mensagem())
+        else:
+            h.avisar(erro=r.saida.replace("ERRO: ", "") or r.mensagem())
+    h.ir(destino)
+
+
+def _ip_f(h):
+    """O IP do formulário já normalizado (como a ferramenta grava)."""
+    try:
+        return executor.montar("remover", {"ip": h.f.get("ip", "")})[1]
+    except executor.ErroAcao:
+        return h.f.get("ip", "").strip()
+
+
+def _quando(b):
+    return f'{e(b.get("quando") or "-")}'
+
+
+def _validade(b, agora):
+    if not b["expira"]:
+        return selo("Permanente", "neutro")
+    if b["expira"] <= agora:
+        return selo("Vencido (sai em 1 min)", "aviso")
+    resta = b["expira"] - agora
+    txt = f"até {time.strftime('%d/%m %H:%M', time.localtime(b['expira']))}"
+    return selo(txt, "aviso" if resta < 3 * 3600 else "info") + f'<span class="sub">{e(_resta(resta))}</span>'
+
+
+def _resta(s):
+    s = int(s)
+    if s < 3600:
+        return f"faltam {max(1, s // 60)} min"
+    if s < 172800:
+        return f"faltam {s // 3600} h"
+    return f"faltam {s // 86400} dias"
+
+
+def _quem_selo(q):
+    if servidor.eh_automatico(q):
+        return selo("Automático", "aviso")
+    if (q or "").startswith("painel/"):
+        return f'{e(q[7:])}<span class="sub">pelo painel</span>'
+    return e(q or "-")
+
+
+# ======================================================================== visão geral
+def visao_geral(h):
+    s, b = _srv(h), h.painel.banco
+    u = _u(h)
+    agora = time.time()
+    res = s.resumo()
+    sit = res["situacoes"]
+    con = sit.get("Conectado", 0)
+    prob = sit.get("Problema", 0)
+    nums = (numero(res["zonas"], "Exceções", f'{res["nomes_zonas"]} zona(s)', "", "/excecoes", "escudo")
+            + numero(res["bloqueios"], "Bloqueios", f'{res["auto"]} automático(s)', "t-perigo" if res["bloqueios"] else "", "/bloqueios", "bloqueio")
+            + numero(f'{con}/{res["agentes"]}', "Agentes conectados",
+                     f'{prob} com problema' if prob else "sinal nos últimos 10 min",
+                     "t-perigo" if prob else ("t-ok" if res["agentes"] and con == res["agentes"] else "t-aviso" if res["agentes"] else ""),
+                     "/agentes", "agente")
+            + numero(res["sistemas"], "Sistemas protegidos", "atrás da proxy", "", "/sistemas", "sistema"))
+
+    itens = []
+    if not s.instalado():
+        itens.append(("perigo", f"As listas da proxy não foram encontradas em <code>{e(s.conf)}</code>."))
+    for a in s.agentes():
+        if a["situacao"] == "Problema":
+            itens.append(("perigo", f'Agente <strong>{e(a["unidade"])}</strong> com problema: {e(a["problema"])}. '
+                                    f'<a href="/agentes">Ver agentes</a>'))
+        elif a["situacao"] in ("Atrasado", "Sem sinal"):
+            itens.append(("aviso", f'Agente <strong>{e(a["unidade"])}</strong> {e(a["situacao"].lower())} '
+                                   f'(último sinal {e(a["ha"])}). <a href="/agentes">Ver agentes</a>'))
+        elif a["situacao"] == "Nunca conectou":
+            itens.append(("aviso", f'Agente <strong>{e(a["unidade"])}</strong> ainda não conectou. Foi instalado na UBS?'))
+    for c in s.suspeitos(24, agora)[:5]:
+        if not c["bloqueado"] and c["n"] >= 5:
+            itens.append(("perigo", f'<span class="ip">{e(c["ip"])}</span> errou a rota dos agentes {c["n"]} vez(es) em 24 h. '
+                                    f'<a href="{e(url("/bloqueios", ip=c["ip"], motivo="sinais errados na rota dos agentes"))}">Bloquear</a>'))
+    for bl in s.bloqueios(agora):
+        if bl["expira"] and 0 < bl["expira"] - agora < 86400:
+            itens.append(("ok", f'Bloqueio de <span class="ip">{e(bl["ip"])}</span> vence em '
+                                f'{e(time.strftime("%d/%m %H:%M", time.localtime(bl["expira"])))}.'))
+    if not u["totp_segredo_cifrado"]:
+        itens.append(("aviso", 'A verificação em dois fatores está <strong>desligada</strong>. '
+                               '<a href="/conta">Ligar em Minha conta</a> (obrigatória para entrar de fora da rede interna).'))
+    ok_aud, msg_aud = auditoria.conferir(b)
+    if not ok_aud:
+        itens.append(("perigo", e(msg_aud)))
+    if not itens:
+        itens.append(("ok", "Tudo em ordem: nenhum agente com problema e nenhum robô sem bloqueio."))
+    ic = {"perigo": "alerta", "aviso": "alerta", "ok": "ok"}
+    atencao = '<ul class="lista-atencao">' + "".join(
+        f'<li class="t-{t}">{icone(ic[t])}<p>{txt}</p></li>' for t, txt in itens[:12]) + "</ul>"
+
+    alt = s.alteracoes(8)
+    linhas = [f'<tr><td>{e(a["quando"][:16])}</td><td>{_quem_selo(a["quem"])}</td>'
+              f'<td>{e(ACAO_ROTULO.get(a["acao"], a["acao"]))}</td><td class="mono">{e(a["ip"])}</td></tr>' for a in alt]
+    ult = b.todos("SELECT ip, quando, ok, motivo FROM tentativas_login ORDER BY quando DESC LIMIT 6")
+    tent = [f'<tr><td>{e(time.strftime("%d/%m %H:%M", time.localtime(r["quando"])))}</td><td class="mono">{e(r["ip"])}</td>'
+            f'<td>{selo("entrou", "ok") if r["ok"] else selo("recusado", "perigo")}'
+            f'{"" if r["ok"] else "<span class=sub>" + e(r["motivo"] or "") + "</span>"}</td></tr>' for r in ult]
+    consulta = ('<form method="get" action="/consultar" class="filtro">'
+                + campo("ip", "Consultar um IP", extra='required placeholder="ex.: 200.10.20.30"')
+                + f'<button type="submit">{icone("busca")}Consultar</button></form>')
+    corpo = (_nao_instalado(h) + f'<div class="numeros">{nums}</div>'
+             + '<div class="grade-2"><div>'
+             + cartao("Precisa de atenção", atencao)
+             + cartao("Últimas alterações", tabela(["Quando", "Quem", "O quê", "IP / unidade"], linhas, "Nenhuma alteração registrada."),
+                      acoes='<a class="botao discreto" href="/registros">Ver todos</a>')
+             + '</div><div>'
+             + cartao("Consulta rápida", consulta, descricao="Bloqueado? Em qual zona? Acessa quais sistemas?")
+             + cartao("Acessos ao painel", tabela(["Quando", "IP", "Resultado"], tent, "Nenhum acesso ainda."),
+                      acoes='<a class="botao discreto" href="/auditoria">Auditoria</a>')
+             + '</div></div>')
+    _pagina(h, "Visão geral", corpo, "/", subtitulo="Situação da proxy, dos agentes e dos bloqueios")
+
+
+# ======================================================================== consultar
+def consultar(h):
+    ip = _q(h).get("ip", "").strip()[:60]
+    corpo = cartao("", '<form method="get" action="/consultar" class="filtro">'
+                       + campo("ip", "Endereço IP", valor=ip, extra='required autofocus placeholder="ex.: 200.10.20.30"')
+                       + f'<button type="submit">{icone("busca")}Consultar</button></form>'
+                       f'<p class="miudo">Mostra se o IP está bloqueado, em qual zona (exceção) está, se é da rede interna '
+                       f'e quais sistemas ele consegue acessar.</p>')
+    erro = ""
+    if ip:
+        try:
+            r = _srv(h).consultar(ip)
+        except ValueError:
+            erro = f"'{ip}' não é um endereço IP válido (consulte um IP, sem /faixa)."
+        else:
+            cs = h.sessao["csrf"]
+            sel = []
+            sel.append(selo(f'Bloqueado ({r["bloqueio"]["ip"]})', "perigo") if r["bloqueio"] else selo("Não bloqueado", "ok"))
+            sel.append(selo(f'Zona {r["zona"]}', "info") if r["zona"] else selo("Sem zona", "neutro"))
+            if r["interna"]:
+                sel.append(selo(f'Rede interna ({r["interna"]})', "ok"))
+            if r["falso_positivo"]:
+                sel.append(selo("Falso positivo (o automático ignora)", "neutro"))
+            acoes = []
+            if r["bloqueio"]:
+                bl = r["bloqueio"]
+                acoes.append(form("/bloqueios/desbloquear", cs, oculto("ip", bl["ip"]), "Desbloquear", "",
+                                  f'Desbloquear {bl["ip"]}?', "secundario"))
+                if bl["automatico"]:
+                    acoes.append(form("/bloqueios/desbloquear", cs, oculto("ip", bl["ip"]) + oculto("falso_positivo", "1"),
+                                      "Foi engano", "", f'Desbloquear {bl["ip"]} e marcar como falso positivo?', "secundario"))
+            else:
+                acoes.append(f'<a class="botao perigo" href="{e(url("/bloqueios", ip=r["ip"]))}">{icone("bloqueio")}Bloquear</a>')
+            if not r["zona"]:
+                acoes.append(f'<a class="botao secundario" href="{e(url("/excecoes", ip=r["ip"]))}">{icone("escudo")}Liberar numa zona</a>')
+            linhas = [f'<tr><td><strong>{e(a["sistema"])}</strong><span class="sub">{e(a["dominio"])}</span></td>'
+                      f'<td>{selo("Permitido", "ok") if a["ok"] else selo("Negado", "perigo")}</td><td>{e(a["por"])}</td></tr>'
+                      for a in r["acessos"]]
+            det = ""
+            if r["bloqueio"]:
+                bl = r["bloqueio"]
+                det = (f'<p class="miudo">Bloqueado em {e(bl["quando"] or "-")} por {e(bl["quem"] or "-")}: '
+                       f'{e(bl["motivo"] or "sem motivo")}</p>')
+            corpo += cartao("Resultado",
+                            f'<div class="resultado-ip"><span class="ip">{e(r["ip"])}</span><div class="selos">{"".join(sel)}</div></div>'
+                            f'{det}<div class="acoes-linha">{"".join(acoes)}</div><hr>'
+                            + tabela(["Sistema", "Acesso", "Por quê"], linhas, "Nenhum sistema configurado."))
+    _pagina(h, "Consultar IP", corpo, "/consultar", erro=erro, subtitulo="Descubra o que a proxy faz com um endereço")
+
+
+# ======================================================================== exceções
+def excecoes(h):
+    s, cs = _srv(h), h.sessao["csrf"]
+    q = _q(h)
+    zonas = s.zonas()
+    nomes = s.nomes_zonas()
+    lista = "".join(f'<option value="{e(n)}">' for n in nomes)
+    nova = form("/excecoes/liberar", cs,
+                '<div class="linha-form">'
+                + campo("ip", "IP ou faixa", valor=q.get("ip", ""), extra="required maxlength=49 placeholder=\"200.10.20.30 ou 200.10.20.0/24\"")
+                + campo("zona", "Zona", valor=q.get("zona", ""), extra="required maxlength=31 list=zonas-existentes placeholder=\"UBS_CENTRO\" autocapitalize=characters",
+                        ajuda="Letras, números e _. Use uma existente ou crie outra.")
+                + campo("comentario", "Comentário", extra="maxlength=120 placeholder=\"ex.: UBS Centro, link da operadora X\"")
+                + f'</div><datalist id="zonas-existentes">{lista}</datalist>',
+                "Liberar na zona")
+    por_zona = {}
+    for z in zonas:
+        por_zona.setdefault(z["zona"], []).append(z)
+    blocos = ""
+    for nome in sorted(por_zona):
+        linhas = [f'<tr><td class="mono">{e(z["ip"])}</td><td class="data">{e(z["quando"] or "-")}</td><td>{_quem_selo(z["quem"])}</td>'
+                  f'<td>{e(z["motivo"] or "-")}</td><td class="acoes">'
+                  + form("/excecoes/remover", cs, oculto("ip", z["ip"]), "Remover", "", f'Remover {z["ip"]} da zona {nome}? '
+                         'Ele deixa de acessar os sistemas que exigem essa zona.', "perigo-leve") + "</td></tr>"
+                  for z in por_zona[nome]]
+        blocos += (f'<h3 class="zona-nome">{selo(nome, "info")} <span class="miudo">{len(por_zona[nome])} endereço(s)</span></h3>'
+                   + tabela(["IP / faixa", "Desde", "Por", "Comentário", ""], linhas))
+    if not blocos:
+        blocos = tabela([], [], "Nenhuma exceção cadastrada.")
+    din = s.dinamicas()
+    ldin = [f'<tr><td>{selo(d["zona"], "info")}</td><td class="mono">{e(d["ip"])}</td></tr>' for d in din]
+    interna = [f'<tr><td class="mono">{e(r)}</td></tr>' for r in s.rede_interna()]
+    sist = ", ".join(f'{x["nome"]} ({x["zonas"]})' for x in s.sistemas()) or "nenhum"
+    corpo = (_nao_instalado(h)
+             + cartao("Nova exceção", nova, descricao="Coloca um IP (ou faixa) numa zona. Os sistemas que aceitam essa zona "
+                                                      f"passam a responder para ele. Sistemas e zonas aceitas: {e(sist)}.")
+             + cartao("Exceções cadastradas", blocos)
+             + '<div class="grade">'
+             + cartao("Zonas dos agentes", tabela(["Unidade", "IP atual"], ldin, "Nenhum agente conectado agora."),
+                      descricao="Mantidas sozinhas pelos agentes das UBS. Para mudar, use a tela Agentes.")
+             + cartao("Rede interna e gestão", tabela(["Faixa"], interna, "Nenhuma faixa configurada."),
+                      descricao="IPS_LIBERADOS e IPS_GESTAO do .env: acessam todos os sistemas.")
+             + '</div>')
+    _pagina(h, "Exceções", corpo, "/excecoes", subtitulo="IPs liberados por zona (UBS, secretarias, parceiros)")
+
+
+def excecoes_liberar(h):
+    r = _executar(h, "liberar", h.f, h.f.get("ip", ""))
+    _resultado(h, r, "/excecoes", f'{_ip_f(h)} liberado na zona {h.f.get("zona", "").strip().upper()}. O nginx já foi recarregado.')
+
+
+def excecoes_remover(h):
+    r = _executar(h, "remover", h.f, h.f.get("ip", ""))
+    _resultado(h, r, "/excecoes", f"{_ip_f(h)} removido. O nginx já foi recarregado.")
+
+
+# ======================================================================== bloqueios
+def bloqueios(h, confirmar=None):
+    s, cs, q = _srv(h), h.sessao["csrf"], _q(h)
+    agora = time.time()
+    filtro = q.get("filtro", "")
+    todos = s.bloqueios(agora)
+    vis = [b for b in todos if not filtro or (filtro == "auto") == b["automatico"]]
+    pre = confirmar or {}
+    validades = [(k, v) for k, v in executor.VALIDADES.items()]
+    novo = form("/bloqueios/bloquear", cs,
+                '<div class="linha-form">'
+                + campo("ip", "IP ou faixa", valor=pre.get("ip", q.get("ip", "")), extra="required maxlength=49 placeholder=\"ex.: 45.155.205.0/24\"")
+                + campo("motivo", "Motivo", valor=pre.get("motivo", q.get("motivo", "")), extra="maxlength=120 placeholder=\"ex.: varredura no /reset\"")
+                + escolha("validade", "Validade", validades, pre.get("validade", q.get("validade", "")))
+                + "</div>", "Bloquear", botao_classe="perigo")
+    aviso_conf = ""
+    if confirmar:
+        itens = "".join(f"<li>{e(i)}</li>" for i in confirmar["itens"]) or f"<li>{e(confirmar['saida'])}</li>"
+        aviso_conf = cartao("Confirme o bloqueio",
+                            f'<div class="msg msg-aviso">{icone("alerta")}<p><strong>{e(confirmar["ip"])}</strong> atinge endereços '
+                            f'que hoje têm acesso liberado:</p></div><ul>{itens}</ul>'
+                            '<p class="miudo">Bloquear mesmo assim corta o acesso deles a todos os sistemas.</p>'
+                            + form("/bloqueios/bloquear", cs, oculto("ip", confirmar["ip"]) + oculto("motivo", confirmar["motivo"])
+                                   + oculto("validade", confirmar["validade"]) + oculto("confirmar", "1"),
+                                   "Bloquear mesmo assim", botao_classe="perigo")
+                            + ' <a class="botao secundario" href="/bloqueios">Cancelar</a>', classe="destaque")
+    linhas = []
+    for b in vis:
+        acoes = form("/bloqueios/desbloquear", cs, oculto("ip", b["ip"]), "Desbloquear", "",
+                     f'Desbloquear {b["ip"]}? Ele volta a acessar como antes.', "discreto")
+        acoes += form("/bloqueios/desbloquear", cs, oculto("ip", b["ip"]) + oculto("falso_positivo", "1"), "Foi engano", "",
+                      f'Desbloquear {b["ip"]} e marcar como falso positivo? O bloqueio automático não vai pegá-lo de novo.',
+                      "secundario")
+        linhas.append(f'<tr><td class="mono">{e(b["ip"])}</td>'
+                      f'<td>{selo("Automático", "aviso") if b["automatico"] else selo("Manual", "neutro")}</td>'
+                      f'<td class="data">{_quando(b)}<span class="sub">{"" if b["automatico"] else e(b["quem"] or "")}</span></td>'
+                      f'<td>{_validade(b, agora)}</td><td>{e(b["motivo"] or "-")}</td>'
+                      f'<td class="acoes"><div class="acoes-linha">{acoes}</div></td></tr>')
+    n_auto = sum(1 for b in todos if b["automatico"])
+    ab = abas([("", f"Todos ({len(todos)})", "/bloqueios"), ("auto", f"Automáticos ({n_auto})", "/bloqueios?filtro=auto"),
+               ("manual", f"Manuais ({len(todos) - n_auto})", "/bloqueios?filtro=manual")], filtro)
+    fps = s.falsos_positivos()
+    lfp = [f'<tr><td class="mono">{e(f["ip"])}</td><td>{e(f["quando"] or "-")}</td><td>{_quem_selo(f["quem"])}</td>'
+           f'<td>{e(f["motivo"] or "-")}</td><td class="acoes">'
+           + form("/bloqueios/falso-positivo-remover", cs, oculto("ip", f["ip"]), "Tirar da lista", "",
+                  f'Tirar {f["ip"]} da lista de falsos positivos? O bloqueio automático volta a valer para ele.', "perigo-leve")
+           + "</td></tr>" for f in fps]
+    sus = [c for c in s.suspeitos(24, agora) if not c["bloqueado"]][:10]
+    lsus = [f'<tr><td class="mono">{e(c["ip"])}</td><td>{c["n"]}</td><td>{e(time.strftime("%d/%m %H:%M", time.localtime(c["ultimo"])))}</td>'
+            f'<td class="acoes">'
+            + form("/bloqueios/bloquear", cs, oculto("ip", c["ip"]) + oculto("motivo", f'{c["n"]} sinais errados na rota dos agentes')
+                   + oculto("validade", "24h"), "Bloquear 24 h", "", f'Bloquear {c["ip"]} por 24 horas?', "perigo-leve")
+            + "</td></tr>" for c in sus]
+    corpo = (_nao_instalado(h) + aviso_conf
+             + cartao("Bloquear um IP", novo, descricao="O bloqueio vence a zona e a rede interna. A ferramenta recusa sozinha "
+                                                       "o seu próprio IP, o servidor e os sistemas protegidos.")
+             + cartao("Bloqueados", ab + tabela(["IP / faixa", "Origem", "Desde", "Validade", "Motivo", ""], linhas,
+                                                "Nenhum bloqueio" + (" neste filtro." if filtro else ".")),
+                      descricao="Bloqueio automático errado? Use <strong>Foi engano</strong>: desbloqueia e o automático não pega mais esse IP.")
+             + '<div class="grade">'
+             + cartao("Suspeitos sem bloqueio (24 h)", tabela(["IP", "Sinais errados", "Último", ""], lsus, "Nenhum suspeito solto."),
+                      descricao="IPs que erraram a rota dos agentes e ainda não foram bloqueados.")
+             + cartao("Falsos positivos", tabela(["IP", "Desde", "Por", "Era", ""], lfp, "Lista vazia."),
+                      descricao="O bloqueio automático nunca pega estes IPs (o manual continua valendo).")
+             + '</div>')
+    _pagina(h, "Bloqueios", corpo, "/bloqueios", subtitulo="Manuais e automáticos, com validade e reversão",
+            cod=409 if confirmar else 200)
+
+
+def bloqueios_bloquear(h):
+    r = _executar(h, "bloquear", h.f, h.f.get("ip", ""))
+    if r is not None and r.pede_confirmacao:
+        ip = h.f.get("ip", "").strip()
+        try:
+            ip = executor.montar("remover", {"ip": ip})[1]
+        except executor.ErroAcao:
+            pass
+        return bloqueios(h, {"ip": ip, "motivo": h.f.get("motivo", ""), "validade": h.f.get("validade", ""),
+                             "itens": r.itens, "saida": r.mensagem()})
+    v = executor.VALIDADES.get(h.f.get("validade", ""), "")
+    _resultado(h, r, "/bloqueios", f"{_ip_f(h)} bloqueado ({v}). O nginx já foi recarregado.")
+
+
+def bloqueios_desbloquear(h):
+    r = _executar(h, "desbloquear", h.f, h.f.get("ip", ""))
+    fp = " e marcado como falso positivo: o bloqueio automático não vai pegá-lo de novo" if h.f.get("falso_positivo") == "1" else ""
+    _resultado(h, r, "/bloqueios", f"{_ip_f(h)} desbloqueado{fp}.")
+
+
+def bloqueios_fp_remover(h):
+    r = _executar(h, "falso-positivo-remover", h.f, h.f.get("ip", ""))
+    _resultado(h, r, "/bloqueios", f"{_ip_f(h)} saiu da lista de falsos positivos; o bloqueio automático volta a valer para ele.")
+
+
+# ======================================================================== agentes
+def _endereco_agentes(s):
+    dom = next((x["dominio"] for x in s.sistemas() if x["dominio"] != "-"), "") or "<domínio-da-proxy>"
+    try:
+        env = open(os.path.join(s.conf, "redes-confiaveis.env"), encoding="utf-8").read()
+    except OSError:
+        env = ""
+    if re.search(r"(?m)^FIREWALL_PROXY_RESTRITA=1\s*$", env):
+        m = re.search(r"(?m)^PORTA_AGENTES=([0-9]{2,5})\s*$", env)
+        dom += ":" + (m.group(1) if m else "8443")
+    return "https://" + dom
+
+
+def agentes(h, criado=None):
+    s, cs = _srv(h), h.sessao["csrf"]
+    ags = s.agentes()
+    cont = {}
+    for a in ags:
+        cont[a["situacao"]] = cont.get(a["situacao"], 0) + 1
+    topo = ""
+    if criado:
+        un, tok = criado
+        srv = _endereco_agentes(s)
+        topo = cartao(f"Agente criado: {un}",
+                      f'<div class="token"><p><strong>Guarde o token agora.</strong> Ele só aparece esta vez; se perder, '
+                      f'revogue e crie outro.</p>{copiavel(tok, "tok")}</div>'
+                      f'<p><strong>Instalar na máquina da UBS</strong> (instaladores na página de versões do projeto):</p>'
+                      f'<p class="miudo">Windows</p>'
+                      + copiavel(f"sentinela-lite-agente_setup_v<versão>_Windows.exe /VERYSILENT /SERVIDOR={srv} /UNIDADE={un} /TOKEN={tok}", "cmd-win")
+                      + '<p class="miudo">Linux</p>'
+                      + copiavel(f"sudo ./instalar-agente.sh {srv} {un} {tok}", "cmd-lin")
+                      + f'<p class="miudo">Para o sistema aceitar a unidade: <code>&lt;SISTEMA&gt;_ZONAS=TODAS</code> (ou incluir '
+                        f'<code>{e(un)}</code>) no .env.</p>', classe="destaque")
+    nums = "".join(numero(cont.get(k, 0), k, "", "t-" + SIT_TIPO[k] if cont.get(k) else "", "",
+                          {"Conectado": "ok", "Atrasado": "relogio", "Problema": "alerta"}.get(k, "agente"))
+                   for k in ("Conectado", "Atrasado", "Problema", "Sem sinal", "Nunca conectou") if k in cont or k in ("Conectado", "Problema"))
+    novo = form("/agentes/novo", cs, '<div class="linha-form">'
+                + campo("unidade", "Nome da unidade", extra="required maxlength=31 placeholder=\"UBS_CENTRO\" autocapitalize=characters",
+                        ajuda="Letras maiúsculas, números e _; vira a zona dessa UBS.") + "</div>", "Criar agente e gerar token")
+    linhas = []
+    for a in ags:
+        maq = (f'{e(a["maquina"])}<span class="sub mono">{e(a["maquina_id"])}</span>' if a["maquina"] or a["maquina_id"] else "-")
+        sinal = (f'{e(time.strftime("%d/%m %H:%M", time.localtime(a["ultimo"])))}<span class="sub">{e(a["ha"])}</span>'
+                 if a["ultimo"] else '<span class="miudo">nunca</span>')
+        prob = f'<span class="sub">{e(a["problema"])}</span>' if a["problema"] else ""
+        acoes = ((form("/agentes/desvincular", cs, oculto("unidade", a["unidade"]), "Trocar de PC", "",
+                       f'Desvincular {a["unidade"]} da máquina atual? O próximo sinal válido vincula o computador novo.', "discreto")
+                  if a["maquina"] or a["maquina_id"] else "")
+                 + form("/agentes/revogar", cs, oculto("unidade", a["unidade"]), "Revogar", "",
+                        f'Revogar o agente {a["unidade"]}? O token deixa de valer e o IP da unidade sai da lista na hora.', "perigo-leve"))
+        linhas.append(f'<tr><td><strong>{e(a["unidade"])}</strong>'
+                      f'{"<span class=sub>criado em " + e(a["criado_em"]) + "</span>" if a["criado_em"] else ""}</td>'
+                      f'<td>{selo(a["situacao"], SIT_TIPO.get(a["situacao"], "neutro"))}{prob}</td><td>{sinal}</td>'
+                      f'<td class="mono">{e(a["ip"] or "-")}</td><td>{e(a["versao"] or "-")}</td><td>{maq}</td>'
+                      f'<td class="acoes"><div class="acoes-linha">{acoes}</div></td></tr>')
+    leg = ('<div class="legenda">'
+           f'<div>{selo("Conectado", "ok")} sinal nos últimos 10 min</div>'
+           f'<div>{selo("Atrasado", "aviso")} sem sinal recente; o IP continua liberado até {s.expira // 60} min</div>'
+           f'<div>{selo("Sem sinal", "neutro")} o IP já saiu da zona</div>'
+           f'<div>{selo("Nunca conectou", "info")} token criado, agente não instalado</div>'
+           f'<div>{selo("Problema", "perigo")} recusa recente: token errado, outra máquina, relógio</div></div>')
+    corpo = (_nao_instalado(h) + topo + f'<div class="numeros">{nums}</div>'
+             + cartao("Agentes das unidades", tabela(["Unidade", "Situação", "Último sinal", "IP atual", "Versão", "Máquina", ""],
+                                                    linhas, "Nenhum agente cadastrado."),
+                      acoes='<a class="botao discreto" href="/agentes">Atualizar</a>')
+             + '<div class="grade">'
+             + cartao("Novo agente", novo, descricao="Gera o token da unidade. O agente instalado na UBS manda o IP público "
+                                                     "dela a cada 5 min, e a proxy libera esse IP na zona da unidade.")
+             + cartao("Como ler a situação", leg)
+             + '</div>')
+    _pagina(h, "Agentes", corpo, "/agentes", subtitulo="Computadores das UBS que mantêm o IP da unidade liberado")
+
+
+def agentes_novo(h):
+    r = _executar(h, "agente-novo", h.f, h.f.get("unidade", ""))
+    if r is not None and r.ok and r.token:
+        return agentes(h, (h.f.get("unidade", "").strip().upper(), r.token))
+    _resultado(h, r, "/agentes")
+
+
+def agentes_revogar(h):
+    _resultado(h, _executar(h, "agente-revogar", h.f, h.f.get("unidade", "")), "/agentes")
+
+
+def agentes_desvincular(h):
+    _resultado(h, _executar(h, "agente-desvincular", h.f, h.f.get("unidade", "")), "/agentes")
+
+
+# ======================================================================== registros
+def registros(h):
+    s, q = _srv(h), _q(h)
+    aba = q.get("aba", "alteracoes")
+    ab = abas([("alteracoes", "Alterações nas listas", "/registros"), ("eventos", "Eventos dos agentes", "/registros?aba=eventos")], aba)
+    bloq = [b["ip"] for b in s.bloqueios()]
+    if aba == "eventos":
+        cat = q.get("cat", "") if q.get("cat", "") in servidor.CATEGORIAS else ""
+        ip = re.sub(r"[^0-9A-Fa-f:.]", "", q.get("ip", ""))[:45]
+        un = re.sub(r"[^A-Z0-9_]", "", q.get("unidade", "").upper())[:31]
+        evs = s.eventos(400, cat, ip, un)
+        filtro = ('<form method="get" action="/registros" class="filtro">' + oculto("aba", "eventos")
+                  + escolha("cat", "Categoria", [("", "todas")] + [(c, c) for c in servidor.CATEGORIAS], cat)
+                  + campo("ip", "IP contém", valor=ip) + campo("unidade", "Unidade", valor=un)
+                  + '<button type="submit" class="secundario">Filtrar</button></form>')
+        linhas = []
+        for v in evs:
+            acao = ""
+            if v["cat"] in servidor.SUSPEITAS and v["ip"] not in ("", "?") and not any(servidor.contem(r, v["ip"]) for r in bloq):
+                acao = (f'<a class="botao perigo-leve" href="{e(url("/bloqueios", ip=v["ip"], motivo="sinais errados na rota dos agentes"))}">'
+                        f'Bloquear</a>')
+            elif v["cat"] in servidor.SUSPEITAS:
+                acao = selo("bloqueado", "neutro") if v["ip"] not in ("", "?") else ""
+            rep = f' <span class="sub">repetido {v["repeticoes"]} vez(es)</span>' if v["repeticoes"] else ""
+            linhas.append(f'<tr><td class="data">{e(time.strftime("%d/%m/%Y %H:%M:%S", time.localtime(v["quando"])))}</td>'
+                          f'<td>{selo(v["cat"], CAT_TIPO.get(v["cat"], "neutro"))}</td><td class="mono">{e(v["ip"])}</td>'
+                          f'<td>{e(v["unidade"] or "-")}</td><td class="det">{e(v["det"])}{rep}</td>'
+                          f'<td class="acoes">{acao}</td></tr>')
+        corpo = cartao("", ab + filtro + tabela(["Quando", "Categoria", "IP", "Unidade", "Detalhe", ""], linhas,
+                                                "Nenhum evento com esses filtros."),
+                       descricao="")
+        corpo += cartao("", '<p class="miudo">DESCONHECIDO, FALHA e REPETIDO são típicos de robô e contam para o bloqueio '
+                            'automático. ALERTA, IP_DIVERGENTE e FORA_DA_JANELA vêm de um agente de verdade com problema '
+                            '(token em outra máquina, relógio errado) e não bloqueiam sozinhos.</p>')
+    else:
+        alts = s.alteracoes(400)
+        linhas = [f'<tr><td class="data">{e(a["quando"])}</td><td>{_quem_selo(a["quem"])}</td>'
+                  f'<td>{e(ACAO_ROTULO.get(a["acao"], a["acao"]))}</td><td class="mono">{e(a["ip"])}</td>'
+                  f'<td class="det">{e(a["motivo"])}</td></tr>' for a in alts]
+        corpo = cartao("", ab + tabela(["Quando", "Quem", "O quê", "IP / unidade", "Detalhe"], linhas,
+                                       "Nenhuma alteração registrada."))
+    _pagina(h, "Registros", _nao_instalado(h) + corpo, "/registros", subtitulo="Tudo o que mudou nas listas e tudo o que os agentes enviaram")
+
+
+# ======================================================================== sistemas
+def sistemas(h):
+    s = _srv(h)
+    linhas = []
+    for x in s.sistemas():
+        if x["zonas"] in ("", "livre"):
+            z = selo("Livre (qualquer IP não bloqueado)", "neutro")
+        elif x["zonas"] == "TODAS":
+            z = selo("Todas as zonas", "info")
+        else:
+            z = '<div class="selos">' + "".join(selo(n, "info") for n in x["zonas"].split(",")) + "</div>"
+        linhas.append(f'<tr><td><strong>{e(x["nome"])}</strong></td><td class="mono">{e(x["dominio"])}</td><td>{z}</td>'
+                      f'<td class="mono">{e(x["destino"])}</td></tr>')
+    corpo = (_nao_instalado(h)
+             + cartao("Sistemas atrás da proxy", tabela(["Sistema", "Domínio", "Quem acessa (além da rede interna)", "Destino interno"],
+                                                       linhas, "Nenhum sistema configurado."),
+                      descricao="As zonas aceitas por sistema vêm de &lt;SISTEMA&gt;_ZONAS no .env. "
+                                "A edição pelo painel chega numa próxima etapa (Configuração)."))
+    _pagina(h, "Sistemas", corpo, "/sistemas", subtitulo="O que a proxy protege e quem pode acessar")
+
+
+# ======================================================================== diagnóstico
+def diagnostico(h, saida=None, ok=True):
+    cs = h.sessao["csrf"]
+    ex = h.painel.executor
+    modo = "demonstração (arquivos de teste)" if ex.nome == "simulado" else f"ferramenta ({getattr(ex, 'caminho', '')})"
+    info = tabela(["Item", "Valor"], [
+        f'<tr><td>Pasta das listas</td><td class="mono">{e(_srv(h).conf)}</td></tr>',
+        f'<tr><td>Executor das ações</td><td>{e(modo)}</td></tr>',
+        f'<tr><td>Listas encontradas</td><td>{selo("sim", "ok") if _srv(h).instalado() else selo("não", "perigo")}</td></tr>'])
+    res = ""
+    if saida is not None:
+        res = cartao("Resultado", f'<pre class="saida">{e(saida)}</pre>',
+                     acoes=selo("sem erros" if ok else "com problemas", "ok" if ok else "perigo"))
+    corpo = (cartao("Rodar diagnóstico", '<p class="miudo">Confere se tudo o que foi instalado consegue rodar: nginx, listas, '
+                                         'ouvinte, firewall, certificados. Também roda sozinho todo dia.</p>'
+                    + form("/diagnostico", cs, "", "Rodar agora"))
+             + res + cartao("Este painel", info))
+    _pagina(h, "Diagnóstico", corpo, "/diagnostico", subtitulo="Saúde da instalação")
+
+
+def diagnostico_post(h):
+    r = _executar(h, "diagnostico", {})
+    if r is None:
+        return h.ir("/diagnostico")
+    diagnostico(h, r.saida, r.ok)
+
+
+ROTAS = {
+    ("GET", "/"): (visao_geral, "ok"),
+    ("GET", "/consultar"): (consultar, "ok"),
+    ("GET", "/excecoes"): (excecoes, "ok"),
+    ("POST", "/excecoes/liberar"): (excecoes_liberar, "ok"),
+    ("POST", "/excecoes/remover"): (excecoes_remover, "ok"),
+    ("GET", "/bloqueios"): (lambda h: bloqueios(h), "ok"),
+    ("POST", "/bloqueios/bloquear"): (bloqueios_bloquear, "ok"),
+    ("POST", "/bloqueios/desbloquear"): (bloqueios_desbloquear, "ok"),
+    ("POST", "/bloqueios/falso-positivo-remover"): (bloqueios_fp_remover, "ok"),
+    ("GET", "/agentes"): (lambda h: agentes(h), "ok"),
+    ("POST", "/agentes/novo"): (agentes_novo, "ok"),
+    ("POST", "/agentes/revogar"): (agentes_revogar, "ok"),
+    ("POST", "/agentes/desvincular"): (agentes_desvincular, "ok"),
+    ("GET", "/registros"): (registros, "ok"),
+    ("GET", "/sistemas"): (sistemas, "ok"),
+    ("GET", "/diagnostico"): (lambda h: diagnostico(h), "ok"),
+    ("POST", "/diagnostico"): (diagnostico_post, "ok"),
+}

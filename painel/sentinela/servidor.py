@@ -1,0 +1,287 @@
+"""Leitura do estado da proxy para o painel: zonas (exceções), bloqueios, falsos
+positivos, agentes, sistemas e registros. SÓ LÊ os arquivos que a ferramenta
+acesso-restrito e o ouvinte mantêm (mesmos formatos); toda alteração passa pelo
+executor (executor.py), que chama a própria ferramenta.
+
+Cada leitura tolera arquivo ausente ou ilegível (devolve vazio): o painel mostra o que
+der e o diagnóstico aponta o resto."""
+import ipaddress
+import json
+import os
+import re
+import time
+from collections import deque
+
+from . import listas
+
+RX_UN = re.compile(r"^\s*([A-Z][A-Z0-9_]{1,30})\s+[0-9a-f]{64}\b(?:.*#\s*criado em (.*?) por (.*))?")
+INTERVALO = 300            # o agente confirma a cada 5 min
+SUSPEITAS = ("DESCONHECIDO", "FALHA", "REPETIDO")
+PROBLEMAS = ("ALERTA", "FALHA", "IP_DIVERGENTE", "FORA_DA_JANELA")
+CATEGORIAS = ("AUTENTICADO", "TESTE", "DESCONHECIDO", "FALHA", "REPETIDO", "ALERTA", "IP_DIVERGENTE", "FORA_DA_JANELA")
+
+
+PASTA_WINDOWS = os.path.join(os.environ.get("ProgramFiles", "C:\\Program Files"), "nginx-acesso-restrito")
+
+
+def conf_dir_padrao():
+    """Mesma regra da ferramenta: Linux lê o CONF_DIR do estado da instalação."""
+    if os.name == "nt":
+        return os.path.join(PASTA_WINDOWS, "conf", "acesso-restrito")
+    est = os.path.join(os.environ.get("AR_BACKUPS", "/var/backups/acesso-restrito"), "estado.env")
+    try:
+        for linha in open(est, encoding="utf-8"):
+            if linha.startswith("CONF_DIR=") and linha.strip()[9:]:
+                return linha.strip()[9:]
+    except OSError:
+        pass
+    return "/etc/nginx/acesso-restrito"
+
+
+def _texto(arq):
+    try:
+        with open(arq, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def _json(arq):
+    try:
+        with open(arq, encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _cauda(arq, n):
+    try:
+        with open(arq, encoding="utf-8", errors="replace") as f:
+            return list(deque(f, n))
+    except OSError:
+        return []
+
+
+def eh_automatico(quem):
+    return (quem or "").strip().lower() in ("automático", "automatico")
+
+
+def contem(rede, ip):
+    try:
+        return ipaddress.ip_address(ip) in ipaddress.ip_network(rede, strict=False)
+    except ValueError:
+        return False
+
+
+def sobrepoe(a, b):
+    try:
+        x, y = ipaddress.ip_network(a, strict=False), ipaddress.ip_network(b, strict=False)
+    except ValueError:
+        return False
+    return x.version == y.version and (x.subnet_of(y) or y.subnet_of(x))
+
+
+def ha(s):
+    s = int(max(0, s))
+    if s < 60:
+        return f"há {s} s"
+    if s < 3600:
+        return f"há {s // 60} min"
+    if s < 172800:
+        return f"há {s // 3600} h {s % 3600 // 60:02d} min"
+    return f"há {s // 86400} dias"
+
+
+class Servidor:
+    def __init__(self, conf_dir, agente_expira=1800):
+        self.conf = conf_dir
+        self.l = os.path.join(conf_dir, "listas")
+        self.expira = agente_expira
+
+    def _l(self, nome):
+        return os.path.join(self.l, nome)
+
+    def instalado(self):
+        return os.path.isfile(self._l("zonas.conf")) and os.path.isfile(self._l("bloqueados.conf"))
+
+    # ---- listas --------------------------------------------------------------------
+    def zonas(self):
+        return [{"ip": i["ip"], "zona": i["valor"], "quando": i["quando"], "quem": i["quem"], "motivo": i["motivo"]}
+                for i in listas.ler_conf(_texto(self._l("zonas.conf")))]
+
+    def dinamicas(self):
+        return [{"ip": i["ip"], "zona": i["valor"]} for i in listas.ler_conf(_texto(self._l("zonas-dinamicas.conf")))]
+
+    def rede_interna(self):
+        return [i["ip"] for i in listas.ler_conf(_texto(os.path.join(self.conf, "ips-liberados.conf")))]
+
+    def bloqueios(self, agora=None):
+        agora = time.time() if agora is None else agora
+        saida = []
+        for i in listas.ler_conf(_texto(self._l("bloqueados.conf"))):
+            i["automatico"] = eh_automatico(i["quem"])
+            i["vencido"] = bool(i["expira"]) and i["expira"] <= agora
+            saida.append(i)
+        return saida
+
+    def falsos_positivos(self):
+        saida = []
+        for linha in _texto(self._l("autobloqueio-ignorar.conf")).splitlines():
+            m = re.match(r"^\s*([0-9A-Fa-f:./]{2,})\s*(?:#\s*(.*))?$", linha)
+            if not m:
+                continue
+            com = (m.group(2) or "").strip()
+            mc = listas.RX_CAB.match(com)
+            quando, quem = (mc.group(1), mc.group(2)) if mc else ("", "")
+            saida.append({"ip": m.group(1), "quando": quando, "quem": quem, "motivo": mc.group(3) if mc else com})
+        return saida
+
+    def nomes_zonas(self):
+        return sorted({z["zona"] for z in self.zonas()})
+
+    # ---- sistemas ------------------------------------------------------------------
+    def sistemas(self):
+        pasta = os.path.join(self.conf, "sistemas")
+        saida = []
+        try:
+            arqs = sorted(f for f in os.listdir(pasta) if f.endswith(".conf"))
+        except OSError:
+            arqs = []
+        for f in arqs:
+            t = _texto(os.path.join(pasta, f))
+            dom = re.search(r"server_name\s+([^_\s;][^\s;]*)", t)
+            z = re.search(r"(?m)^# ar-zonas: (\S+)", t)
+            up = re.search(r"proxy_pass\s+(https?://[^;\s]+)", t)
+            zonas = z.group(1) if z else "livre"
+            saida.append({"arquivo": f, "nome": f[:-5].upper(), "dominio": dom.group(1) if dom else "-",
+                          "zonas": zonas, "destino": up.group(1) if up else "-"})
+        return saida
+
+    # ---- agentes -------------------------------------------------------------------
+    def agentes(self, agora=None):
+        agora = time.time() if agora is None else agora
+        est, vin = _json(self._l("agentes-estado.json")), _json(self._l("agentes-maquinas.json"))
+        uns, criado = [], {}
+        for linha in _texto(self._l("agentes.conf")).splitlines():
+            m = RX_UN.match(linha)
+            if m:
+                uns.append(m.group(1))
+                criado[m.group(1)] = ((m.group(2) or "").strip(), (m.group(3) or "").strip())
+        for u in list(est) + list(vin):   # sem permissão de ler agentes.conf: mostra o que der
+            if u not in uns and re.fullmatch(r"[A-Z][A-Z0-9_]{1,30}", u):
+                uns.append(u)
+        ult_ok, ult_prob = {}, {}
+        for linha in _cauda(self._l("agentes-eventos.jsonl"), 20000):
+            try:
+                x = json.loads(linha)
+                u, q, c = x.get("unidade", ""), int(x.get("quando", 0)), x.get("cat", "")
+            except (ValueError, TypeError, AttributeError):
+                continue
+            if c == "AUTENTICADO":
+                ult_ok[u] = max(ult_ok.get(u, 0), q)
+            elif c in PROBLEMAS:
+                ult_prob[u] = (q, c, x.get("det", ""))
+        saida = []
+        for u in uns:
+            x = vin.get(u)
+            x = x if isinstance(x, dict) else ({"maquina": x} if x else None)
+            d = est.get(u) if isinstance(est.get(u), dict) else None
+            ultimo = (d or {}).get("ultimo") or ult_ok.get(u) or 0
+            if d:
+                sit = "Conectado" if agora - d.get("ultimo", 0) < 2 * INTERVALO else "Atrasado"
+            elif x:
+                sit = "Sem sinal"
+            else:
+                sit = "Nunca conectou"
+            p = ult_prob.get(u)
+            problema = ""
+            if p and p[0] > ultimo and agora - p[0] < 3600:
+                sit, problema = "Problema", f"{p[1]} {ha(agora - p[0])}: {p[2]}"
+            saida.append({
+                "unidade": u, "situacao": sit, "ultimo": ultimo, "ha": ha(agora - ultimo) if ultimo else "nunca",
+                "ip": (d or {}).get("ip", ""), "versao": (d or {}).get("versao") or ("1.1.0 ou anterior" if d else ""),
+                "maquina": (x or {}).get("nome", "") if x else "", "maquina_id": ((x or {}).get("maquina") or "")[:12],
+                "criado_em": criado.get(u, ("", ""))[0], "criado_por": criado.get(u, ("", ""))[1], "problema": problema,
+            })
+        return saida
+
+    # ---- registros -----------------------------------------------------------------
+    def alteracoes(self, n=500):
+        saida = []
+        for linha in reversed(_cauda(self._l("alteracoes.log"), n)):
+            p = linha.rstrip("\r\n").split("\t")
+            if len(p) >= 4:
+                saida.append({"quando": p[0], "quem": p[1], "acao": p[2], "ip": p[3], "motivo": p[4] if len(p) > 4 else ""})
+        return saida
+
+    def eventos(self, n=500, cat="", ip="", unidade="", so_suspeitos=False):
+        saida = []
+        for linha in reversed(_cauda(self._l("agentes-eventos.jsonl"), 20000)):
+            try:
+                x = json.loads(linha)
+                ev = {"quando": int(x.get("quando", 0)), "cat": str(x.get("cat", "")), "ip": str(x.get("ip", "")),
+                      "unidade": str(x.get("unidade", "")), "det": str(x.get("det", "")),
+                      "repeticoes": int(x.get("repeticoes", 0) or 0)}
+            except (ValueError, TypeError, AttributeError):
+                continue
+            if cat and ev["cat"] != cat or ip and ip not in ev["ip"] or unidade and ev["unidade"] != unidade:
+                continue
+            if so_suspeitos and ev["cat"] not in SUSPEITAS:
+                continue
+            saida.append(ev)
+            if len(saida) >= n:
+                break
+        return saida
+
+    def suspeitos(self, horas=24, agora=None):
+        """IPs com mais sinais errados na rota dos agentes nas últimas horas (candidatos a bloqueio)."""
+        agora = time.time() if agora is None else agora
+        cont = {}
+        for ev in self.eventos(20000, so_suspeitos=True):
+            if agora - ev["quando"] > horas * 3600:
+                break
+            c = cont.setdefault(ev["ip"], {"ip": ev["ip"], "n": 0, "ultimo": 0})
+            c["n"] += 1 + ev["repeticoes"]
+            c["ultimo"] = max(c["ultimo"], ev["quando"])
+        bloq = [b["ip"] for b in self.bloqueios(agora)]
+        for c in cont.values():
+            c["bloqueado"] = any(contem(r, c["ip"]) for r in bloq)
+        return sorted(cont.values(), key=lambda c: -c["n"])
+
+    # ---- consultar um IP -----------------------------------------------------------
+    def consultar(self, ip):
+        ip = ipaddress.ip_address(ip).compressed   # ValueError se inválido
+        bloq = next((b for b in self.bloqueios() if contem(b["ip"], ip)), None)
+        zona, melhor = "", -1
+        for z in self.zonas() + self.dinamicas():
+            if contem(z["ip"], ip):
+                n = ipaddress.ip_network(z["ip"], strict=False).prefixlen
+                if n > melhor:
+                    melhor, zona = n, z["zona"]
+        interna = next((r for r in self.rede_interna() if contem(r, ip)), "")
+        fp = next((f["ip"] for f in self.falsos_positivos() if sobrepoe(f["ip"], ip)), "")
+        acessos = []
+        for s in self.sistemas():
+            z = s["zonas"]
+            if bloq:
+                ok, por = False, "bloqueado"
+            elif z in ("", "livre"):
+                ok, por = True, "acesso livre"
+            elif interna:
+                ok, por = True, "rede interna"
+            elif zona and (z == "TODAS" or zona in z.split(",")):
+                ok, por = True, f"zona {zona}"
+            else:
+                ok, por = False, f"fora das zonas {z}"
+            acessos.append({"sistema": s["nome"], "dominio": s["dominio"], "ok": ok, "por": por})
+        return {"ip": ip, "bloqueio": bloq, "zona": zona, "interna": interna, "falso_positivo": fp, "acessos": acessos}
+
+    def resumo(self):
+        bl, ag = self.bloqueios(), self.agentes()
+        sit = {}
+        for a in ag:
+            sit[a["situacao"]] = sit.get(a["situacao"], 0) + 1
+        return {"zonas": len(self.zonas()), "nomes_zonas": len(self.nomes_zonas()), "bloqueios": len(bl),
+                "auto": sum(1 for b in bl if b["automatico"]), "agentes": len(ag), "situacoes": sit,
+                "sistemas": len(self.sistemas()), "falsos": len(self.falsos_positivos())}

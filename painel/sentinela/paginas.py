@@ -1,9 +1,14 @@
 """HTML do painel, montado no servidor com escape em TUDO o que vem de fora (uma função
-só: e()). Nenhum script inline, nenhum atributo de evento: a CSP do painel proíbe."""
+só: e()). Nenhum script inline, nenhum atributo de evento, nenhum style="": a CSP do
+painel proíbe. Componentes: layout (menu lateral), cartão, selo, tabela, número."""
 import html
 import time
+import urllib.parse
 
 from . import identidade
+
+DEMO = False          # PAINEL_EXECUTOR=simulado: faixa "demonstração" no topo
+TEMAS = ("auto", "claro", "escuro")
 
 
 def e(x):
@@ -14,77 +19,193 @@ def data(ts):
     return time.strftime("%d/%m/%Y %H:%M", time.localtime(ts)) if ts else "-"
 
 
-def form(acao, csrf, corpo, botao, classe="", confirmar=""):
+def url(caminho, **q):
+    q = {k: v for k, v in q.items() if v not in ("", None)}
+    return caminho + ("?" + urllib.parse.urlencode(q) if q else "")
+
+
+# ---- ícones (traço, 24x24, currentColor) -------------------------------------------------
+_IC = {
+    "inicio": '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M10 21v-6h4v6"/>',
+    "busca": '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+    "escudo": '<path d="M12 3 4 6v6c0 4.5 3.4 8.2 8 9 4.6-.8 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/>',
+    "bloqueio": '<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>',
+    "agente": '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+    "registro": '<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
+    "sistema": '<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01M7 17.5h.01"/>',
+    "diagnostico": '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
+    "auditoria": '<path d="M9 3h6l1 2h3v16H5V5h3z"/><path d="m9 13 2 2 4-4"/>',
+    "conta": '<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>',
+    "sair": '<path d="M15 4h4v16h-4"/><path d="M10 8l-4 4 4 4M6 12h10"/>',
+    "sol": '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+    "lua": '<path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/>',
+    "auto": '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M12 4v12"/><path d="M8 20h8"/>',
+    "mais": '<path d="M12 5v14M5 12h14"/>',
+    "alerta": '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/>',
+    "ok": '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
+    "copiar": '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
+    "relogio": '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+}
+
+
+def icone(nome, classe="ic"):
+    return (f'<svg class="{classe}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" '
+            f'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{_IC.get(nome, "")}</svg>')
+
+
+# ---- componentes ---------------------------------------------------------------------------
+def selo(texto, tipo="neutro"):
+    return f'<span class="selo selo-{e(tipo)}">{e(texto)}</span>'
+
+
+def cartao(titulo, corpo, acoes="", classe="", descricao=""):
+    cab = ""
+    if titulo or acoes:
+        d = f'<p class="cartao-desc">{descricao}</p>' if descricao else ""
+        cab = f'<div class="cartao-cab"><div><h2>{e(titulo)}</h2>{d}</div><div class="cartao-acoes">{acoes}</div></div>'
+    return f'<section class="cartao {e(classe)}">{cab}{corpo}</section>'
+
+
+def tabela(cabecalhos, linhas, vazio="Nada por aqui."):
+    if not linhas:
+        return f'<div class="vazio">{icone("ok")}<p>{e(vazio)}</p></div>'
+    th = "".join(f"<th>{e(c)}</th>" for c in cabecalhos)
+    return f'<div class="tabela"><table><thead><tr>{th}</tr></thead><tbody>{"".join(linhas)}</tbody></table></div>'
+
+
+def numero(valor, rotulo, detalhe="", tipo="", href="", ic="inicio"):
+    inner = (f'<span class="num-ic">{icone(ic)}</span><div><span class="num-rot">{e(rotulo)}</span>'
+             f'<strong class="num-val">{e(valor)}</strong><span class="num-det">{detalhe}</span></div>')
+    if href:
+        return f'<a class="numero {e(tipo)}" href="{e(href)}">{inner}</a>'
+    return f'<div class="numero {e(tipo)}">{inner}</div>'
+
+
+def oculto(nome, valor):
+    return f'<input type="hidden" name="{e(nome)}" value="{e(valor)}">'
+
+
+def form(acao, csrf, corpo, botao, classe="", confirmar="", botao_classe=""):
     conf = f' data-confirmar="{e(confirmar)}"' if confirmar else ""
+    bc = f' class="{e(botao_classe)}"' if botao_classe else ""
     return (f'<form method="post" action="{e(acao)}" class="{e(classe)}"{conf}>'
             f'<input type="hidden" name="csrf" value="{e(csrf)}">{corpo}'
-            f'<button type="submit">{e(botao)}</button></form>')
+            f'<button type="submit"{bc}>{e(botao)}</button></form>')
 
 
-def campo(nome, rotulo, tipo="text", valor="", extra="", ajuda=""):
+def campo(nome, rotulo, tipo="text", valor="", extra="", ajuda="", classe=""):
     aj = f'<small>{e(ajuda)}</small>' if ajuda else ""
-    return (f'<label>{e(rotulo)}<input type="{e(tipo)}" name="{e(nome)}" value="{e(valor)}" {extra}>{aj}</label>')
+    c = f' class="{e(classe)}"' if classe else ""
+    return (f'<label{c}><span>{e(rotulo)}</span><input type="{e(tipo)}" name="{e(nome)}" value="{e(valor)}" {extra}>{aj}</label>')
 
 
-def layout(titulo, corpo, usuario=None, csrf="", aviso="", erro="", ativo=""):
-    nav = ""
+def escolha(nome, rotulo, opcoes, atual="", ajuda="", classe=""):
+    ops = "".join(f'<option value="{e(v)}"{" selected" if v == atual else ""}>{e(t)}</option>' for v, t in opcoes)
+    aj = f'<small>{e(ajuda)}</small>' if ajuda else ""
+    c = f' class="{e(classe)}"' if classe else ""
+    return f'<label{c}><span>{e(rotulo)}</span><select name="{e(nome)}">{ops}</select>{aj}</label>'
+
+
+def abas(itens, atual):
+    return '<nav class="abas">' + "".join(
+        f'<a href="{e(h)}"{" aria-current=page" if k == atual else ""}>{e(t)}</a>' for k, t, h in itens) + "</nav>"
+
+
+def copiavel(texto, ident):
+    return (f'<div class="copiavel"><code id="{e(ident)}">{e(texto)}</code>'
+            f'<button type="button" class="discreto" data-copiar="{e(ident)}">{icone("copiar")}Copiar</button></div>')
+
+
+# ---- layout --------------------------------------------------------------------------------
+MENU = [
+    ("", [("/", "Visão geral", "inicio")]),
+    ("Acesso", [("/consultar", "Consultar IP", "busca"), ("/excecoes", "Exceções", "escudo"),
+                ("/bloqueios", "Bloqueios", "bloqueio")]),
+    ("Unidades", [("/agentes", "Agentes", "agente")]),
+    ("Monitoramento", [("/registros", "Registros", "registro"), ("/sistemas", "Sistemas", "sistema"),
+                       ("/diagnostico", "Diagnóstico", "diagnostico")]),
+    ("Administração", [("/auditoria", "Auditoria", "auditoria"), ("/conta", "Minha conta", "conta")]),
+]
+
+
+def _seletor_tema(volta):
+    v = urllib.parse.quote(volta or "/", safe="")
+    ops = [("claro", "Claro", "sol"), ("escuro", "Escuro", "lua"), ("auto", "Automático (do sistema)", "auto")]
+    return ('<div class="tema" role="group" aria-label="Tema">' + "".join(
+        f'<a href="/tema?v={k}&amp;volta={v}" data-tema-op="{k}" title="{e(t)}" aria-label="Tema {e(t)}">{icone(i)}</a>'
+        for k, t, i in ops) + "</div>")
+
+
+def layout(titulo, corpo, usuario=None, csrf="", aviso="", erro="", ativo="", subtitulo="", acoes="", volta=""):
+    lateral = ""
     if usuario:
-        itens = [("/", "Início"), ("/auditoria", "Auditoria"), ("/conta", "Minha conta")]
-        atual = ' aria-current="page"'
-        links = "".join(f'<a href="{h}"{atual if h == ativo else ""}>{e(t)}</a>' for h, t in itens)
+        grupos = []
+        for g, itens in MENU:
+            links = "".join(f'<a href="{h}"{" aria-current=page" if h == ativo else ""}>{icone(i)}<span>{e(t)}</span></a>'
+                            for h, t, i in itens)
+            grupos.append((f'<p class="menu-grupo">{e(g)}</p>' if g else "") + links)
         quem = identidade.mascarar(usuario["login_tipo"], usuario["login"]) if usuario["login_tipo"] != "nome" else usuario["login"]
-        nav = (f'<nav>{links}</nav><div class="quem"><span>{e(quem)}</span>'
-               f'{form("/sair", csrf, "", "Sair", "sair")}</div>')
+        lateral = (f'<aside class="lateral"><a class="marca" href="/">{icone("escudo", "marca-ic")}<span>Sentinela <em>Lite</em></span></a>'
+                   f'<nav class="menu" aria-label="Menu principal">{"".join(grupos)}</nav>'
+                   f'<div class="lateral-pe"><div class="quem">{icone("conta")}<span>{e(quem)}</span></div>'
+                   f'{form("/sair", csrf, "", "Sair", "sair", botao_classe="discreto")}</div></aside>')
     msg = ""
     if aviso:
-        msg += f'<p class="aviso" role="status">{e(aviso)}</p>'
+        msg += f'<div class="msg msg-ok" role="status">{icone("ok")}<p>{e(aviso)}</p></div>'
     if erro:
-        msg += f'<p class="erro" role="alert">{e(erro)}</p>'
+        msg += f'<div class="msg msg-erro" role="alert">{icone("alerta")}<p>{e(erro)}</p></div>'
+    demo = ('<div class="demo">Modo de demonstração: as ações alteram só arquivos de teste, '
+            'nenhum nginx é recarregado.</div>') if DEMO else ""
+    sub = f'<p class="subtitulo">{subtitulo}</p>' if subtitulo else ""
+    cab = (f'<div class="topo"><div><h1>{e(titulo)}</h1>{sub}</div>'
+           f'<div class="topo-acoes">{acoes}{_seletor_tema(volta)}</div></div>')
+    classe = "app" if usuario else "app solo"
+    marca_solo = "" if usuario else f'<a class="marca marca-solo" href="/">{icone("escudo", "marca-ic")}<span>Sentinela <em>Lite</em></span></a>'
     return f"""<!doctype html>
-<html lang="pt-BR"><head><meta charset="utf-8">
+<html lang="pt-BR" data-tema="auto"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="same-origin">
-<title>{e(titulo)} - Sentinela Lite</title>
+<meta name="color-scheme" content="light dark">
+<title>{e(titulo)} · Sentinela Lite</title>
 <link rel="stylesheet" href="/estatico/painel.css">
 <script src="/estatico/painel.js" defer></script>
-</head><body>
-<header><strong class="marca">Sentinela Lite</strong>{nav}</header>
-<main><h1>{e(titulo)}</h1>{msg}{corpo}</main>
-<footer>Sentinela Lite · painel administrativo</footer>
+</head><body><div class="{classe}">{lateral}
+<main class="conteudo">{demo}{marca_solo}{cab}{msg}{corpo}
+<footer>Sentinela Lite · painel administrativo</footer></main></div>
 </body></html>"""
 
 
 def pagina_erro(cod, id_req):
-    corpo = (f'<p>Não foi possível atender o pedido.</p>'
-             f'<p class="miudo">Código {e(cod)} · ID de rastreio: <code>{e(id_req)}</code></p>'
-             f'<p><a href="/">Voltar ao início</a></p>')
+    corpo = cartao("", f'<p>Não foi possível atender o pedido.</p>'
+                       f'<p class="miudo">Código {e(cod)} · ID de rastreio: <code>{e(id_req)}</code></p>'
+                       f'<p><a class="botao" href="/">Voltar ao início</a></p>', classe="estreito")
     return layout("Página indisponível", corpo)
 
 
 def login(pre, erro="", login_valor=""):
-    corpo = (f'<form method="post" action="/login" class="cartao estreito">'
+    corpo = (f'<form method="post" action="/login" class="cartao estreito entrar">'
              f'<input type="hidden" name="pre" value="{e(pre)}">'
              f'{campo("login", "Login (nome, CPF ou e-mail)", valor=login_valor, extra="autocomplete=username required autofocus maxlength=254")}'
              f'{campo("senha", "Senha", "password", extra="autocomplete=current-password required maxlength=256")}'
-             f'<button type="submit">Entrar</button></form>')
-    return layout("Entrar", corpo, erro=erro)
+             f'<button type="submit" class="largo">Entrar</button></form>')
+    return layout("Entrar", corpo, erro=erro, subtitulo="Painel administrativo da proxy", volta="/login")
 
 
 def segundo_fator(csrf, erro=""):
     corpo = (f'<form method="post" action="/2fa" class="cartao estreito">'
              f'<input type="hidden" name="csrf" value="{e(csrf)}">'
              f'{campo("codigo", "Código do aplicativo autenticador", extra="inputmode=numeric autocomplete=one-time-code required autofocus maxlength=20")}'
-             f'<small>Perdeu o celular? Use um dos códigos de recuperação (formato abcde-fghjk).</small>'
-             f'<button type="submit">Confirmar</button></form>'
-             f'<p class="miudo">Sem o celular e sem códigos: no servidor, <code>acesso-restrito painel redefinir-2fa</code>.</p>')
-    return layout("Verificação em dois fatores", corpo, erro=erro)
+             f'<p class="miudo">Perdeu o celular? Use um dos códigos de recuperação (formato abcde-fghjk).</p>'
+             f'<button type="submit" class="largo">Confirmar</button>'
+             f'<p class="miudo">Sem o celular e sem códigos: no servidor, <code>acesso-restrito painel redefinir-2fa</code>.</p></form>')
+    return layout("Verificação em dois fatores", corpo, erro=erro, volta="/2fa")
 
 
 def cadastro_2fa(csrf, qr_svg, segredo, acao, pedir_senha, erro=""):
     blocos = " ".join(segredo[i:i + 4] for i in range(0, len(segredo), 4))
     senha = campo("senha", "Sua senha atual", "password", extra="autocomplete=current-password required") if pedir_senha else ""
-    corpo = (f'<div class="cartao">'
-             f'<ol><li>Abra o aplicativo autenticador (Google Authenticator, Microsoft Authenticator, Authy, FreeOTP).</li>'
+    corpo = (f'<div class="cartao estreito">'
+             f'<ol class="passos"><li>Abra o aplicativo autenticador (Google Authenticator, Microsoft Authenticator, Authy, FreeOTP).</li>'
              f'<li>Leia o QR Code abaixo (ou digite a chave manualmente).</li>'
              f'<li>Digite o código de 6 dígitos que o aplicativo mostra.</li></ol>'
              f'<div class="qr">{qr_svg}</div>'
@@ -92,13 +213,13 @@ def cadastro_2fa(csrf, qr_svg, segredo, acao, pedir_senha, erro=""):
              f'<form method="post" action="{e(acao)}">'
              f'<input type="hidden" name="csrf" value="{e(csrf)}">{senha}'
              f'{campo("codigo", "Código do aplicativo", extra="inputmode=numeric autocomplete=one-time-code required maxlength=6")}'
-             f'<button type="submit">Ativar a verificação em dois fatores</button></form></div>')
+             f'<button type="submit" class="largo">Ativar a verificação em dois fatores</button></form></div>')
     return layout("Cadastrar o aplicativo autenticador", corpo, erro=erro)
 
 
 def codigos_recuperacao(codigos, destino="/"):
     lis = "".join(f"<li><code>{e(c)}</code></li>" for c in codigos)
-    corpo = (f'<div class="cartao"><p><strong>Guarde estes códigos agora.</strong> Cada um vale uma vez, para entrar '
+    corpo = (f'<div class="cartao estreito"><p><strong>Guarde estes códigos agora.</strong> Cada um vale uma vez, para entrar '
              f'se você perder o celular. Eles não serão mostrados de novo.</p><ol class="codigos">{lis}</ol>'
              f'<p><a class="botao" href="{e(destino)}">Já guardei os códigos</a></p></div>')
     return layout("Códigos de recuperação", corpo, aviso="Verificação em dois fatores ativada.")

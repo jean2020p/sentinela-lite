@@ -13,11 +13,12 @@ import ipaddress
 import os
 import re
 import sys
+import time
 import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import auditoria, cifra, contas, identidade, paginas, qr, totp
+from . import auditoria, cifra, contas, executor, identidade, paginas, qr, servidor, telas, totp
 from .banco import Banco
 from .paginas import e
 
@@ -38,6 +39,12 @@ class Config:
         self.exige_2fa = (env.get("PAINEL_2FA") or "0") == "1"
         self.inatividade = max(5, min(480, int(env.get("PAINEL_SESSAO_MIN") or 15))) * 60
         self.escutar = env.get("PAINEL_ESCUTAR") or "127.0.0.1"   # testes usam outro 127.x
+        # listas da proxy (só leitura) e quem executa as ações (lista fechada)
+        self.executor = env.get("PAINEL_EXECUTOR") or "ferramenta"          # ferramenta | simulado
+        self.conf_dir = env.get("PAINEL_CONF_DIR") or (
+            os.path.join(self.dados, "demonstracao") if self.executor == "simulado" else servidor.conf_dir_padrao())
+        self.ferramenta = env.get("PAINEL_FERRAMENTA") or None
+        self.agente_expira = int(env.get("AGENTE_EXPIRA") or 1800)
 
 
 class Painel:
@@ -46,6 +53,14 @@ class Painel:
         os.makedirs(cfg.dados, exist_ok=True)
         self.banco = Banco(os.path.join(cfg.dados, "painel.db"))
         self.mestra = cifra.carregar_chave(os.path.join(cfg.dados, "chave-2fa"))
+        self.servidor = servidor.Servidor(cfg.conf_dir, cfg.agente_expira)
+        if cfg.executor == "simulado":
+            if not self.servidor.instalado():
+                executor.criar_demonstracao(cfg.conf_dir)
+            self.executor = executor.Simulado(cfg.conf_dir)
+            paginas.DEMO = True
+        else:
+            self.executor = executor.Ferramenta(cfg.ferramenta)
 
 
 def _ip_valido(t):
@@ -60,6 +75,7 @@ class Handler(BaseHTTPRequestHandler):
     sys_version = ""
     protocol_version = "HTTP/1.1"
     painel: Painel = None
+    _avisos = {}   # mensagem depois de uma ação (POST -> redireciona -> GET mostra), por sessão
 
     def log_message(self, *a):   # o nginx registra os acessos; erros vão para a auditoria/stderr
         pass
@@ -130,7 +146,21 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(k, v)
         self.end_headers()
 
+    def avisar(self, aviso="", erro=""):
+        if self.sessao:
+            self._avisos[self.sessao["token_hash"]] = (aviso, erro, time.time())
+
+    def pegar_aviso(self):
+        a = self._avisos.pop(self.sessao["token_hash"], None) if self.sessao else None
+        if len(self._avisos) > 200:   # sessões que nunca voltaram
+            for k in [k for k, v in list(self._avisos.items()) if time.time() - v[2] > 600]:
+                self._avisos.pop(k, None)
+        return (a[0], a[1]) if a else ("", "")
+
     def html(self, corpo, cod=200):
+        tema = self.cookies.get("tema", "")
+        if tema in paginas.TEMAS and tema != "auto":
+            corpo = corpo.replace('<html lang="pt-BR" data-tema="auto">', f'<html lang="pt-BR" data-tema="{tema}">', 1)
         b = corpo.encode("utf-8")
         self._cabecalhos(cod, "text/html; charset=utf-8", len(b))
         if self.command != "HEAD":
@@ -142,8 +172,10 @@ class Handler(BaseHTTPRequestHandler):
     def erro(self, cod):
         self.html(paginas.pagina_erro(cod, self.id_req), cod)
 
-    def cookie(self, nome, valor, max_age=None):
+    def cookie(self, nome, valor, max_age=None, preferencia=False):
         a = f"{nome}={valor}; Path=/; Secure; HttpOnly; SameSite=Strict"
+        if preferencia:   # só a escolha do tema: nada de sessão
+            a = f"{nome}={valor}; Path=/; SameSite=Lax"
         if max_age is not None:
             a += f"; Max-Age={max_age}"
         self.novos_cookies.append(a)
@@ -306,27 +338,15 @@ def sair(h):
     h.ir("/login")
 
 
-def inicio(h):
-    b = h.painel.banco
-    u = _usuario(h)
-    ok_aud, msg_aud = auditoria.conferir(b)
-    tem2 = bool(u["totp_segredo_cifrado"])
-    ult = b.todos("SELECT ip, quando, ok, motivo FROM tentativas_login ORDER BY quando DESC LIMIT 8")
-    linhas = "".join(f"<tr><td>{paginas.data(r['quando'])}</td><td>{e(r['ip'])}</td>"
-                     f"<td>{'entrou' if r['ok'] else e('recusado: ' + (r['motivo'] or ''))}</td></tr>" for r in ult)
-    avisos = []
-    if not tem2:
-        avisos.append('<p class="aviso">A verificação em dois fatores está <strong>desligada</strong>. '
-                      'Recomendado ligar em <a href="/conta">Minha conta</a> (obrigatória para entrar de fora da rede interna).</p>')
-    if not ok_aud:
-        avisos.append(f'<p class="erro">{e(msg_aud)}</p>')
-    corpo = (f'{"".join(avisos)}<div class="grade">'
-             f'<section class="cartao"><h2>Sua conta</h2><p>Último acesso: {paginas.data(u["ultimo_login"])} de {e(u["ultimo_ip"] or "-")}</p>'
-             f'<p>Verificação em dois fatores: <strong>{"ligada" if tem2 else "desligada"}</strong></p></section>'
-             f'<section class="cartao"><h2>Auditoria</h2><p>{e(msg_aud)}</p><p><a href="/auditoria">Ver registros</a></p></section>'
-             f'</div><section class="cartao"><h2>Tentativas de acesso recentes</h2>'
-             f'<table><thead><tr><th>Quando</th><th>IP</th><th>Resultado</th></tr></thead><tbody>{linhas}</tbody></table></section>')
-    h.html(paginas.layout("Início", corpo, u, h.sessao["csrf"], ativo="/"))
+def tema(h):
+    q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(h.path).query))
+    v = q.get("v", "")
+    volta = q.get("volta", "/")
+    if not volta.startswith("/") or volta.startswith("//") or "\\" in volta or len(volta) > 300:
+        volta = "/"
+    if v in paginas.TEMAS:
+        h.cookie("tema", v, 31536000, preferencia=True)
+    h.ir(volta)
 
 
 def auditoria_get(h):
@@ -480,7 +500,7 @@ ROTAS = {
     ("GET", "/2fa/cadastro"): (lambda h: cadastro_get(h), "cadastro2fa"),
     ("POST", "/2fa/cadastro"): (cadastro_post, "cadastro2fa"),
     ("POST", "/sair"): (sair, None),
-    ("GET", "/"): (inicio, "ok"),
+    ("GET", "/tema"): (tema, None),
     ("GET", "/auditoria"): (auditoria_get, "ok"),
     ("GET", "/conta"): (lambda h: conta_get(h), "ok"),
     ("POST", "/conta/login"): (conta_login, "ok"),
@@ -490,6 +510,7 @@ ROTAS = {
     ("POST", "/conta/2fa"): (conta_2fa_post, "ok"),
     ("POST", "/conta/recuperacao"): (conta_recuperacao, "ok"),
 }
+ROTAS.update(telas.ROTAS)
 
 
 def servir(cfg=None, pronto=None):

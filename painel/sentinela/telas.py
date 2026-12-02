@@ -279,22 +279,14 @@ def excecoes(h):
                 + campo("comentario", "Comentário", extra="maxlength=120 placeholder=\"ex.: UBS Centro, link da operadora X\"")
                 + f'</div><datalist id="zonas-existentes">{lista}</datalist>',
                 "Liberar na zona")
-    por_zona = {}
-    for z in zonas:
-        por_zona.setdefault(z["zona"], []).append(z)
-    blocos = ""
-    for nome in sorted(por_zona):
-        linhas = [f'<tr><td class="mono">{e(z["ip"])}</td><td class="data">{e(z["quando"] or "-")}</td><td>{_quem_selo(z["quem"])}</td>'
-                  f'<td>{e(z["motivo"] or "-")}</td><td class="acoes">'
-                  + form("/excecoes/remover", cs, oculto("ip", z["ip"]), "Remover", "", f'Remover {z["ip"]} da zona {nome}? '
-                         'Ele deixa de acessar os sistemas que exigem essa zona.', "perigo-leve") + "</td></tr>"
-                  for z in por_zona[nome]]
-        zc, zx = servidor.cliente_de(nome)
-        blocos += (f'<h3 class="zona-nome">{selo(zx, "info")}{" " + _cli_selo(zc) if zc else ""} '
-                   f'<span class="miudo">{len(por_zona[nome])} endereço(s)</span></h3>'
-                   + tabela(["IP / faixa", "Desde", "Por", "Comentário", ""], linhas))
-    if not blocos:
-        blocos = tabela([], [], "Nenhuma exceção cadastrada.")
+    linhas = []
+    for z in sorted(zonas, key=lambda z: (z["cliente"], z["curta"], z["ip"])):
+        linhas.append(f'<tr><td>{selo(z["curta"], "info")}</td><td>{_cli_selo(z["cliente"], "Sem cliente")}</td>'
+                      f'<td class="mono">{e(z["ip"])}</td><td class="data">{e(z["quando"] or "-")}</td><td>{_quem_selo(z["quem"])}</td>'
+                      f'<td>{e(z["motivo"] or "-")}</td><td class="acoes">'
+                      + form("/excecoes/remover", cs, oculto("ip", z["ip"]), "Remover", "", f'Remover {z["ip"]} da zona {z["curta"]}? '
+                             'Ele deixa de acessar os sistemas que exigem essa zona.', "perigo-leve") + "</td></tr>")
+    blocos = tabela(["Zona", "Cliente", "IP / faixa", "Desde", "Por", "Comentário", ""], linhas, "Nenhuma exceção cadastrada.")
     din = s.dinamicas()
     ldin = [f'<tr><td>{_nome_unidade(d["zona"])}</td><td class="mono">{e(d["ip"])}</td></tr>' for d in din]
     interna = [f'<tr><td class="mono">{e(r)}</td><td>{_cli_selo("", "Todos os sistemas")}</td></tr>' for r in s.rede_interna()]
@@ -470,7 +462,8 @@ def agentes(h, criado=None):
                         ajuda="Letras maiúsculas, números e _; vira a zona dessa UBS.") + "</div>", "Criar agente e gerar token")
     linhas = []
     for a in ags:
-        maq = (f'{e(a["maquina"])}<span class="sub mono">{e(a["maquina_id"])}</span>' if a["maquina"] or a["maquina_id"] else "-")
+        maq = (f'<span class="nowrap">{e(a["maquina"])}</span><span class="sub mono">{e(a["maquina_id"])}</span>'
+               if a["maquina"] or a["maquina_id"] else "-")
         sinal = (f'{e(time.strftime("%d/%m %H:%M", time.localtime(a["ultimo"])))}<span class="sub">{e(a["ha"])}</span>'
                  if a["ultimo"] else '<span class="miudo">nunca</span>')
         prob = f'<span class="sub">{e(a["problema"])}</span>' if a["problema"] else ""
@@ -480,8 +473,9 @@ def agentes(h, criado=None):
                  + form("/agentes/revogar", cs, oculto("unidade", a["unidade"]), "Revogar", "",
                         f'Revogar o agente {a["unidade"]}? O token deixa de valer e o IP da unidade sai da lista na hora.', "perigo-leve"))
         cu, xu = servidor.cliente_de(a["unidade"])
-        linhas.append(f'<tr><td><strong>{e(xu)}</strong>{"<span class=sub>cliente " + e(cu) + "</span>" if cu else ""}'
-                      f'{"<span class=sub>criado em " + e(a["criado_em"]) + "</span>" if a["criado_em"] else ""}</td>'
+        linhas.append(f'<tr><td><strong>{e(xu)}</strong>'
+                      f'{"<span class=sub>criado em " + e(a["criado_em"][:10]) + "</span>" if a["criado_em"] else ""}</td>'
+                      f'<td>{_cli_selo(cu, "Sem cliente")}</td>'
                       f'<td>{selo(a["situacao"], SIT_TIPO.get(a["situacao"], "neutro"))}{prob}</td><td>{sinal}</td>'
                       f'<td class="mono">{e(a["ip"] or "-")}</td><td>{e(a["versao"] or "-")}</td><td>{maq}</td>'
                       f'<td class="acoes"><div class="acoes-linha">{acoes}</div></td></tr>')
@@ -492,7 +486,7 @@ def agentes(h, criado=None):
            f'<div>{selo("Nunca conectou", "info")} token criado, agente não instalado</div>'
            f'<div>{selo("Problema", "perigo")} recusa recente: token errado, outra máquina, relógio</div></div>')
     corpo = (_nao_instalado(h) + topo + f'<div class="numeros">{nums}</div>'
-             + cartao("Agentes das unidades", tabela(["Unidade", "Situação", "Último sinal", "IP atual", "Versão", "Máquina", ""],
+             + cartao("Agentes das unidades", tabela(["Unidade", "Cliente", "Situação", "Último sinal", "IP atual", "Versão", "Máquina", ""],
                                                     linhas, "Nenhum agente cadastrado."),
                       acoes='<a class="botao discreto" href="/agentes">Atualizar</a>')
              + '<div class="grade">'

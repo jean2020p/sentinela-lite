@@ -91,7 +91,8 @@ def form(acao, csrf, corpo, botao, classe="", confirmar="", botao_classe=""):
     bc = f' class="{e(botao_classe)}"' if botao_classe else ""
     return (f'<form method="post" action="{e(acao)}" class="{e(classe)}"{conf}>'
             f'<input type="hidden" name="csrf" value="{e(csrf)}">{corpo}'
-            f'<button type="submit"{bc}>{e(botao)}</button></form>')
+            + (f'<div class="form-acoes"><button type="submit"{bc}>{e(botao)}</button></div></form>' if "linha-form" in corpo
+               else f'<button type="submit"{bc}>{e(botao)}</button></form>'))
 
 
 def campo(nome, rotulo, tipo="text", valor="", extra="", ajuda="", classe=""):

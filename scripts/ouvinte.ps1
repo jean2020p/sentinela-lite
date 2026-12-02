@@ -11,7 +11,13 @@
 # o token e responde o IP visto e o vinculo (botao "Testar" do agente).
 # Eventos (agentes-eventos.jsonl): cada pedido na rota dos agentes, aceito ou recusado, com
 # categoria; repeticoes do mesmo IP/categoria/unidade viram contador (robo nao enche o disco).
-param([string]$Pasta = (Split-Path $PSScriptRoot -Parent), [int]$Porta = 18090, [int]$Expira = 1800)
+# Bloqueio automatico (-AutoBloqueio 1): o IP que erra a rota dos agentes -AutoLimite vezes em
+# 10 min (unidade inexistente, assinatura invalida, replay: robo varrendo) e bloqueado por
+# -AutoHoras (0 = sem validade) pelo acesso-restrito.ps1, com a mesma protecao contra
+# autobloqueio (nunca agente, zona, rede interna, o servidor nem falso positivo revertido).
+# Roda em segundo plano (nao trava os sinais); no maximo 30 bloqueios automaticos por hora.
+param([string]$Pasta = (Split-Path $PSScriptRoot -Parent), [int]$Porta = 18090, [int]$Expira = 1800,
+      [int]$AutoBloqueio = 1, [int]$AutoLimite = 20, [int]$AutoHoras = 24)
 $ErrorActionPreference = 'Stop'
 if (-not (Test-Path (Join-Path $Pasta 'nginx.exe'))) { $Pasta = $PSScriptRoot }
 . (Join-Path $Pasta 'acesso-restrito-backup.ps1')
@@ -21,6 +27,11 @@ $VIN = Join-Path $L 'agentes-maquinas.json'   # unidade -> maquina vinculada
 $EVT = Join-Path $L 'agentes-eventos.jsonl'; $EVT_MAX = 20MB; $agreg = @{}
 $utf8 = New-Object Text.UTF8Encoding($false)
 $JANELA = 300; $nonces = @{}; $falhas = @{}
+$AutoLimite = [Math]::Min([Math]::Max($AutoLimite, 5), 1000); $AutoHoras = [Math]::Min([Math]::Max($AutoHoras, 0), 8760)
+$AUTO_JANELA = 600; $AUTO_MAX_HORA = 30; $SUSPEITAS = @('DESCONHECIDO', 'FALHA', 'REPETIDO')
+$suspeitos = @{}; $tentados = @{}; $bloqHora = New-Object System.Collections.Generic.List[int64]; $autoProcs = New-Object System.Collections.ArrayList
+$FERRAMENTA = Join-Path $Pasta 'acesso-restrito.ps1'; $BLQ = Join-Path $L 'bloqueados.conf'
+$PS = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 
 function Write-Log([string]$m) {   # nada de quebra de linha forjada no log
     $m = $m -replace '[\x00-\x08\x0a-\x1f\x7f]', '?'
@@ -45,10 +56,63 @@ function Write-Evento([string]$cat, [string]$ip, [string]$un = '', [string]$det 
     $un = ($un -replace '[^A-Za-z0-9_]', ''); if ($un.Length -gt 31) { $un = $un.Substring(0, 31) }
     $ip = ($ip -replace '[^0-9A-Fa-f:.]', ''); if ($ip.Length -gt 45) { $ip = $ip.Substring(0, 45) }; if (-not $ip) { $ip = '?' }
     $det = ($det -replace '[\x00-\x1f\x7f]', '?'); if ($det.Length -gt 200) { $det = $det.Substring(0, 200) }
+    Add-Suspeito $cat $ip
     $k = "$cat|$ip|$un"; $agora = Get-Unix
     if ($agreg.ContainsKey($k) -and $agora - $agreg[$k].t -lt $agreg[$k].j) { $agreg[$k].n++; return }
     $agreg[$k] = @{ t = $agora; n = 0; j = $janela; cat = $cat; ip = $ip; un = $un }
     Write-EventoLinha ([ordered]@{ quando = $agora; cat = $cat; ip = $ip; unidade = $un; det = $det })
+}
+# ---- bloqueio automatico ----------------------------------------------------------------
+function Start-Ferramenta([string[]]$argumentos, $info) {   # em segundo plano; o laco confere o fim
+    $out = [IO.Path]::GetTempFileName(); $err = [IO.Path]::GetTempFileName()
+    $a = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "`"$FERRAMENTA`"") + $argumentos
+    $p = Start-Process $PS -ArgumentList $a -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
+    $null = $p.Handle   # sem isto o PowerShell 5.1 perde o ExitCode do processo
+    [void]$autoProcs.Add(@{ p = $p; out = $out; err = $err; info = $info })
+}
+function Add-Suspeito([string]$cat, [string]$ip) {
+    if ($AutoBloqueio -ne 1 -or $SUSPEITAS -notcontains $cat -or -not $ip -or $ip -eq '?' -or -not (Get-IpNormal $ip)) { return }
+    $agora = Get-Unix
+    if (-not $suspeitos.ContainsKey($ip)) { $suspeitos[$ip] = New-Object System.Collections.Generic.List[int64] }
+    $d = $suspeitos[$ip]; $d.Add($agora)
+    while ($d.Count -and $agora - $d[0] -gt $AUTO_JANELA) { $d.RemoveAt(0) }
+    if ($d.Count -lt $AutoLimite -or ($tentados.ContainsKey($ip) -and $agora - $tentados[$ip] -lt 3600)) { return }
+    $tentados[$ip] = $agora; $n = $d.Count
+    if ($suspeitos.Count -gt 5000) { foreach ($k in @($suspeitos.Keys)) { $v = $suspeitos[$k]; if (-not $v.Count -or $agora - $v[$v.Count - 1] -gt $AUTO_JANELA) { $suspeitos.Remove($k) } } }
+    while ($bloqHora.Count -and $agora - $bloqHora[0] -gt 3600) { $bloqHora.RemoveAt(0) }
+    if ($bloqHora.Count -ge $AUTO_MAX_HORA) { Write-Evento 'AUTOBLOQUEIO_RECUSADO' $ip '' "limite de $AUTO_MAX_HORA bloqueios automaticos por hora atingido" 600; return }
+    $bloqHora.Add($agora)
+    $motivo = "robo na rota dos agentes ($n tentativas suspeitas em $($AUTO_JANELA / 60) min, ex.: $cat)"
+    $a = @('bloquear', $ip, "`"$motivo`"", '--automatico'); if ($AutoHoras) { $a += "--expira=$($AutoHoras)h" }
+    Start-Ferramenta $a @{ tipo = 'bloquear'; ip = $ip; n = $n; motivo = $motivo }
+}
+function Update-Ferramenta {   # confere os bloqueios automaticos em andamento
+    foreach ($x in @($autoProcs)) {
+        if (-not $x.p.HasExited) { continue }
+        $autoProcs.Remove($x); $cod = $x.p.ExitCode
+        $txt = ((Get-Content $x.out -Raw -ErrorAction SilentlyContinue) + ' ' + (Get-Content $x.err -Raw -ErrorAction SilentlyContinue)) -replace 'ERRO:', ''
+        $txt = ($txt -split '\s+' | Where-Object { $_ }) -join ' '; if ($txt.Length -gt 200) { $txt = $txt.Substring(0, 200) }
+        Remove-Item $x.out, $x.err -Force -ErrorAction SilentlyContinue
+        $i = $x.info
+        if ($i.tipo -eq 'expirar') {
+            if ($cod -eq 0) { Write-Log "EXPIROU`t-`tbloqueio(s) com validade vencida removido(s)"; Write-Evento 'BLOQUEIO_EXPIROU' '-' '' 'validade vencida' 0 }
+            else { Write-Log "ERRO`tnao consegui tirar os bloqueios vencidos: $txt" }
+        } elseif ($cod -eq 0) {
+            $val = $(if ($AutoHoras) { "por $AutoHoras h" } else { 'sem validade' })
+            Write-Log "BLOQUEADO`t-`t$($i.ip) bloqueado automaticamente ${val}: $($i.motivo)"
+            Write-Evento 'BLOQUEADO_AUTO' $i.ip '' "$val; $($i.n) tentativas em $($AUTO_JANELA / 60) min" 0
+        } elseif ($cod -ne 3) {   # 3 = ja estava bloqueado
+            Write-Log "AVISO`t-`t$($i.ip) nao foi bloqueado automaticamente: $txt"
+            Write-Evento 'AUTOBLOQUEIO_RECUSADO' $i.ip '' $txt 0
+        }
+    }
+}
+function Invoke-ExpirarBloqueios {   # bloqueios com validade vencida saem (a ferramenta confere e recarrega)
+    if (-not (Test-Path $BLQ) -or @($autoProcs | Where-Object { $_.info.tipo -eq 'expirar' }).Count) { return }
+    $agora = Get-Unix
+    foreach ($m in [regex]::Matches([IO.File]::ReadAllText($BLQ, $utf8), 'exp=(\d{1,12})\]')) {
+        if ([int64]$m.Groups[1].Value -le $agora) { Start-Ferramenta @('expirar') @{ tipo = 'expirar' }; return }
+    }
 }
 function Write-EventosPendentes {
     $agora = Get-Unix
@@ -244,12 +308,18 @@ function Invoke-Varredura {
 
 New-Item -ItemType Directory -Force $L | Out-Null
 $ouv = New-Object Net.HttpListener; $ouv.Prefixes.Add("http://127.0.0.1:$Porta/__ar/"); $ouv.Start()
-Write-Host "ouvinte em 127.0.0.1:$Porta (expira em ${Expira}s)"
+$auto = $(if ($AutoBloqueio -eq 1) { "bloqueio automatico: $AutoLimite tentativas em 10 min, " + $(if ($AutoHoras) { "por $AutoHoras h" } else { 'sem validade' }) } else { 'bloqueio automatico desligado' })
+Write-Host "ouvinte em 127.0.0.1:$Porta (expira em ${Expira}s; $auto)"
 $proxima = (Get-Date).AddSeconds(60); $pendente = $ouv.GetContextAsync()
 while ($ouv.IsListening) {
     if ($pendente.Wait(1000)) {
         $ctx = $pendente.Result; $pendente = $ouv.GetContextAsync()
         try { Invoke-Sinal $ctx } catch { Write-Log "ERRO`t$($_.Exception.Message)"; try { Send-Resposta $ctx 404 "nao encontrado`n" } catch { } }
     }
-    if ((Get-Date) -ge $proxima) { $proxima = (Get-Date).AddSeconds(60); try { Write-EventosPendentes } catch { }; try { Invoke-Varredura } catch { Write-Log "ERRO`tvarredura: $($_.Exception.Message)" } }
+    if ($autoProcs.Count) { try { Update-Ferramenta } catch { Write-Log "ERRO`tbloqueio automatico: $($_.Exception.Message)" } }
+    if ((Get-Date) -ge $proxima) {
+        $proxima = (Get-Date).AddSeconds(60); try { Write-EventosPendentes } catch { }
+        try { Invoke-Varredura } catch { Write-Log "ERRO`tvarredura: $($_.Exception.Message)" }
+        try { Invoke-ExpirarBloqueios } catch { Write-Log "ERRO`texpirar bloqueios: $($_.Exception.Message)" }
+    }
 }

@@ -57,13 +57,47 @@ Além da rede interna (`IPS_LIBERADOS`, que libera o `/reset`), dá para restrin
 | Consultar um IP | `sudo acesso-restrito consultar 200.10.20.30` | `acesso-restrito.bat consultar 200.10.20.30` |
 | Liberar numa zona (exceção) | `sudo acesso-restrito liberar 200.10.20.30 UBS_CENTRO link da UBS` | `acesso-restrito.bat liberar ...` |
 | Bloquear | `sudo acesso-restrito bloquear 198.51.100.7 tentativas no /reset` | `acesso-restrito.bat bloquear ...` |
-| Remover / listar | `remover <IP>` / `listar` | idem |
+| Bloquear por um tempo | `sudo acesso-restrito bloquear 198.51.100.7 varredura --expira 7d` (`30m`, `24h`, `7d`) | idem |
+| Ver os bloqueios | `sudo acesso-restrito bloqueios` (quem bloqueou, quando, validade, motivo) | `acesso-restrito.bat bloqueios` |
+| Desbloquear | `sudo acesso-restrito desbloquear 198.51.100.7` | idem |
+| Remover / listar | `remover <IP>` (tira da zona e do bloqueio) / `listar` | idem |
 
 - A **consulta** mostra se o IP está bloqueado, em que zona e rede ele cai e **quais sistemas ele acessa** (e por quê).
 - Toda alteração é **validada** (IP/faixa, nome da zona; recusa `/0` e o próprio servidor), guarda as listas anteriores em `listas/historico/` (50 últimas), roda `nginx -t` e aplica; se o nginx recusar, **as listas voltam sozinhas**. Fica registrada em `listas/alteracoes.log` (data, usuário, ação, IP, motivo).
 - As listas (`listas/zonas.conf` e `listas/bloqueados.conf`) **não são recriadas** pelo gerador nem pelo instalador: reinstalar ou atualizar mantém os IPs cadastrados. Entram nos backups e na reversão.
 - Aplicar uma mudança **recarrega o nginx sem derrubar ninguém** (reload gracioso). No Windows, o serviço roda como LocalService e o Windows nega o `nginx -s reload` para outras contas. Por isso a recarga passa pela tarefa agendada `nginx-acesso-restrito-recarregar`, que roda com a mesma conta. Se a tarefa faltar, o serviço é reiniciado (1 a 2 s). O `recarregar-nginx.bat` (usado também pelo win-acme ao renovar o certificado) faz o mesmo.
 - As rotas próprias do servidor (`extras/`) também passam pelas zonas e bloqueios.
+- Bloqueio com validade (`--expira`, e todo bloqueio automático) sai sozinho quando vence: o ouvinte confere a cada minuto e o diagnóstico diário também.
+
+### Bloqueio automático de robôs
+
+Com os [agentes](#2-agentes-das-ubs-ip-dinâmico-sem-acumular-exceções) ligados (`OUVINTE=1`), o ouvinte **bloqueia sozinho** o IP que erra a rota dos agentes **20 vezes em 10 minutos**: unidade que não existe, assinatura inválida ou sinal repetido. É o comportamento de um robô varrendo o servidor. O bloqueio vale por **24 horas** e depois sai sozinho.
+
+| Nunca é bloqueado sozinho | Por quê |
+|---|---|
+| O IP atual de um agente, as zonas e a rede interna/gestão | Cortaria uma unidade inteira ou a equipe de TI. Esses só se bloqueiam à mão, com confirmação |
+| O próprio servidor, os sistemas protegidos e a Cloudflare | Mesma proteção contra autobloqueio do comando `bloquear` |
+| Um IP já revertido como falso positivo | Veja abaixo |
+| Agente com relógio errado, token em outra máquina ou IP divergente | São sinais de um agente de verdade com problema, não de robô; aparecem como **Problema** em `acesso-restrito agentes` |
+
+No máximo 30 bloqueios automáticos por hora: um ataque vindo de muitos IPs não enche a lista. Cada bloqueio fica em `listas/agentes.log` e em `agentes-eventos.jsonl` (`BLOQUEADO_AUTO`). Quando o IP é protegido, o registro é `AUTOBLOQUEIO_RECUSADO`, com o motivo.
+
+**Foi engano (falso positivo)?**
+
+```bash
+sudo acesso-restrito bloqueios                                   # lista: os automáticos aparecem com "automático" e a validade
+sudo acesso-restrito desbloquear 200.10.20.30 --falso-positivo   # desbloqueia e o automático não pega mais esse IP
+sudo acesso-restrito falso-positivo listar                       # IPs que o automático ignora
+sudo acesso-restrito falso-positivo remover 200.10.20.30         # volta a valer o automático para ele
+```
+
+No Windows, os mesmos comandos com `acesso-restrito.bat`, ou a opção **9** do menu. O bloqueio **manual** continua funcionando para um falso positivo: a lista só vale para o automático.
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `AUTOBLOQUEIO` | `1` | `0` desliga o bloqueio automático (os eventos continuam registrados) |
+| `AUTOBLOQUEIO_LIMITE` | `20` | Tentativas suspeitas em 10 min até o bloqueio (5 a 1000) |
+| `AUTOBLOQUEIO_HORAS` | `24` | Validade do bloqueio em horas (`0` = até alguém desbloquear) |
 
 ## 2. Agentes das UBS: IP dinâmico sem acumular exceções
 

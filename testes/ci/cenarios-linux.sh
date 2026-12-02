@@ -199,7 +199,8 @@ confere "motivo registra que foi confirmado apesar da zona" sim "$(grep -q 'conf
 acesso-restrito remover $FORA >/dev/null 2>&1; sleep 2
 
 secao "8. Agentes das UBS (ouvinte)"
-env_set OUVINTE 1; instala; confere "reinstalar com o ouvinte" 0 $?
+# limite baixo de propósito: o limite de taxa do nginx (30/min) deixa passar poucos pedidos do robô
+env_set OUVINTE 1; env_set AUTOBLOQUEIO_LIMITE 8; instala; confere "reinstalar com o ouvinte" 0 $?
 confere "serviço do ouvinte ativo" active "$(systemctl is-active acesso-restrito-ouvinte 2>/dev/null)"
 tok="$(acesso-restrito agente novo UBS_CI 2>&1 | grep -oE '\b[0-9a-f]{64}\b' | head -1)"
 confere "token criado (64 hex)" 64 "${#tok}"
@@ -247,7 +248,36 @@ confere "eventos sem leitura para outros usuários" 0 "$(stat -c %a $E | cut -c3
 # robô: 200 pedidos iguais viram poucas linhas (contador), o arquivo não cresce por pedido
 n0="$(wc -l < $E)"
 for _ in $(seq 200); do curl -sk -m 5 -o /dev/null --interface 127.0.0.5 --resolve "$DOM:443:127.0.0.1" -X POST -H 'X-AR-Unidade: ROBO_X' -H 'X-AR-Ts: 1' -H "X-AR-Assinatura: $(printf '0%.0s' $(seq 64))" -d '{}' "https://$DOM/__ar/sinal"; done
-confere "robô (200 pedidos): no máximo 2 linhas novas" sim "$([ $(( $(wc -l < $E) - n0 )) -le 2 ] && echo sim || echo nao)"
+confere "robô (200 pedidos): no máximo 2 linhas de DESCONHECIDO" sim "$([ "$(tail -n +$((n0 + 1)) $E | grep -c '"cat":"DESCONHECIDO".*ROBO_X')" -le 2 ] && echo sim || echo nao)"
+# bloqueio automático: o robô passou do limite e foi bloqueado com validade
+BL=$L/bloqueados.conf
+for _ in $(seq 20); do grep -q '^127\.0\.0\.5 .*automático' $BL 2>/dev/null && break; sleep 1; done
+confere "robô bloqueado automaticamente" sim "$(grep -q '^127\.0\.0\.5 .*automático: robô na rota dos agentes.*exp=' $BL && echo sim || echo nao)"
+confere "evento BLOQUEADO_AUTO registrado" sim "$(grep -q '"cat":"BLOQUEADO_AUTO","ip":"127.0.0.5"' $E && echo sim || echo nao)"
+sleep 2; c="$(curl -sk -m 5 -o /dev/null -w '%{http_code}' --interface 127.0.0.5 --resolve "$DOM:443:127.0.0.1" "https://$DOM/__ar/ip")"
+confere "robô bloqueado não chega mais à rota dos agentes" 404 "$c"
+s="$(acesso-restrito bloqueios 2>&1)"
+confere "bloqueios: lista o automático com validade e como reverter" sim "$(grep -qE '^ +127\.0\.0\.5 .* automático +até ' <<<"$s" && grep -q 'falso-positivo' <<<"$s" && echo sim || echo nao)"
+confere "listar também mostra o bloqueio automático" sim "$(acesso-restrito listar 2>&1 | grep -qE '^ +127\.0\.0\.5 .* automático' && echo sim || echo nao)"
+# o automático NUNCA confirma: IP de zona/agente fica de fora, mesmo com --confirmar
+s="$(acesso-restrito bloquear $FORA "robô?" --automatico --confirmar </dev/null 2>&1)"; r=$?
+confere "automático não bloqueia IP de zona/agente (nem com --confirmar)" "2 nao" "$r $(grep -q "^$FORA " $BL && echo sim || echo nao)"
+# falso positivo: desbloqueia e o automático não pega mais esse IP
+acesso-restrito desbloquear 127.0.0.5 --falso-positivo >/dev/null 2>&1; r=$?; sleep 2
+confere "desbloquear --falso-positivo" "0 nao" "$r $(grep -q '^127\.0\.0\.5 ' $BL && echo sim || echo nao)"
+c="$(curl -sk -m 5 -o /dev/null -w '%{http_code}' --interface 127.0.0.5 --resolve "$DOM:443:127.0.0.1" "https://$DOM/__ar/ip")"
+confere "desbloqueado volta a chegar à rota dos agentes" 200 "$c"
+s="$(acesso-restrito bloquear 127.0.0.5 "robô" --automatico </dev/null 2>&1)"; r=$?
+confere "falso positivo: o automático não bloqueia de novo" "2 sim" "$r $(grep -q 'falsos positivos' <<<"$s" && echo sim || echo nao)"
+confere "falso positivo: o manual ainda pode bloquear" 0 "$(acesso-restrito bloquear 127.0.0.5 "manual" </dev/null >/dev/null 2>&1; echo $?)"
+acesso-restrito remover 127.0.0.5 >/dev/null 2>&1
+acesso-restrito falso-positivo remover 127.0.0.5 >/dev/null 2>&1
+confere "falso-positivo remover: o automático volta a valer" 0 "$(acesso-restrito bloquear 127.0.0.5 "robô" --automatico --expira 1s </dev/null >/dev/null 2>&1; echo $?)"
+# validade: vencido sai com "expirar" (o ouvinte chama a cada minuto)
+sleep 2; acesso-restrito expirar >/dev/null 2>&1
+confere "bloqueio com validade vencida sai sozinho" nao "$(grep -q '^127\.0\.0\.5 ' $BL && echo sim || echo nao)"
+confere "expiração registrada em alteracoes.log" sim "$(grep -qP '\tautomático\texpirou\t' $L/alteracoes.log && echo sim || echo nao)"
+confere "duração inválida em --expira é recusada" 1 "$(acesso-restrito bloquear 127.0.0.9 x --expira 3semanas </dev/null >/dev/null 2>&1; echo $?)"
 # texto malicioso na unidade não quebra o JSON
 curl -sk -m 5 -o /dev/null --interface 127.0.0.6 --resolve "$DOM:443:127.0.0.1" -X POST -H 'X-AR-Unidade: A"}{"x ' -d '{}' "https://$DOM/__ar/sinal"
 confere "eventos continuam JSON válido depois de texto malicioso" sim "$(python3 -c 'import json,sys; [json.loads(l) for l in open(sys.argv[1])]' $E 2>/dev/null && echo sim || echo nao)"

@@ -21,9 +21,15 @@ Assinatura:  HMAC(token, "POST\\n/__ar/sinal\\n" + sha256(corpo) + "\\n" + ts + 
 Cabeçalhos:  X-AR-Unidade, X-AR-Ts (unix), X-AR-Assinatura (hex)
 Corpo JSON:  {"unidade": "UBS_CENTRO", "ip": "<IP público visto pelo agente>", "nonce": "<hex>", "maquina": "<id da máquina>",
              "versao": "1.2.0" (opcional; agentes 1.0/1.1 não mandam)}
+Bloqueio automático (AUTOBLOQUEIO=1): o IP que erra a rota dos agentes
+AUTOBLOQUEIO_LIMITE vezes em 10 min (unidade inexistente, assinatura inválida, replay:
+robô varrendo) é bloqueado por AUTOBLOQUEIO_HORAS (0 = sem validade) pela ferramenta
+acesso-restrito, com a mesma proteção contra autobloqueio: agente, zona, rede interna,
+o servidor e falsos positivos já revertidos NUNCA são bloqueados sozinhos. No máximo
+AUTOBLOQUEIO_MAX_HORA bloqueios por hora (um ataque de muitos IPs não enche a lista).
 Só biblioteca padrão do Python 3.
 """
-import fcntl, hashlib, hmac, ipaddress, json, os, re, subprocess, sys, threading, time
+import collections, fcntl, hashlib, hmac, ipaddress, json, os, queue, re, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 CONF_DIR = os.environ.get("CONF_DIR", "/etc/nginx/acesso-restrito")
@@ -42,6 +48,92 @@ nonces, nonces_lock = {}, threading.Lock()
 falhas, falhas_lock = {}, threading.Lock()   # limita o registro de falhas (não enche o disco)
 agreg, agreg_lock = {}, threading.Lock()     # eventos repetidos: (categoria, ip, unidade) -> contador
 RX_VERSAO = re.compile(r"^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$")
+
+# ---- bloqueio automático ---------------------------------------------------------------
+def _num(nome, padrao, minimo, maximo):
+    try:
+        v = int(os.environ.get(nome, padrao))
+    except ValueError:
+        v = padrao
+    return min(max(v, minimo), maximo)
+
+
+AUTO = os.environ.get("AUTOBLOQUEIO", "1") == "1"
+AUTO_LIMITE = _num("AUTOBLOQUEIO_LIMITE", 20, 5, 1000)      # tentativas suspeitas ...
+AUTO_JANELA = 600                                            # ... em 10 min
+AUTO_HORAS = _num("AUTOBLOQUEIO_HORAS", 24, 0, 8760)         # validade (0 = permanente)
+AUTO_MAX_HORA = _num("AUTOBLOQUEIO_MAX_HORA", 30, 1, 1000)
+FERRAMENTA = os.environ.get("AR_FERRAMENTA", "/usr/local/sbin/acesso-restrito")
+BLQ = os.path.join(L, "bloqueados.conf")
+SUSPEITAS = ("DESCONHECIDO", "FALHA", "REPETIDO")   # ALERTA/IP_DIVERGENTE/relógio: quem tem o token
+suspeitos, susp_lock = {}, threading.Lock()   # ip -> deque de horários
+tentados = {}                                 # ip -> quando tentou bloquear (não repete por 1 h)
+bloqueios_hora = collections.deque()
+fila_auto = queue.Queue()
+
+
+def contar_suspeito(cat, ip):
+    """Conta a tentativa suspeita; ao passar do limite, põe o IP na fila do bloqueio."""
+    if not AUTO or cat not in SUSPEITAS or not ip or ip == "?":
+        return
+    agora = time.time()
+    with susp_lock:
+        d = suspeitos.setdefault(ip, collections.deque())
+        d.append(agora)
+        while d and agora - d[0] > AUTO_JANELA:
+            d.popleft()
+        if len(d) < AUTO_LIMITE or agora - tentados.get(ip, 0) < 3600:
+            return
+        tentados[ip] = agora
+        n = len(d)
+        if len(suspeitos) > 5000:   # memória limitada: esquece quem parou
+            for k in [k for k, v in suspeitos.items() if not v or agora - v[-1] > AUTO_JANELA]:
+                del suspeitos[k]
+    fila_auto.put((ip, n, cat))
+
+
+def autobloqueador():
+    while True:
+        ip, n, cat = fila_auto.get()
+        try:
+            agora = time.time()
+            while bloqueios_hora and agora - bloqueios_hora[0] > 3600:
+                bloqueios_hora.popleft()
+            if len(bloqueios_hora) >= AUTO_MAX_HORA:
+                evento("AUTOBLOQUEIO_RECUSADO", ip, "", f"limite de {AUTO_MAX_HORA} bloqueios automáticos por hora atingido", janela=600)
+                continue
+            motivo = f"robô na rota dos agentes ({n} tentativas suspeitas em {AUTO_JANELA // 60} min, ex.: {cat})"
+            cmd = [FERRAMENTA, "bloquear", ip, motivo, "--automatico"]
+            if AUTO_HORAS:
+                cmd.append(f"--expira={AUTO_HORAS}h")
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+            if r.returncode == 0:
+                bloqueios_hora.append(agora)
+                validade = f"por {AUTO_HORAS} h" if AUTO_HORAS else "sem validade"
+                registrar(f"BLOQUEADO\t-\t{ip} bloqueado automaticamente {validade}: {motivo}")
+                evento("BLOQUEADO_AUTO", ip, "", f"{validade}; {n} tentativas em {AUTO_JANELA // 60} min", janela=0)
+            elif r.returncode != 3:   # 3 = já estava bloqueado
+                det = " ".join((r.stderr or r.stdout).replace("ERRO:", "").split())[:200]
+                registrar(f"AVISO\t-\t{ip} não foi bloqueado automaticamente: {det}")
+                evento("AUTOBLOQUEIO_RECUSADO", ip, "", det, janela=0)
+        except Exception as e:   # nunca derruba o ouvinte
+            registrar(f"ERRO\tbloqueio automático de {ip}: {e}")
+
+
+def expirar_bloqueios():
+    """Bloqueios com validade vencida saem (a ferramenta confere e recarrega o nginx)."""
+    try:
+        texto = open(BLQ, encoding="utf-8").read()
+    except OSError:
+        return
+    agora = time.time()
+    if any(int(x) <= agora for x in re.findall(r"exp=([0-9]{1,12})\]", texto)):
+        r = subprocess.run([FERRAMENTA, "expirar"], capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+        if r.returncode == 0:
+            registrar("EXPIROU\t-\tbloqueio(s) com validade vencida removido(s)")
+            evento("BLOQUEIO_EXPIROU", "-", "", "validade vencida", janela=0)
+        else:
+            registrar("ERRO\tnão consegui tirar os bloqueios vencidos: " + " ".join((r.stderr or "").split())[:200])
 
 
 def registrar(msg):
@@ -82,6 +174,7 @@ def evento(cat, ip, un="", det="", janela=60):
     un = re.sub(r"[^A-Za-z0-9_]", "", un or "")[:31]
     ip = re.sub(r"[^0-9A-Fa-f:.]", "", ip or "")[:45] or "?"
     det = re.sub(r"[\x00-\x1f\x7f]", "?", det or "")[:200]
+    contar_suspeito(cat, ip)
     k = (cat, ip, un); agora = time.time()
     with agreg_lock:
         a = agreg.get(k)
@@ -300,6 +393,10 @@ def varredura():
         time.sleep(60)
         eventos_pendentes()
         try:
+            expirar_bloqueios()
+        except Exception as e:
+            registrar(f"ERRO\texpirar bloqueios: {e}")
+        try:
             with Trava():
                 est = ler_estado(); agora = time.time()
                 vencidos = [un for un, d in est.items() if agora - d.get("ultimo", 0) > EXPIRA]
@@ -315,6 +412,9 @@ def varredura():
 if __name__ == "__main__":
     os.makedirs(L, exist_ok=True)
     threading.Thread(target=varredura, daemon=True).start()
+    threading.Thread(target=autobloqueador, daemon=True).start()
     srv = ThreadingHTTPServer(("127.0.0.1", PORTA), Handler)
-    print(f"ouvinte em 127.0.0.1:{PORTA} (expira em {EXPIRA}s)", flush=True)
+    auto = (f"bloqueio automático: {AUTO_LIMITE} tentativas em {AUTO_JANELA // 60} min, "
+            + (f"por {AUTO_HORAS} h" if AUTO_HORAS else "sem validade")) if AUTO else "bloqueio automático desligado"
+    print(f"ouvinte em 127.0.0.1:{PORTA} (expira em {EXPIRA}s; {auto})", flush=True)
     srv.serve_forever()

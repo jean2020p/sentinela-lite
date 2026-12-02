@@ -143,7 +143,7 @@ mkdir -p "$CONF_DIR/listas"; cp -n acesso-restrito/listas/*.conf "$CONF_DIR/list
 chmod 600 "$CONF_DIR/listas/agentes.conf"   # tokens dos agentes das UBS (segredo)
 install -m 755 acesso-restrito/ouvinte.py acesso-restrito/redes-confiaveis.sh "$CONF_DIR/"
 # opções ligadas nesta instalação (o diagnóstico confere se cada uma está funcionando)
-{ for k in BLOQUEAR_ACESSO_DIRETO CONFINAR_NGINX ATUALIZACAO_AUTOMATICA OUVINTE OUVINTE_PORTA AGENTE_EXPIRA FIREWALL_RESTRITO FIREWALL_PROXY_RESTRITA PORTA_AGENTES IPS_GESTAO INSPECAO_PORTA; do
+{ for k in BLOQUEAR_ACESSO_DIRETO CONFINAR_NGINX ATUALIZACAO_AUTOMATICA OUVINTE OUVINTE_PORTA AGENTE_EXPIRA AUTOBLOQUEIO AUTOBLOQUEIO_LIMITE AUTOBLOQUEIO_HORAS FIREWALL_RESTRITO FIREWALL_PROXY_RESTRITA PORTA_AGENTES IPS_GESTAO INSPECAO_PORTA; do
     printf '%s=%q
 ' "$k" "${!k:-}"; done; } > "$CONF_DIR/instalacao.env"
 printf 'FIREWALL_RESTRITO=%q\nPORTAS_PUBLICAS=%q\nIPS_GESTAO=%q\nFIREWALL_PROXY_RESTRITA=%q\nPORTA_AGENTES=%q\nOUVINTE=%q\n' \
@@ -305,6 +305,7 @@ Description=Ouvinte dos agentes das UBS (nginx-acesso-restrito-ip)
 After=network.target nginx.service
 [Service]
 Environment=CONF_DIR=$CONF_DIR OUVINTE_PORTA=${OUVINTE_PORTA:-18090} AGENTE_EXPIRA=${AGENTE_EXPIRA:-1800}
+Environment=AUTOBLOQUEIO=${AUTOBLOQUEIO:-1} AUTOBLOQUEIO_LIMITE=${AUTOBLOQUEIO_LIMITE:-20} AUTOBLOQUEIO_HORAS=${AUTOBLOQUEIO_HORAS:-24}
 ExecStart=/usr/bin/python3 $CONF_DIR/ouvinte.py
 Restart=always
 RestartSec=5
@@ -319,6 +320,9 @@ WantedBy=multi-user.target
 EOF
   systemctl daemon-reload; systemctl enable acesso-restrito-ouvinte.service >/dev/null 2>&1; systemctl restart acesso-restrito-ouvinte.service
   echo "Ouvinte dos agentes das UBS ativo (127.0.0.1:${OUVINTE_PORTA:-18090}; expira em ${AGENTE_EXPIRA:-1800}s). Cadastre: sudo acesso-restrito agente novo <UNIDADE>"
+  if [ "${AUTOBLOQUEIO:-1}" = 1 ]; then
+    echo "Bloqueio automático de robôs ligado: ${AUTOBLOQUEIO_LIMITE:-20} tentativas em 10 min na rota dos agentes = bloqueio por ${AUTOBLOQUEIO_HORAS:-24} h. Ver e reverter: sudo acesso-restrito bloqueios"
+  else echo "Bloqueio automático de robôs desligado (AUTOBLOQUEIO=0)."; fi
 elif [ -f "$OUV" ]; then
   systemctl disable --now acesso-restrito-ouvinte.service >/dev/null 2>&1; rm -f "$OUV"; systemctl daemon-reload
 fi

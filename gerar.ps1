@@ -69,6 +69,9 @@ Assert-Formato 'ESUS_PREPARAR' (Get-Valor 'ESUS_PREPARAR' 'auto') '^(auto|0|1)$'
 $ouvinte = Get-Valor 'OUVINTE' '0'; Assert-Formato 'OUVINTE' $ouvinte '^[01]$'
 $ouvPorta = Get-Valor 'OUVINTE_PORTA' '18090'; Assert-Formato 'OUVINTE_PORTA' $ouvPorta '^[0-9]{2,5}$'
 Assert-Formato 'AGENTE_EXPIRA' (Get-Valor 'AGENTE_EXPIRA' '1800') '^[0-9]{2,6}$'
+Assert-Formato 'AUTOBLOQUEIO' (Get-Valor 'AUTOBLOQUEIO' '1') '^[01]$'
+Assert-Formato 'AUTOBLOQUEIO_LIMITE' (Get-Valor 'AUTOBLOQUEIO_LIMITE' '20') '^([5-9]|[1-9][0-9]{1,2}|1000)$'
+Assert-Formato 'AUTOBLOQUEIO_HORAS' (Get-Valor 'AUTOBLOQUEIO_HORAS' '24') '^([0-9]{1,3}|[1-7][0-9]{3}|8[0-6][0-9]{2}|87[0-5][0-9]|8760)$'
 Assert-Formato 'FIREWALL_RESTRITO' (Get-Valor 'FIREWALL_RESTRITO' '0') '^[01]$'
 Assert-Formato 'PORTAS_PUBLICAS' (Get-Valor 'PORTAS_PUBLICAS' '80,443') '^[0-9]{1,5}(,[0-9]{1,5})*$'
 foreach ($ip in Get-Lista (Get-Valor 'IPS_GESTAO')) { Assert-Formato 'IPS_GESTAO' $ip $RX_IP }
@@ -343,6 +346,9 @@ function New-Alvo([string]$alvo) {
         $ie += "`nESUS_ESCUTAR_LOCAL=`"`${ESUS_ESCUTAR_LOCAL:-$(Get-Valor 'ESUS_ESCUTAR_LOCAL' '0')}`""
         $ie += "`nOUVINTE=`"`${OUVINTE:-$ouvinte}`"`nOUVINTE_PORTA=`"`${OUVINTE_PORTA:-$ouvPorta}`""
         $ie += "`nAGENTE_EXPIRA=`"`${AGENTE_EXPIRA:-$(Get-Valor 'AGENTE_EXPIRA' '1800')}`""
+        $ie += "`nAUTOBLOQUEIO=`"`${AUTOBLOQUEIO:-$(Get-Valor 'AUTOBLOQUEIO' '1')}`""
+        $ie += "`nAUTOBLOQUEIO_LIMITE=`"`${AUTOBLOQUEIO_LIMITE:-$(Get-Valor 'AUTOBLOQUEIO_LIMITE' '20')}`""
+        $ie += "`nAUTOBLOQUEIO_HORAS=`"`${AUTOBLOQUEIO_HORAS:-$(Get-Valor 'AUTOBLOQUEIO_HORAS' '24')}`""
         $ie += "`nFIREWALL_RESTRITO=`"`${FIREWALL_RESTRITO:-$(Get-Valor 'FIREWALL_RESTRITO' '0')}`""
         $ie += "`nIPS_GESTAO=`"`${IPS_GESTAO:-$(Get-Valor 'IPS_GESTAO')}`""
         $ie += "`nPORTAS_PUBLICAS=`"`${PORTAS_PUBLICAS:-$(Get-Valor 'PORTAS_PUBLICAS' '80,443')}`""

@@ -37,6 +37,9 @@ Todas desligadas por padrão. O que cada recurso faz, em que ordem ligar e os cu
 | `ESUS_ZONAS` | vazio | `TODAS` (ou a lista, ex.: `UBS_CENTRO,UBS_RURAL`): o e-SUS inteiro só responde à rede interna e às zonas |
 | `OUVINTE` | `0` | `1` liga os agentes das UBS (exige `ESUS_ZONAS`) |
 | `AGENTE_EXPIRA` | `1800` | Segundos sem sinal até o IP de uma unidade sair da lista |
+| `AUTOBLOQUEIO` | `1` | Com o ouvinte ligado, bloqueia sozinho o robô que varre a rota dos agentes (`0` desliga). Veja [Bloqueio automático de robôs](06-recursos-adicionais.md#bloqueio-automático-de-robôs) |
+| `AUTOBLOQUEIO_LIMITE` | `20` | Tentativas suspeitas em 10 min até o bloqueio (de 5 a 1000) |
+| `AUTOBLOQUEIO_HORAS` | `24` | Validade do bloqueio automático, em horas (`0` = até alguém desbloquear) |
 | `OUVINTE_PORTA` | `18090` | Porta local do ouvinte dos agentes (só `127.0.0.1`) |
 | `FIREWALL_RESTRITO` | `0` | `1` fecha o servidor inteiro para quem não está nas redes confiáveis (exige `IPS_GESTAO`) |
 | `IPS_GESTAO` | vazio | IPs fixos da equipe de TI (acesso remoto). Obrigatório com o firewall restrito |

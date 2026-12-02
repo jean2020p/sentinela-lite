@@ -264,7 +264,7 @@ try {
     $svcOuv = "$Servico-ouvinte"
     if ((Get-EnvVal 'OUVINTE' '0') -eq '1') {
         $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        $args_ = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$Pasta\ouvinte.ps1`" -Pasta `"$Pasta`" -Porta $(Get-EnvVal 'OUVINTE_PORTA' '18090') -Expira $(Get-EnvVal 'AGENTE_EXPIRA' '1800')"
+        $args_ = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$Pasta\ouvinte.ps1`" -Pasta `"$Pasta`" -Porta $(Get-EnvVal 'OUVINTE_PORTA' '18090') -Expira $(Get-EnvVal 'AGENTE_EXPIRA' '1800') -AutoBloqueio $(Get-EnvVal 'AUTOBLOQUEIO' '1') -AutoLimite $(Get-EnvVal 'AUTOBLOQUEIO_LIMITE' '20') -AutoHoras $(Get-EnvVal 'AUTOBLOQUEIO_HORAS' '24')"
         if (-not (Get-Service $svcOuv -ErrorAction SilentlyContinue)) {
             Write-Passo "Criando o servico $svcOuv (ouvinte dos agentes das UBS)..."
             & $nssm install $svcOuv $ps | Out-Null

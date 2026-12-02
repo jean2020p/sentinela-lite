@@ -7,7 +7,12 @@
 #   acesso-restrito consultar <IP>                   bloqueado? zona? acessa quais sistemas?
 #   acesso-restrito liberar  <IP|faixa> <ZONA> [comentário]   exceção: coloca o IP numa zona
 #   acesso-restrito bloquear <IP|faixa> [motivo]     bloqueia (vence zona e rede interna)
+#   acesso-restrito bloquear <IP|faixa> [motivo] --expira 24h   bloqueio com validade (30m, 24h, 7d)
 #   acesso-restrito remover  <IP|faixa>              tira o IP das zonas e dos bloqueios
+#   acesso-restrito bloqueios                        bloqueios: quem, quando, validade (manuais e automáticos)
+#   acesso-restrito desbloquear <IP|faixa> [--falso-positivo]   tira do bloqueio; com --falso-positivo
+#                                                    o bloqueio automático não pega mais esse IP
+#   acesso-restrito falso-positivo listar|remover <IP>   lista de IPs que o automático ignora
 #   acesso-restrito listar                           mostra zonas, bloqueios e sistemas
 #   acesso-restrito diagnostico                      confere se tudo consegue rodar (tambem diario)
 #   acesso-restrito agente novo <UNIDADE>            token para o agente de uma UBS (OUVINTE=1)
@@ -15,6 +20,11 @@
 #   acesso-restrito agentes                          último sinal, IP, versão do agente e máquina
 #   acesso-restrito agente revogar <UNIDADE>         corta o acesso da unidade na hora
 #   acesso-restrito agente desvincular <UNIDADE>     a UBS trocou de computador (vincula o próximo)
+#
+# Bloqueio automático (AUTOBLOQUEIO=1, padrão com OUVINTE=1): o ouvinte bloqueia por
+# AUTOBLOQUEIO_HORAS o IP que erra a rota dos agentes AUTOBLOQUEIO_LIMITE vezes em 10 min
+# (robô varrendo). Passa pela mesma proteção contra autobloqueio e NUNCA pega agente,
+# zona, rede interna, o servidor nem um falso positivo já revertido.
 #
 # Cada alteração: guarda as listas anteriores em listas/historico/, roda
 # "nginx -t" e recarrega; se falhar, volta as listas. Tudo fica registrado em
@@ -124,15 +134,41 @@ conflitos() {
   return 0
 }
 
+# duracao <30m|24h|7d|segundos> -> segundos (vazio/0 = permanente)
+duracao() {
+  [[ "${1:-}" =~ ^([0-9]{1,6})([smhd]?)$ ]] || return 1
+  local n="${BASH_REMATCH[1]}"
+  case "${BASH_REMATCH[2]}" in m) n=$((n*60)) ;; h) n=$((n*3600)) ;; d) n=$((n*86400)) ;; esac
+  echo "$n"
+}
+# IPs que o bloqueio AUTOMÁTICO nunca pega (falsos positivos já revertidos)
+IGN="$L/autobloqueio-ignorar.conf"
+ignorado() { [ -f "$IGN" ] || return 1; local r; while read -r r; do sobrepoe "$1" "$r" && { echo "$r"; return 0; }; done < <(sed -n 's/^[[:space:]]*\([0-9A-Fa-f:.\/]\{2,\}\).*/\1/p' "$IGN"); return 1; }
+
 cmd_bloquear() {
   local ip="${1:-}" com; com="$(limpa "${2:-}")"
   valida_ip "$ip" || return 1
-  local c recusa="" confirma=""
+  local c recusa="" confirma="" seg="" r
+  if [ -n "${EXPIRA:-}" ]; then
+    seg="$(duracao "$EXPIRA")" || { erro "duração inválida em --expira: '$EXPIRA' (ex.: 30m, 24h, 7d)"; return 1; }
+    [ "$seg" -gt 0 ] || seg=""
+  fi
+  if [ "${AUTOMATICO:-0}" = 1 ]; then
+    QUEM="automático"
+    # falso positivo já revertido: nunca mais bloqueia sozinho
+    r="$(ignorado "$ip")" && { erro "$ip está na lista de falsos positivos ($r): o bloqueio automático não o pega"; return 2; }
+    # já está dentro de um bloqueio: nada a fazer
+    while read -r r _; do contem "$r" "${ip%/*}" && { erro "$ip já está bloqueado ($r)"; return 3; }; done < <(entradas "$BLQ")
+  fi
   c="$(conflitos "$ip")" || { erro "não foi possível conferir se $ip atinge agentes, zonas ou o próprio servidor; nada foi alterado"; return 1; }
   recusa="$(grep '^R|' <<<"$c" | cut -d'|' -f2- | sed 's/|/: /' | sort -u)"
   confirma="$(grep '^C|' <<<"$c" | cut -d'|' -f2- | sed 's/|/: /' | sort -u)"
   if [ -n "$recusa" ]; then
     erro "$ip NÃO pode ser bloqueado, porque inclui:"$'\n'"$(sed 's/^/  - /' <<<"$recusa")"; return 1
+  fi
+  # o automático NUNCA confirma por conta própria: agente, zona ou rede interna ficam de fora
+  if [ -n "$confirma" ] && [ "${AUTOMATICO:-0}" = 1 ]; then
+    erro "$ip não foi bloqueado automaticamente, porque inclui:"$'\n'"$(sed 's/^/  - /' <<<"$confirma")"; return 2
   fi
   if [ -n "$confirma" ] && [ "${CONFIRMAR:-0}" != 1 ]; then
     echo "ATENÇÃO: $ip inclui:"; sed 's/^/  - /' <<<"$confirma"
@@ -145,9 +181,11 @@ cmd_bloquear() {
   fi
   [ -n "$confirma" ] && com="${com:-sem motivo} (confirmado apesar de: $(head -1 <<<"$confirma" | cut -c1-60))"
   com="$(limpa "$com")"
+  local fim=""   # validade: "[expira 03/12/2026 14:05 exp=<unix>]" no fim do comentário
+  [ -n "$seg" ] && fim=" [expira $(date -d "@$(( $(date +%s) + seg ))" '+%d/%m/%Y %H:%M') exp=$(( $(date +%s) + seg ))]"
   local nz nb; nz="$(mktemp)"; cp "$ZON" "$nz"; nb="$(sem_ip "$BLQ" "$ip")"
-  printf '%-22s 1;   # %s %s: %s\n' "$ip" "$(date +%d/%m/%Y)" "$QUEM" "${com:-sem motivo}" >> "$nb"
-  aplicar bloquear "$ip" "$nz" "$nb" "$com"
+  printf '%-22s 1;   # %s %s: %s%s\n' "$ip" "$(date '+%d/%m/%Y %H:%M')" "$QUEM" "${com:-sem motivo}" "$fim" >> "$nb"
+  aplicar bloquear "$ip" "$nz" "$nb" "$com${fim}"
 }
 cmd_remover() {
   local ip="${1:-}"; valida_ip "$ip" || return 1
@@ -155,6 +193,77 @@ cmd_remover() {
     erro "$ip não está cadastrado (nem em zona, nem bloqueado). Veja: acesso-restrito listar"; return 1
   fi
   aplicar remover "$ip" "$(sem_ip "$ZON" "$ip")" "$(sem_ip "$BLQ" "$ip")"
+}
+# desbloquear <IP|faixa> [--falso-positivo]: tira só dos bloqueios (as zonas ficam).
+# --falso-positivo: além de desbloquear, o bloqueio automático nunca mais pega esse IP.
+cmd_desbloquear() {
+  local ip="${1:-}" nz motivo; valida_ip "$ip" || return 1
+  if ! entradas "$BLQ" | awk '{print tolower($1)}' | grep -qx "${ip,,}"; then
+    erro "$ip não está na lista de bloqueados. Veja: acesso-restrito bloqueios"; return 1
+  fi
+  motivo="$(comentario "$ip" "$BLQ" | cut -c1-80)"
+  nz="$(mktemp)"; cp "$ZON" "$nz"
+  aplicar desbloquear "$ip" "$nz" "$(sem_ip "$BLQ" "$ip")" "$([ "${FALSO_POSITIVO:-0}" = 1 ] && echo "falso positivo; ")era: $motivo" || return 1
+  if [ "${FALSO_POSITIVO:-0}" = 1 ]; then
+    [ -f "$IGN" ] || printf '# IPs que o bloqueio automático NUNCA pega (falsos positivos revertidos).\n# Tirar daqui: acesso-restrito falso-positivo remover <IP>\n' > "$IGN"
+    ignorado "$ip" >/dev/null || printf '%-22s # %s %s: %s\n' "$ip" "$(date '+%d/%m/%Y %H:%M')" "$QUEM" "$(limpa "era: $motivo")" >> "$IGN"
+    echo "OK: $ip marcado como falso positivo; o bloqueio automático não vai bloqueá-lo de novo."
+  fi
+}
+cmd_falso_positivo() {
+  local sub="${1:-listar}" ip="${2:-}" t
+  case "$sub" in
+    listar)
+      echo "FALSOS POSITIVOS (o bloqueio automático não pega; $IGN):"
+      if [ -f "$IGN" ] && grep -qvE '^[[:space:]]*(#|$)' "$IGN"; then grep -vE '^[[:space:]]*(#|$)' "$IGN" | sed 's/^/  /'; else echo "  (nenhum)"; fi ;;
+    remover)
+      valida_ip "$ip" || return 1
+      [ -f "$IGN" ] && awk -v ip="$ip" '{ s=$0; sub(/^[ \t]+/, "", s); split(s, a, /[ \t]+/); if (tolower(a[1]) == tolower(ip)) f=1 } END { exit !f }' "$IGN" \
+        || { erro "$ip não está na lista de falsos positivos"; return 1; }
+      t="$(sem_ip "$IGN" "$ip")"; cat "$t" > "$IGN"; rm -f "$t"
+      printf '%s\t%s\t%s\t%s\t%s\n' "$(date '+%d/%m/%Y %H:%M:%S')" "$QUEM" "falso-positivo-removido" "$ip" "" >> "$LOG"
+      echo "OK: $ip saiu da lista de falsos positivos (o bloqueio automático volta a valer para ele)." ;;
+    *) erro "use: falso-positivo listar | falso-positivo remover <IP>" ;;
+  esac
+}
+# expirar: tira os bloqueios com validade vencida (o ouvinte chama a cada minuto)
+cmd_expirar() {
+  local agora r n=0 nz nb; agora="$(date +%s)"
+  nb="$(mktemp)"; cp "$BLQ" "$nb"
+  while read -r r; do
+    local t; t="$(sem_ip "$nb" "$r")"; mv "$t" "$nb"; n=$((n+1))
+  done < <(sed -n 's/^[[:space:]]*\([0-9A-Fa-f:.\/]\{2,\}\)[[:space:]].*exp=\([0-9]\{1,12\}\)\].*/\1 \2/p' "$BLQ" | awk -v a="$agora" '$2 <= a {print $1}')
+  if [ "$n" = 0 ]; then rm -f "$nb"; return 0; fi
+  nz="$(mktemp)"; cp "$ZON" "$nz"
+  QUEM="automático" aplicar expirou "$n bloqueio(s)" "$nz" "$nb" "validade vencida"
+}
+# bloqueios: lista com quem bloqueou, quando, validade e como reverter
+cmd_bloqueios() {
+  local r v c quando por motivo exp agora n=0 auto=0; agora="$(date +%s)"
+  echo "BLOQUEADOS ($BLQ):"
+  if [ -z "$(entradas "$BLQ")" ]; then echo "  (nenhum)"; else
+    printf '  %-22s %-17s %-12s %-22s %s\n' "IP/FAIXA" "DESDE" "POR" "VALIDADE" "MOTIVO"
+    while read -r r v; do
+      c="$(comentario "$r" "$BLQ")"; n=$((n+1))
+      # "dd/mm/aaaa [hh:mm] quem: motivo [expira ... exp=N]"
+      quando="$(sed -n 's/^\([0-9/]\{10\}\( [0-9:]\{5\}\)\{0,1\}\) .*/\1/p' <<<"$c")"
+      por="$(sed -n 's/^[0-9/]\{10\}\( [0-9:]\{5\}\)\{0,1\} \([^:]*\):.*/\2/p' <<<"$c")"
+      motivo="$(sed -e 's/^[0-9/]\{10\}\( [0-9:]\{5\}\)\{0,1\} [^:]*: //' -e 's/ *\[expira [^]]*\]$//' <<<"$c")"
+      exp="$(sed -n 's/.*exp=\([0-9]\{1,12\}\)\].*/\1/p' <<<"$c")"
+      if [ -n "$exp" ]; then
+        if [ "$exp" -le "$agora" ]; then exp="vencido (sai em 1 min)"; else exp="até $(date -d "@$exp" '+%d/%m %H:%M')"; fi
+      else exp="permanente"; fi
+      [ "$por" = "automático" ] && auto=$((auto+1))
+      printf '  %-22s %-17s %-12s %-22s %s\n' "$r" "${quando:--}" "${por:--}" "$exp" "${motivo:--}"
+    done < <(entradas "$BLQ")
+    echo
+    echo "  $n bloqueio(s), $auto automático(s)."
+    echo "  Desbloquear:                     acesso-restrito desbloquear <IP>"
+    echo "  Foi engano (falso positivo)?     acesso-restrito desbloquear <IP> --falso-positivo"
+    echo "                                   (desbloqueia e o bloqueio automático não pega mais esse IP)"
+  fi
+  [ -f "$IGN" ] && grep -qvE '^[[:space:]]*(#|$)' "$IGN" && { echo; cmd_falso_positivo listar; }
+  return 0
 }
 cmd_consultar() {
   local ip="${1:-}" r v bloq="" zona="" melhor=-1 interna="" n
@@ -191,9 +300,7 @@ cmd_listar() {
     entradas "$DIN" | while read -r r v; do printf '  %-14s %-22s %s
 ' "$v" "$r" "$(comentario "$r" "$DIN")"; done
   fi
-  echo "BLOQUEADOS ($BLQ):"
-  if [ -z "$(entradas "$BLQ")" ]; then echo "  (nenhum)"; else
-    entradas "$BLQ" | while read -r r v; do printf '  %-22s %s\n' "$r" "$(comentario "$r" "$BLQ")"; done; fi
+  cmd_bloqueios
   echo "SISTEMAS:"
   local f; for f in "$CONF_DIR"/sistemas/*.conf; do
     printf '  %-40s zonas: %s\n' "$(grep -m1 -oE 'server_name [^_][^;]*' "$f" | awk '{print $2}')" "$(sed -n 's/^# ar-zonas: //p' "$f" | head -1)"
@@ -408,6 +515,7 @@ menu() {
     echo " 3) Bloquear IP                   4) Remover (desbloquear/desliberar) IP"
     echo " 5) Listar tudo                   6) Criar agente para uma UBS (token)"
     echo " 7) Ver agentes das UBS           8) Verificar se está tudo certo"
+    echo " 9) Ver bloqueios (e reverter falso positivo)"
     echo " 0) Sair"
     read -r -p "Digite o número da opção e Enter: " op || return 0
     case "$op" in
@@ -416,30 +524,53 @@ menu() {
       8) cmd_diagnostico || true ;;
       1) read -r -p "IP: " ip; cmd_consultar "$ip" ;;
       2) read -r -p "IP ou faixa (ex.: 200.10.20.30 ou 200.10.20.0/24): " ip
-         read -r -p "Zona (ex.: UBS_CENTRO): " z; read -r -p "Comentário (opcional): " c; cmd_liberar "$ip" "$z" "$c" ;;
-      3) read -r -p "IP ou faixa: " ip; read -r -p "Motivo: " c; cmd_bloquear "$ip" "$c" ;;
-      4) read -r -p "IP ou faixa: " ip; cmd_remover "$ip" ;;
+         read -r -p "Zona (ex.: UBS_CENTRO): " z; read -r -p "Comentário (opcional): " c; com_trava cmd_liberar "$ip" "$z" "$c" ;;
+      3) read -r -p "IP ou faixa: " ip; read -r -p "Motivo: " c; com_trava cmd_bloquear "$ip" "$c" ;;
+      4) read -r -p "IP ou faixa: " ip; com_trava cmd_remover "$ip" ;;
       5) cmd_listar ;;
+      9) cmd_bloqueios
+         read -r -p "Desbloquear algum? IP (Enter = não): " ip
+         if [ -n "$ip" ]; then
+           read -r -p "Foi engano (falso positivo: o automático não bloqueia mais)? [s/N] " c
+           case "$c" in s|S|sim|SIM) FALSO_POSITIVO=1 com_trava cmd_desbloquear "$ip" ;; *) com_trava cmd_desbloquear "$ip" ;; esac
+         fi ;;
       0|q|sair) return 0 ;;
       *) echo "Opção inválida." ;;
     esac
   done
 }
 
-# --confirmar (em qualquer posição): bloqueio de IP de agente/zona/rede interna sem perguntar
-CONFIRMAR=0; args=()
-for a in "$@"; do if [ "$a" = --confirmar ]; then CONFIRMAR=1; else args+=("$a"); fi; done
+# Opções (em qualquer posição): --confirmar (bloqueio de IP de agente/zona/rede interna
+# sem perguntar), --expira <30m|24h|7d>, --falso-positivo, --automatico (uso do ouvinte)
+CONFIRMAR=0; FALSO_POSITIVO=0; AUTOMATICO=0; EXPIRA=""; args=(); prox=""
+for a in "$@"; do
+  if [ "$prox" = expira ]; then EXPIRA="$a"; prox=""; continue; fi
+  case "$a" in
+    --confirmar) CONFIRMAR=1 ;;
+    --falso-positivo) FALSO_POSITIVO=1 ;;
+    --automatico) AUTOMATICO=1 ;;
+    --expira) prox=expira ;;
+    --expira=*) EXPIRA="${a#--expira=}" ;;
+    *) args+=("$a") ;;
+  esac
+done
 set -- ${args[@]+"${args[@]}"}
+# alterações nas listas: uma de cada vez (administrador, painel e bloqueio automático)
+com_trava() { ( flock -w 60 8 || { echo "ERRO: outra alteração das listas está em andamento; tente de novo." >&2; exit 1; }; "$@" ) 8>"$L/.trava-listas"; }
 case "${1:-}" in
   "") menu ;;
   consultar) cmd_consultar "${2:-}" ;;
-  liberar)   cmd_liberar "${2:-}" "${3:-}" "${*:4}" ;;
-  bloquear)  cmd_bloquear "${2:-}" "${*:3}" ;;
-  remover)   cmd_remover "${2:-}" ;;
+  liberar)   com_trava cmd_liberar "${2:-}" "${3:-}" "${*:4}" ;;
+  bloquear)  com_trava cmd_bloquear "${2:-}" "${*:3}" ;;
+  remover)   com_trava cmd_remover "${2:-}" ;;
+  desbloquear) com_trava cmd_desbloquear "${2:-}" ;;
+  expirar)   com_trava cmd_expirar ;;
+  bloqueios) cmd_bloqueios ;;
+  falso-positivo) com_trava cmd_falso_positivo "${2:-listar}" "${3:-}" ;;
   listar)    cmd_listar ;;
-  diagnostico) cmd_diagnostico "${2:-}" ;;
+  diagnostico) com_trava cmd_expirar >/dev/null 2>&1; cmd_diagnostico "${2:-}" ;;
   agente)    cmd_agente "${2:-listar}" "${3:-}" ;;
   agentes)   cmd_agente listar "" ;;
-  -h|--help|ajuda) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' ;;
-  *) echo "Ação desconhecida: $1 (use: consultar | liberar | bloquear | remover | listar)"; exit 1 ;;
+  -h|--help|ajuda) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) echo "Ação desconhecida: $1 (use: consultar | liberar | bloquear | desbloquear | bloqueios | remover | listar)"; exit 1 ;;
 esac

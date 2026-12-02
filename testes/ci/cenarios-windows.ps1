@@ -223,7 +223,8 @@ Confere 'motivo registra que foi confirmado apesar da zona' 'True' ([bool](Selec
 Invoke-Ferramenta @('remover', $Fora) | Out-Null; Start-Sleep 2
 
 Secao '8. Agentes das UBS'
-Set-EnvVal 'OUVINTE' '1'; Confere 'reaplicar com o ouvinte' 'True' ((Invoke-Reaplicar) -in 0, 2)
+# limite baixo de proposito: o limite de taxa do nginx (30/min) deixa passar poucos pedidos do robo
+Set-EnvVal 'OUVINTE' '1'; Set-EnvVal 'AUTOBLOQUEIO_LIMITE' '8'; Confere 'reaplicar com o ouvinte' 'True' ((Invoke-Reaplicar) -in 0, 2)
 Confere 'servico do ouvinte em execucao' 'Running' (Get-Service nginx-acesso-restrito-ouvinte -ErrorAction SilentlyContinue).Status
 $tok = ([regex]::Match((Invoke-Ferramenta @('agente', 'novo', 'UBS_CI')), '\b[0-9a-f]{64}\b')).Value
 Confere 'token criado (64 hex)' '64' $tok.Length
@@ -254,6 +255,32 @@ foreach ($cat in 'AUTENTICADO', 'TESTE', 'FALHA', 'DESCONHECIDO', 'REPETIDO', 'F
     Confere "evento $cat registrado" 'True' ([bool](Select-String -Path $E -SimpleMatch -Pattern "`"cat`":`"$cat`"" -Quiet -ErrorAction SilentlyContinue))
 }
 Confere 'eventos: todas as linhas sao JSON valido' 'True' $(try { Get-Content $E | ForEach-Object { [void]($_ | ConvertFrom-Json) }; $true } catch { $false })
+# bloqueio automatico: robo (127.0.0.5) passa do limite e e bloqueado com validade
+$BL = "$L\bloqueados.conf"; $robo = '127.0.0.5'
+$sig0 = '0' * 64
+for ($i = 0; $i -lt 60; $i++) { & curl.exe -sk -m 5 -o NUL --interface $robo --resolve "${Dom}:443:127.0.0.1" -X POST -H 'X-AR-Unidade: ROBO_X' -H 'X-AR-Ts: 1' -H "X-AR-Assinatura: $sig0" -d '{}' "https://$Dom/__ar/sinal" 2>$null | Out-Null }
+for ($i = 0; $i -lt 40; $i++) { if ((Test-Path $BL) -and (Select-String -Path $BL -Pattern '^127\.0\.0\.5 .*automatico' -Quiet)) { break }; Start-Sleep 1 }
+Confere 'robo bloqueado automaticamente (com validade)' 'True' ([bool](Select-String -Path $BL -Pattern '^127\.0\.0\.5 .*automatico: robo na rota dos agentes.*exp=' -Quiet))
+if (-not (Select-String -Path $BL -Pattern '^127\.0\.0\.5 ' -Quiet)) { Write-Anotacao 'error' 'bloqueio automatico: log' ((Get-Content "$L\agentes.log" -Tail 8 | Out-String) + (Get-Content "$N\logs\ouvinte.log" -Tail 8 -ErrorAction SilentlyContinue | Out-String)) }
+Confere 'evento BLOQUEADO_AUTO registrado' 'True' ([bool](Select-String -Path $E -SimpleMatch -Pattern '"cat":"BLOQUEADO_AUTO","ip":"127.0.0.5"' -Quiet))
+Start-Sleep 2; Confere 'robo bloqueado nao chega mais a rota dos agentes' '404' (Get-Cod $robo '/__ar/ip')
+$s = Invoke-Ferramenta @('bloqueios')
+Confere 'bloqueios: lista o automatico com validade e como reverter' 'True' (($s -match '(?m)^\s+127\.0\.0\.5 .* automatico +ate ') -and ($s -match 'falso-positivo'))
+Confere 'listar tambem mostra o bloqueio automatico' 'True' ((Invoke-Ferramenta @('listar')) -match '(?m)^\s+127\.0\.0\.5 .* automatico')
+$s = Invoke-Ferramenta @('bloquear', $Fora, 'robo?', '--automatico', '--confirmar'); $r = $LASTEXITCODE
+Confere 'automatico nao bloqueia IP de agente (nem com --confirmar)' '2 False' "$r $([bool](Select-String -Path $BL -Pattern "^$([regex]::Escape($Fora)) " -Quiet))"
+Invoke-Ferramenta @('desbloquear', $robo, '--falso-positivo') | Out-Null; $r = $LASTEXITCODE; Start-Sleep 2
+Confere 'desbloquear --falso-positivo' '0 False' "$r $([bool](Select-String -Path $BL -Pattern '^127\.0\.0\.5 ' -Quiet))"
+Confere 'desbloqueado volta a chegar a rota dos agentes' '200' (Get-Cod $robo '/__ar/ip')
+$s = Invoke-Ferramenta @('bloquear', $robo, 'robo', '--automatico'); $r = $LASTEXITCODE
+Confere 'falso positivo: o automatico nao bloqueia de novo' '2 True' "$r $($s -match 'falsos positivos')"
+Invoke-Ferramenta @('bloquear', $robo, 'manual') | Out-Null; Confere 'falso positivo: o manual ainda pode bloquear' '0' $LASTEXITCODE
+Invoke-Ferramenta @('remover', $robo) | Out-Null; Invoke-Ferramenta @('falso-positivo', 'remover', $robo) | Out-Null
+Invoke-Ferramenta @('bloquear', $robo, 'robo', '--automatico', '--expira', '1s') | Out-Null; Confere 'falso-positivo remover: o automatico volta a valer' '0' $LASTEXITCODE
+Start-Sleep 2; Invoke-Ferramenta @('expirar') | Out-Null
+Confere 'bloqueio com validade vencida sai sozinho' 'False' ([bool](Select-String -Path $BL -Pattern '^127\.0\.0\.5 ' -Quiet))
+Confere 'expiracao registrada em alteracoes.log' 'True' ([bool](Select-String -Path "$L\alteracoes.log" -Pattern "`tautomatico`texpirou`t" -Quiet))
+Invoke-Ferramenta @('bloquear', '127.0.0.9', 'x', '--expira', '3semanas') | Out-Null; Confere 'duracao invalida em --expira e recusada' '1' $LASTEXITCODE
 Start-Sleep 1; Confere 'token copiado para outra maquina e recusado' '404' (Invoke-Sinal $tok 'outra-maquina')
 Confere 'token copiado: alerta no log' 'True' ([bool](Select-String -Path "$L\agentes.log" -Pattern 'ALERTA.*UBS_CI' -Quiet))
 Confere 'agentes: token copiado aparece como Problema' 'True' ((Invoke-Ferramenta @('agentes')) -match '(?m)^\s+UBS_CI\s+Problema ')

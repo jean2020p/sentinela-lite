@@ -56,47 +56,77 @@ Write-Host "Atualizacao disponivel: $atual -> $nova"
 # Download em pasta nova e vazia
 $tmp = Join-Path $env:TEMP ("nginx-atualizar-" + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $tmp | Out-Null
-$zip = Join-Path $tmp "nginx-$nova.zip"
-Invoke-WebRequest -UseBasicParsing "https://nginx.org/download/nginx-$nova.zip" -OutFile $zip
-Invoke-WebRequest -UseBasicParsing "https://nginx.org/download/nginx-$nova.zip.asc" -OutFile "$zip.asc"
+try {
+    $zip = Join-Path $tmp "nginx-$nova.zip"
+    Invoke-WebRequest -UseBasicParsing "https://nginx.org/download/nginx-$nova.zip" -OutFile $zip
+    Invoke-WebRequest -UseBasicParsing "https://nginx.org/download/nginx-$nova.zip.asc" -OutFile "$zip.asc"
 
-# Assinatura PGP conferida pelo proprio .NET (assinatura-pgp.ps1): nada de gpg/Git.
-# Chaves: SO as embutidas no instalador (chaves-nginx\, fixadas na compilacao). Nada de
-# buscar chaves na internet: quem controlasse o download poderia mandar a chave junto.
-# Se o nginx passar a assinar com uma chave nova, a atualizacao automatica para e avisa:
-# instale a versao nova do Sentinela Lite (que traz a chave nova conferida).
-if (-not $SemAssinatura) {
-    . (Join-Path $PSScriptRoot 'assinatura-pgp.ps1')
-    $chaves = @(Get-ChildItem (Join-Path $Pasta 'chaves-nginx\*.key') -ErrorAction SilentlyContinue | ForEach-Object FullName)
-    $r = $(if ($chaves) { Test-ArAssinatura $zip "$zip.asc" $chaves } else { @{ Ok = $false; Detalhe = 'sem chaves embutidas' } })
-    if (-not $r.Ok) { Write-Registro "Assinatura do nginx-$nova.zip NAO conferiu com as chaves embutidas ($($r.Detalhe)); atualizacao cancelada. Se o nginx.org trocou de chave, instale a versao mais nova do Sentinela Lite." 'Error'; exit 1 }
-    Write-Host "Assinatura PGP conferida: $($r.Detalhe)."
-}
+    # Assinatura PGP conferida pelo proprio .NET (assinatura-pgp.ps1): nada de gpg/Git.
+    # Chaves: SO as embutidas no instalador (chaves-nginx\, fixadas na compilacao). Nada de
+    # buscar chaves na internet: quem controlasse o download poderia mandar a chave junto.
+    # Se o nginx passar a assinar com uma chave nova, a atualizacao automatica para e avisa:
+    # instale a versao nova do Sentinela Lite (que traz a chave nova conferida).
+    if (-not $SemAssinatura) {
+        . (Join-Path $PSScriptRoot 'assinatura-pgp.ps1')
+        $chaves = @(Get-ChildItem (Join-Path $Pasta 'chaves-nginx\*.key') -ErrorAction SilentlyContinue | ForEach-Object FullName)
+        $r = $(if ($chaves) { Test-ArAssinatura $zip "$zip.asc" $chaves } else { @{ Ok = $false; Detalhe = 'sem chaves embutidas' } })
+        if (-not $r.Ok) { Write-Registro "Assinatura do nginx-$nova.zip NAO conferiu com as chaves embutidas ($($r.Detalhe)); atualizacao cancelada. Se o nginx.org trocou de chave, instale a versao mais nova do Sentinela Lite." 'Error'; exit 1 }
+        Write-Host "Assinatura PGP conferida: $($r.Detalhe)."
+    }
 
-Expand-Archive $zip -DestinationPath $tmp
-$novoExe = Join-Path $tmp "nginx-$nova\nginx.exe"
-if (-not (Test-Path $novoExe)) { throw "nginx.exe nao encontrado no zip" }
-if ($Simular) { Write-Host "Simulacao: nginx-$nova baixado e conferido em $tmp. Nada foi trocado."; exit 0 }
+    Expand-Archive $zip -DestinationPath $tmp
+    $novoExe = Join-Path $tmp "nginx-$nova\nginx.exe"
+    if (-not (Test-Path $novoExe)) { throw "nginx.exe nao encontrado no zip" }
+    if ($Simular) { Write-Host "Simulacao: nginx-$nova baixado e conferido em $tmp. Nada foi trocado."; exit 0 }
 
-# Troca com volta automatica
-$backup = Join-Path $Pasta "nginx.exe.anterior-$atual"
-Copy-Item $exe $backup -Force
-function Stop-Nginx {
-    if ($Servico) { Stop-Service $Servico -Force; return }
-    Invoke-Nginx @('-s', 'quit') | Out-Null
-    for ($n = 0; $n -lt 30 -and (Get-NginxRodando).Count -gt 0; $n++) { Start-Sleep 1 }
-    Get-NginxRodando | Stop-Process -Force -ErrorAction SilentlyContinue
+    # Troca com volta automatica
+    $backup = Join-Path $Pasta "nginx.exe.anterior-$atual"
+    Copy-Item $exe $backup -Force
+    function Stop-Nginx {
+        if ($Servico) {
+            try { Stop-Service $Servico -Force -ErrorAction Stop } catch { }
+        } else {
+            try { Invoke-Nginx @('-s', 'quit') | Out-Null } catch { }
+        }
+        for ($n = 0; $n -lt 30 -and (Get-NginxRodando).Count -gt 0; $n++) { Start-Sleep 1 }
+        if ((Get-NginxRodando).Count -gt 0) {
+            Get-NginxRodando | Stop-Process -Force -ErrorAction SilentlyContinue
+            for ($n = 0; $n -lt 5 -and (Get-NginxRodando).Count -gt 0; $n++) { Start-Sleep 1 }
+        }
+    }
+    function Start-Nginx {
+        try {
+            if ($Servico) {
+                Start-Service $Servico -ErrorAction Stop
+                Start-Sleep 2
+                $svc = Get-Service $Servico -ErrorAction SilentlyContinue
+                return (($null -ne $svc) -and ($svc.Status -eq 'Running') -and ((Get-NginxRodando).Count -gt 0))
+            }
+            Start-Process $exe -WorkingDirectory $Pasta -WindowStyle Hidden -ErrorAction Stop | Out-Null
+            Start-Sleep 2
+            return ((Get-NginxRodando).Count -gt 0)
+        } catch {
+            return $false
+        }
+    }
+    $detalhe = ''
+    try {
+        Stop-Nginx
+        Copy-Item $novoExe $exe -Force
+        $teste = Invoke-Nginx @('-t')
+        if ($teste[0] -ne 0) { $detalhe = $teste[1]; throw "nginx -t falhou" }
+        if (-not (Start-Nginx)) { $detalhe = $teste[1]; throw "nginx nao subiu apos atualizar" }
+    } catch {
+        $erro = $_.Exception.Message
+        Stop-Nginx
+        Copy-Item $backup $exe -Force
+        $voltou = Start-Nginx
+        $estadoVolta = $(if ($voltou) { "voltou para $atual" } else { "rollback para $atual falhou" })
+        Write-Registro "Falha ao subir o nginx $nova ($erro); $estadoVolta.`n$detalhe" 'Error'
+        exit 1
+    }
+    Write-Registro "nginx atualizado: $atual -> $nova (anterior guardado em $backup)."
+    exit 0
+} finally {
+    if (-not $Simular -and $tmp -and (Test-Path $tmp)) { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 }
-function Start-Nginx {
-    if ($Servico) { Start-Service $Servico } else { Start-Process $exe -WorkingDirectory $Pasta -WindowStyle Hidden }
-    Start-Sleep 2; return ((Get-NginxRodando).Count -gt 0)
-}
-Stop-Nginx
-Copy-Item $novoExe $exe -Force
-$teste = Invoke-Nginx @('-t')
-if ($teste[0] -ne 0 -or -not (Start-Nginx)) {
-    Stop-Nginx; Copy-Item $backup $exe -Force; Start-Nginx | Out-Null
-    Write-Registro "Falha ao subir o nginx $nova; voltou para $atual.`n$($teste[1])" 'Error'; exit 1
-}
-Write-Registro "nginx atualizado: $atual -> $nova (anterior guardado em $backup)."
-exit 0

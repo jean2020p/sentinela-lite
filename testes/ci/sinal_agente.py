@@ -7,6 +7,9 @@ Mesmo protocolo do agente: HMAC-SHA256(token, "POST\\n/__ar/sinal\\n" + sha256(c
 Uso: python sinal_agente.py <url-base> <unidade> <token> <caso> [origem]
   caso: valido | assinatura-errada | corpo-adulterado | horario-velho | replay | token-errado | outra-maquina
         | ip-diferente (assina um IP e envia de outro) | horario-repetido (nonce novo, mesmo horário)
+        | valido-versao (sinal válido com "versao": "1.2.0")
+        | teste | teste-token-errado | teste-outra-maquina | teste-com-sinal (assinatura de /__ar/sinal
+          enviada para /__ar/teste: precisa ser recusada) -> imprime "<código> <vínculo>"
   origem: endereço de saída (ex.: 127.0.0.2, simula quem está fora)
 Imprime o código HTTP (no "replay", o do SEGUNDO envio do mesmo sinal).
 """
@@ -25,20 +28,23 @@ origem = sys.argv[5] if len(sys.argv) > 5 else None
 u = urllib.parse.urlparse(base)
 
 
-def enviar(corpo: bytes, ts: str, assinatura: str) -> int:
+ultimo = {}
+
+
+def enviar(corpo: bytes, ts: str, assinatura: str, rota: str = '/__ar/sinal') -> int:
     ctx = ssl._create_unverified_context()   # teste com certificado de teste
     # o domínio de teste aponta para 127.0.0.1 no arquivo hosts (os testes cuidam disso)
     con = http.client.HTTPSConnection(u.hostname, u.port or 443, context=ctx, timeout=15,
                                       source_address=(origem, 0) if origem else None)
-    con.request('POST', '/__ar/sinal', body=corpo, headers={
+    con.request('POST', rota, body=corpo, headers={
         'Host': u.hostname, 'Content-Type': 'application/json',
         'X-AR-Unidade': unidade, 'X-AR-Ts': ts, 'X-AR-Assinatura': assinatura})
-    r = con.getresponse(); r.read(); con.close()
+    r = con.getresponse(); ultimo['corpo'] = r.read(); con.close()
     return r.status
 
 
-def assinar(chave_hex: str, corpo: bytes, ts: str) -> str:
-    msg = f'POST\n/__ar/sinal\n{hashlib.sha256(corpo).hexdigest()}\n{ts}\n{unidade}'.encode()
+def assinar(chave_hex: str, corpo: bytes, ts: str, rota: str = '/__ar/sinal') -> str:
+    msg = f'POST\n{rota}\n{hashlib.sha256(corpo).hexdigest()}\n{ts}\n{unidade}'.encode()
     return hmac.new(bytes.fromhex(chave_hex), msg, hashlib.sha256).hexdigest()
 
 
@@ -71,5 +77,21 @@ elif caso == 'horario-repetido':   # sinal legítimo, e outro com nonce novo e o
     enviar(corpo, ts, assinar(token, corpo, ts))
     c = corpo.replace(json.loads(corpo)['nonce'].encode(), os.urandom(16).hex().encode())
     print(enviar(c, ts, assinar(token, c, ts)))
+elif caso == 'valido-versao':
+    c = corpo[:-1] + b',"versao":"1.2.0"}'
+    print(enviar(c, ts, assinar(token, c, ts)))
+elif caso.startswith('teste'):
+    T = '/__ar/teste'
+    c = corpo
+    if caso == 'teste-outra-maquina':
+        c = corpo.replace(b'"' + b'a' * 32 + b'"', b'"' + b'b' * 32 + b'"')
+    chave = 'f' * 64 if caso == 'teste-token-errado' else token
+    sig = assinar(chave, c, ts, '/__ar/sinal' if caso == 'teste-com-sinal' else T)
+    cod = enviar(c, ts, sig, T)
+    vinc = '-'
+    if cod == 200:
+        try: vinc = json.loads(ultimo['corpo']).get('vinculo', '?')
+        except ValueError: vinc = '?'
+    print(cod, vinc)
 else:
     sys.exit(f'caso desconhecido: {caso}')

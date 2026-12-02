@@ -224,8 +224,28 @@ Confere 'replay do mesmo sinal e recusado' '404' (Invoke-Sinal $tok 'replay')
 Start-Sleep 1; Confere 'horario repetido (nonce novo) e recusado' '404' (Invoke-Sinal $tok 'horario-repetido')
 $L = "$N\conf\acesso-restrito\listas"
 Confere 'log registra a unidade nova' 'True' ([bool](Select-String -Path "$L\agentes.log" -Pattern 'NOVO.*UBS_CI' -Quiet))
+# Botao "Testar" do agente (/__ar/teste): confere o token SEM alterar nada no servidor
+$hdr = & curl.exe -sk -m 10 -D - -o NUL --interface $Fora --resolve "${Dom}:443:127.0.0.1" "https://$Dom/__ar/ip" 2>$null | Out-String
+Confere '/__ar/ip anuncia o recurso de teste (sem numero de versao)' 'True' ($hdr -match '(?im)^x-ar-recursos:\s*teste')
+function Get-EstadoListas { -join (@('agentes-estado.json', 'agentes-maquinas.json', 'zonas-dinamicas.conf') | ForEach-Object { if (Test-Path "$L\$_") { (Get-FileHash "$L\$_").Hash } }) }
+$antes = Get-EstadoListas
+Start-Sleep 1; Confere 'teste com token certo: aceito, maquina ja vinculada' '200 este' (Invoke-Sinal $tok 'teste')
+Start-Sleep 1; Confere 'teste de outra maquina: aceito e avisa o vinculo' '200 outro' (Invoke-Sinal $tok 'teste-outra-maquina')
+foreach ($caso in 'teste-token-errado', 'teste-com-sinal') { Start-Sleep 1; Confere "teste com $caso e recusado" '404 -' (Invoke-Sinal $tok $caso) }
+Confere 'teste com unidade inexistente e recusado' '404 -' ((& python "$Raiz\testes\ci\sinal_agente.py" "https://$Dom" UBS_NAO_EXISTE $tok teste $Fora 2>&1 | Out-String).Trim())
+Confere 'teste nao alterou estado, vinculo nem lista dinamica' $antes (Get-EstadoListas)
+Confere 'teste nao gerou alerta de outra maquina' 'False' ([bool](Select-String -Path "$L\agentes.log" -Pattern 'ALERTA.*UBS_CI' -Quiet))
+Start-Sleep 1; Confere 'sinal com a versao do agente e aceito' '200' (Invoke-Sinal $tok 'valido-versao')
+Confere 'estado guarda a versao do agente' '1.2.0' $(try { ([IO.File]::ReadAllText("$L\agentes-estado.json") | ConvertFrom-Json).UBS_CI.versao } catch { '' })
+Confere 'agentes: UBS_CI conectado, com a versao do agente' 'True' ((Invoke-Ferramenta @('agentes')) -match '(?m)^\s+UBS_CI\s+Conectado .* 1\.2\.0 ')
+$E = "$L\agentes-eventos.jsonl"
+foreach ($cat in 'AUTENTICADO', 'TESTE', 'FALHA', 'DESCONHECIDO', 'REPETIDO', 'FORA_DA_JANELA', 'IP_DIVERGENTE') {
+    Confere "evento $cat registrado" 'True' ([bool](Select-String -Path $E -SimpleMatch -Pattern "`"cat`":`"$cat`"" -Quiet -ErrorAction SilentlyContinue))
+}
+Confere 'eventos: todas as linhas sao JSON valido' 'True' $(try { Get-Content $E | ForEach-Object { [void]($_ | ConvertFrom-Json) }; $true } catch { $false })
 Start-Sleep 1; Confere 'token copiado para outra maquina e recusado' '404' (Invoke-Sinal $tok 'outra-maquina')
 Confere 'token copiado: alerta no log' 'True' ([bool](Select-String -Path "$L\agentes.log" -Pattern 'ALERTA.*UBS_CI' -Quiet))
+Confere 'agentes: token copiado aparece como Problema' 'True' ((Invoke-Ferramenta @('agentes')) -match '(?m)^\s+UBS_CI\s+Problema ')
 Invoke-Ferramenta @('agente', 'desvincular', 'UBS_CI') | Out-Null
 Start-Sleep 1; Confere 'depois de desvincular: maquina nova aceita' '200' (Invoke-Sinal $tok 'outra-maquina')
 Invoke-Ferramenta @('agente', 'revogar', 'UBS_CI') | Out-Null; Start-Sleep 3
@@ -247,6 +267,10 @@ foreach ($j in 'agentes-estado.json', 'agentes-maquinas.json') {
 Confere 'corrida: nenhum arquivo temporario esquecido' '0' (@(Get-ChildItem $L -Filter '*.tmp.*' -File -ErrorAction SilentlyContinue).Count)
 if ($Agente -and (Test-Path $Agente)) {
     $tok2 = ([regex]::Match((Invoke-Ferramenta @('agente', 'novo', 'UBS_WIN')), '\b[0-9a-f]{64}\b')).Value
+    # /EXIGIRCONEXAO=1 com servidor inexistente: o teste falha e NADA e instalado
+    $p = Start-Process $Agente -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/SERVIDOR=https://nao-existe.invalid', '/UNIDADE=UBS_WIN', "/TOKEN=$tok2", '/INSEGURO=1', '/EXIGIRCONEXAO=1') -PassThru
+    [void]$p.WaitForExit(300000)
+    Confere 'agente com /EXIGIRCONEXAO=1 e teste reprovado: recusado, nada instalado' 'True False' "$($p.ExitCode -ne 0) $([bool](Get-ScheduledTask -TaskName 'nginx-acesso-restrito-agente' -ErrorAction SilentlyContinue))"
     $p = Start-Process $Agente -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', "/SERVIDOR=https://$Dom", '/UNIDADE=UBS_WIN', "/TOKEN=$tok2", '/INSEGURO=1') -PassThru
     Confere 'instalador do agente termina' 'True' $p.WaitForExit(300000)
     Confere 'agente: tarefa agendada criada' 'True' ([bool](Get-ScheduledTask -TaskName 'nginx-acesso-restrito-agente' -ErrorAction SilentlyContinue))
@@ -255,6 +279,16 @@ if ($Agente -and (Test-Path $Agente)) {
     # verdade nunca vem de la). O sinal completo de um agente real e testado no Linux.
     Confere 'agente: servidor alcancavel em HTTPS' 'True' ($dg -match '\[OK\] servidor alcancavel em HTTPS')
     Confere 'agente: identidade da maquina criada' 'True' ($dg -match '\[OK\] identidade da maquina')
+    # botao "Testar" (atalho do menu Iniciar): na mesma maquina o token e recusado (sai por 127.0.0.1),
+    # mas os passos de rede, certificado, servidor e relogio precisam passar
+    $tt = & powershell -NoProfile -ExecutionPolicy Bypass -File 'C:\Program Files\nginx-acesso-restrito-agente\agente-ubs.ps1' -Testar 2>&1 | Out-String
+    Confere 'agente -Testar: endereco, servidor e relogio OK' 'True True True' "$($tt -match '\[OK\]\s+endereco encontrado') $($tt -match '\[OK\]\s+servidor Sentinela respondeu') $($tt -match '\[OK\]\s+relogio certo')"
+    Confere 'agente -Testar: atalho no menu Iniciar' 'True' (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\*\Testar conex*")
+    $DA0 = "$env:ProgramData\nginx-acesso-restrito-agente"
+    $tokAntes = (Select-String -Path "$DA0\agente.conf" -Pattern '^TOKEN=(.+)$').Matches[0].Groups[1].Value
+    # atualizacao silenciosa SEM /TOKEN: mantem o token instalado
+    $p = Start-Process $Agente -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES') -PassThru; [void]$p.WaitForExit(300000)
+    Confere 'agente atualizado sem /TOKEN: token e unidade mantidos' "0 $tokAntes UBS_WIN" "$($p.ExitCode) $((Select-String -Path "$DA0\agente.conf" -Pattern '^TOKEN=(.+)$').Matches[0].Groups[1].Value) $((Select-String -Path "$DA0\agente.conf" -Pattern '^UNIDADE=(.+)$').Matches[0].Groups[1].Value)"
     # atualizar/reinstalar POR CIMA (a pasta ja tem arquivos): na 1.0.0 o icacls /T deixava os
     # arquivos sem permissao nenhuma, nem o SYSTEM lia o token, e o agente parava sem aviso
     $tok3 = ([regex]::Match((Invoke-Ferramenta @('agente', 'novo', 'UBS_WIN2')), '\b[0-9a-f]{64}\b')).Value

@@ -11,7 +11,8 @@
 #   acesso-restrito listar                           mostra zonas, bloqueios e sistemas
 #   acesso-restrito diagnostico                      confere se tudo consegue rodar (tambem diario)
 #   acesso-restrito agente novo <UNIDADE>            token para o agente de uma UBS (OUVINTE=1)
-#   acesso-restrito agente listar                    unidades, IP atual, último sinal
+#   acesso-restrito agente listar                    situação de cada agente (conectado, atrasado, sem sinal...),
+#   acesso-restrito agentes                          último sinal, IP, versão do agente e máquina
 #   acesso-restrito agente revogar <UNIDADE>         corta o acesso da unidade na hora
 #   acesso-restrito agente desvincular <UNIDADE>     a UBS trocou de computador (vincula o próximo)
 #
@@ -187,24 +188,61 @@ cmd_agente() {
       echo "Para o sistema aceitar a unidade: <SISTEMA>_ZONAS=TODAS (ou incluir $un) no .env."
       ;;
     listar)
-      python3 - "$AGT" "$EST" "${AGENTE_EXPIRA:-1800}" "$L/agentes-maquinas.json" <<'PY'
+      python3 - "$AGT" "$EST" "${AGENTE_EXPIRA:-1800}" "$L/agentes-maquinas.json" "$L/agentes-eventos.jsonl" <<'PY'
 import json, re, sys, time
-agt, est, exp, vin = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
+from collections import deque
+agt, est, exp, vin, evt = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5]
+INTERVALO = 300   # o agente confirma a cada 5 min (mesmo sem mudar o IP)
 def ler(a):
     try: return json.load(open(a))
     except Exception: return {}
 e, v = ler(est), ler(vin)
 uns = [m.group(1) for m in (re.match(r"^\s*([A-Z][A-Z0-9_]{1,30})\s+[0-9a-f]{64}", l) for l in open(agt)) if m]
+# últimos eventos por unidade (só o final do arquivo: o suficiente para "agora")
+ult_ok, ult_prob = {}, {}
+try:
+    for l in deque(open(evt, encoding="ascii", errors="replace"), 20000):
+        try: x = json.loads(l)
+        except ValueError: continue
+        u, q, c = x.get("unidade", ""), int(x.get("quando", 0)), x.get("cat", "")
+        if c == "AUTENTICADO": ult_ok[u] = max(ult_ok.get(u, 0), q)
+        elif c in ("ALERTA", "FALHA", "IP_DIVERGENTE", "FORA_DA_JANELA"): ult_prob[u] = (q, c, x.get("det", ""))
+except FileNotFoundError:
+    pass
+def ha(s):
+    s = int(s)
+    if s < 60: return f"há {s} s"
+    if s < 3600: return f"há {s // 60} min"
+    if s < 172800: return f"há {s // 3600} h {s % 3600 // 60:02d} min"
+    return f"há {s // 86400} dias"
+agora = time.time()
 if not uns: print("  (nenhum agente cadastrado)")
+else: print(f"  {'UNIDADE':<16} {'SITUAÇÃO':<15} {'ÚLTIMO SINAL':<22} {'IP':<22} {'AGENTE':<12} MÁQUINA")
+cont = {}
 for u in uns:
     x = v.get(u); x = x if isinstance(x, dict) else ({"maquina": x} if x else None)
-    maq = (f"máquina {x['maquina'][:12]}, {x.get('nome', '?')}, placa {x.get('placa', '?')}") if x else "sem máquina vinculada"
+    maq = (f"{x.get('nome', '?')} ({x['maquina'][:12]})") if x else "-"
     d = e.get(u)
+    ultimo = d["ultimo"] if d else ult_ok.get(u)
     if d:
-        idade = int(time.time() - d["ultimo"])
-        print(f"  {u:<16} ATIVO    {d['ip']:<22} último sinal há {idade // 60} min {idade % 60:02d} s  ({maq})")
-    else:
-        print(f"  {u:<16} inativo  (sem sinal válido; o IP sai após {exp // 60} min sem sinal)  ({maq})")
+        idade = agora - d["ultimo"]
+        sit = "Conectado" if idade < 2 * INTERVALO else "Atrasado"
+    elif x: sit = "Sem sinal"
+    else: sit = "Nunca conectou"
+    p = ult_prob.get(u)
+    if p and p[0] > (ultimo or 0) and agora - p[0] < 3600:
+        sit = "Problema"
+    cont[sit] = cont.get(sit, 0) + 1
+    ver = (d or {}).get("versao") or ("1.1.0 ou ant." if d else "-")
+    sinal = (time.strftime("%d/%m %H:%M", time.localtime(ultimo)) + " " + ha(agora - ultimo)) if ultimo else "nunca"
+    print(f"  {u:<16} {sit:<15} {sinal:<22} {(d or {}).get('ip', '-'):<22} {ver:<12} {maq}")
+    if sit == "Problema":
+        print(f"  {'':<16} -> {p[1]} {ha(agora - p[0])}: {p[2]}")
+if uns:
+    print()
+    print("  " + ", ".join(f"{n} {s.lower()}" for s, n in sorted(cont.items())))
+    print(f"  Conectado: sinal nos últimos {2 * INTERVALO // 60} min. Atrasado: o IP continua liberado até {exp // 60} min sem sinal.")
+    print("  Sem sinal: o IP já saiu da zona. Problema: recusa recente (token errado, outra máquina, relógio). Detalhes: agentes-eventos.jsonl")
 PY
       ;;
     desvincular)   # a UBS trocou de computador: o próximo sinal vincula a máquina nova
@@ -351,6 +389,7 @@ case "${1:-}" in
   listar)    cmd_listar ;;
   diagnostico) cmd_diagnostico "${2:-}" ;;
   agente)    cmd_agente "${2:-listar}" "${3:-}" ;;
+  agentes)   cmd_agente listar "" ;;
   -h|--help|ajuda) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) echo "Ação desconhecida: $1 (use: consultar | liberar | bloquear | remover | listar)"; exit 1 ;;
 esac

@@ -7,6 +7,10 @@
 #   - sem sinal por AGENTE_EXPIRA segundos: o IP sai da lista (registrado).
 # Seguranca: HMAC-SHA256 por unidade, janela de 5 min, nonce anti-replay, comparacao
 # em tempo constante, corpo de no maximo 4 KB. Falha = 404 (o nginx mostra a pagina generica).
+# /__ar/teste: mesma assinatura (com o caminho /__ar/teste), mas NAO altera nada; so confirma
+# o token e responde o IP visto e o vinculo (botao "Testar" do agente).
+# Eventos (agentes-eventos.jsonl): cada pedido na rota dos agentes, aceito ou recusado, com
+# categoria; repeticoes do mesmo IP/categoria/unidade viram contador (robo nao enche o disco).
 param([string]$Pasta = (Split-Path $PSScriptRoot -Parent), [int]$Porta = 18090, [int]$Expira = 1800)
 $ErrorActionPreference = 'Stop'
 if (-not (Test-Path (Join-Path $Pasta 'nginx.exe'))) { $Pasta = $PSScriptRoot }
@@ -14,6 +18,7 @@ if (-not (Test-Path (Join-Path $Pasta 'nginx.exe'))) { $Pasta = $PSScriptRoot }
 $L = Join-Path $Pasta 'conf\acesso-restrito\listas'
 $AGT = Join-Path $L 'agentes.conf'; $DIN = Join-Path $L 'zonas-dinamicas.conf'; $EST = Join-Path $L 'agentes-estado.json'; $LOG = Join-Path $L 'agentes.log'
 $VIN = Join-Path $L 'agentes-maquinas.json'   # unidade -> maquina vinculada
+$EVT = Join-Path $L 'agentes-eventos.jsonl'; $EVT_MAX = 20MB; $agreg = @{}
 $utf8 = New-Object Text.UTF8Encoding($false)
 $JANELA = 300; $nonces = @{}; $falhas = @{}
 
@@ -26,6 +31,34 @@ function Write-LogFalha([string]$chave, [string]$m) {   # no maximo 1 registro p
     foreach ($k in @($falhas.Keys)) { if ($agora - $falhas[$k] -gt 60) { $falhas.Remove($k) } }
     if ($falhas.ContainsKey($chave)) { return }
     $falhas[$chave] = $agora; Write-Log $m
+}
+function Write-EventoLinha($reg) {
+    try {
+        if ((Test-Path $EVT) -and (Get-Item $EVT).Length -gt $EVT_MAX) { Move-Item $EVT "$EVT.1" -Force }
+        $j = ConvertTo-Json $reg -Compress
+        $j = [regex]::Replace($j, '[^\x20-\x7e]', { param($m) '\u{0:x4}' -f [int][char]$m.Value })   # so ASCII, como o Linux
+        [IO.File]::AppendAllText($EVT, "$j`n", $utf8)
+    } catch { }   # registrar evento nunca derruba o ouvinte
+}
+function Write-Evento([string]$cat, [string]$ip, [string]$un = '', [string]$det = '', [int]$janela = 60) {
+    # Categorias: AUTENTICADO, TESTE, FALHA, ALERTA, REPETIDO, FORA_DA_JANELA, IP_DIVERGENTE, DESCONHECIDO
+    $un = ($un -replace '[^A-Za-z0-9_]', ''); if ($un.Length -gt 31) { $un = $un.Substring(0, 31) }
+    $ip = ($ip -replace '[^0-9A-Fa-f:.]', ''); if ($ip.Length -gt 45) { $ip = $ip.Substring(0, 45) }; if (-not $ip) { $ip = '?' }
+    $det = ($det -replace '[\x00-\x1f\x7f]', '?'); if ($det.Length -gt 200) { $det = $det.Substring(0, 200) }
+    $k = "$cat|$ip|$un"; $agora = Get-Unix
+    if ($agreg.ContainsKey($k) -and $agora - $agreg[$k].t -lt $agreg[$k].j) { $agreg[$k].n++; return }
+    $agreg[$k] = @{ t = $agora; n = 0; j = $janela; cat = $cat; ip = $ip; un = $un }
+    Write-EventoLinha ([ordered]@{ quando = $agora; cat = $cat; ip = $ip; unidade = $un; det = $det })
+}
+function Write-EventosPendentes {
+    $agora = Get-Unix
+    foreach ($k in @($agreg.Keys)) {
+        $a = $agreg[$k]
+        if ($agora - $a.t -ge $a.j) {
+            if ($a.n) { Write-EventoLinha ([ordered]@{ quando = $agora; cat = $a.cat; ip = $a.ip; unidade = $a.un; det = "repetido $($a.n) vez(es) desde $([DateTimeOffset]::FromUnixTimeSeconds($a.t).ToLocalTime().ToString('HH:mm:ss'))"; repeticoes = $a.n }) }
+            $agreg.Remove($k)
+        }
+    }
 }
 function Get-IpNormal([string]$t) {   # IP canonico ou '' (recusa scope-id "%x", loopback e formas estranhas)
     if ($t -notmatch '^[0-9A-Fa-f:.]{2,45}$') { return '' }
@@ -43,7 +76,7 @@ function Get-Tokens {
 function Get-Estado {
     $e = @{}
     if (Test-Path $EST) {
-        try { $o = [IO.File]::ReadAllText($EST, $utf8) | ConvertFrom-Json; foreach ($p in $o.PSObject.Properties) { $e[$p.Name] = @{ ip = $p.Value.ip; desde = [int64]$p.Value.desde; ultimo = [int64]$p.Value.ultimo; ts = [int64]$p.Value.ts } } } catch { }
+        try { $o = [IO.File]::ReadAllText($EST, $utf8) | ConvertFrom-Json; foreach ($p in $o.PSObject.Properties) { $e[$p.Name] = @{ ip = $p.Value.ip; desde = [int64]$p.Value.desde; ultimo = [int64]$p.Value.ultimo; ts = [int64]$p.Value.ts }; if ($p.Value.versao) { $e[$p.Name].versao = [string]$p.Value.versao } } } catch { }
     }
     return $e
 }
@@ -121,62 +154,82 @@ function Send-Resposta($ctx, [int]$cod, [string]$texto, [string]$tipo = 'text/pl
     $ctx.Response.ContentLength64 = $b.Length; $ctx.Response.OutputStream.Write($b, 0, $b.Length); $ctx.Response.Close()
 }
 function Invoke-Sinal($ctx) {
-    $r = $ctx.Request
-    if ($r.HttpMethod -ne 'POST' -or $r.Url.AbsolutePath -ne '/__ar/sinal' -or $r.ContentLength64 -le 0 -or $r.ContentLength64 -gt 4096) { return Send-Resposta $ctx 404 "nao encontrado`n" }
+    $r = $ctx.Request; $rota = $r.Url.AbsolutePath
+    if ($r.HttpMethod -ne 'POST' -or ($rota -ne '/__ar/sinal' -and $rota -ne '/__ar/teste')) { return Send-Resposta $ctx 404 "nao encontrado`n" }
+    $origemBruta = [string]$r.Headers['X-Real-IP']; $origem = Get-IpNormal $origemBruta; $un = [string]$r.Headers['X-AR-Unidade']
+    $negar = { param($cat, $det) Write-Evento $cat $(if ($origem) { $origem } else { $origemBruta }) $un $det; Send-Resposta $ctx 404 "nao encontrado`n" }
+    if ($r.ContentLength64 -le 0 -or $r.ContentLength64 -gt 4096) { return & $negar 'DESCONHECIDO' 'corpo vazio ou grande demais' }
     $ms = New-Object IO.MemoryStream; $r.InputStream.CopyTo($ms); $corpo = $ms.ToArray()
-    $un = [string]$r.Headers['X-AR-Unidade']; $ts = [string]$r.Headers['X-AR-Ts']; $sig = [string]$r.Headers['X-AR-Assinatura']; $origem = Get-IpNormal ([string]$r.Headers['X-Real-IP'])
-    if ($un -cnotmatch '^[A-Z][A-Z0-9_]{1,30}$' -or $ts -notmatch '^\d{9,12}$' -or $sig -cnotmatch '^[0-9a-f]{64}$' -or -not $origem) { return Send-Resposta $ctx 404 "nao encontrado`n" }
+    $ts = [string]$r.Headers['X-AR-Ts']; $sig = [string]$r.Headers['X-AR-Assinatura']
+    if ($un -cnotmatch '^[A-Z][A-Z0-9_]{1,30}$' -or $ts -notmatch '^\d{9,12}$' -or $sig -cnotmatch '^[0-9a-f]{64}$' -or -not $origem) { return & $negar 'DESCONHECIDO' 'cabecalhos ausentes ou invalidos' }
     $tok = (Get-Tokens)[$un]
-    if (-not $tok -or [Math]::Abs((Get-Unix) - [int64]$ts) -gt $JANELA) { return Send-Resposta $ctx 404 "nao encontrado`n" }
+    if (-not $tok) { return & $negar 'DESCONHECIDO' 'unidade inexistente' }
+    $dif = [int64]$ts - (Get-Unix)
+    if ([Math]::Abs($dif) -gt $JANELA) { return & $negar 'FORA_DA_JANELA' ('relogio do agente {0:+0;-0} s' -f $dif) }
     $sha = Get-Hex ([Security.Cryptography.SHA256]::Create().ComputeHash($corpo))
     $h = New-Object Security.Cryptography.HMACSHA256 (, (Get-HexBytes $tok))
-    $esperado = Get-Hex ($h.ComputeHash($utf8.GetBytes("POST`n/__ar/sinal`n$sha`n$ts`n$un")))
-    if (-not (Test-Igual $esperado $sig)) { Write-LogFalha "$un$origem" "FALHA`t$un`tassinatura invalida vinda de $origem"; return Send-Resposta $ctx 404 "nao encontrado`n" }
-    try { $d = $utf8.GetString($corpo) | ConvertFrom-Json } catch { return Send-Resposta $ctx 404 "nao encontrado`n" }
+    $esperado = Get-Hex ($h.ComputeHash($utf8.GetBytes("POST`n$rota`n$sha`n$ts`n$un")))
+    if (-not (Test-Igual $esperado $sig)) { Write-LogFalha "$un$origem" "FALHA`t$un`tassinatura invalida vinda de $origem"; return & $negar 'FALHA' 'assinatura invalida (token errado?)' }
+    try { $d = $utf8.GetString($corpo) | ConvertFrom-Json } catch { return & $negar 'FALHA' 'corpo invalido' }
     $nonce = [string]$d.nonce; $maquina = [string]$d.maquina
-    if ($d.unidade -cne $un -or $nonce -cnotmatch '^[0-9a-f]{16,64}$' -or $maquina -cnotmatch '^[0-9a-f]{16,64}$') { return Send-Resposta $ctx 404 "nao encontrado`n" }
+    $versao = [string]$d.versao; if ($versao -notmatch '^\d{1,3}\.\d{1,3}\.\d{1,3}$') { $versao = '' }
+    if ($d.unidade -cne $un -or $nonce -cnotmatch '^[0-9a-f]{16,64}$' -or $maquina -cnotmatch '^[0-9a-f]{16,64}$') { return & $negar 'FALHA' 'corpo invalido' }
     $agora = Get-Unix
     foreach ($k in @($nonces.Keys)) { if ($agora - $nonces[$k] -gt 2 * $JANELA) { $nonces.Remove($k) } }
-    if ($nonces.ContainsKey($nonce)) { return Send-Resposta $ctx 404 "nao encontrado`n" }   # replay
+    if ($nonces.ContainsKey($nonce)) { return & $negar 'REPETIDO' 'sinal repetido (replay)' }
     $nonces[$nonce] = $agora
     # O IP informado faz parte do que foi assinado: se veio de OUTRO endereco, o sinal foi
     # capturado e reenviado por terceiros (ou ha um proxy no caminho). Recusado.
     if ($d.ip -and (Get-IpNormal ([string]$d.ip)) -ne $origem) {
-        Write-LogFalha "$un$origem" "AVISO`t$un`to agente assinou $(([string]$d.ip) -replace '[^0-9A-Fa-f:.]', ''), mas o sinal veio de $origem; recusado"
-        return Send-Resposta $ctx 404 "nao encontrado`n"
+        $inf = ([string]$d.ip) -replace '[^0-9A-Fa-f:.]', ''
+        Write-LogFalha "$un$origem" "AVISO`t$un`to agente assinou $inf, mas o sinal veio de $origem; recusado"
+        return & $negar 'IP_DIVERGENTE' "assinou $inf"
+    }
+    $nome = ([string]$d.nome -replace '[^A-Za-z0-9_.-]', ''); if (-not $nome) { $nome = '?' }; if ($nome.Length -gt 40) { $nome = $nome.Substring(0, 40) }
+    $placa = ([string]$d.placa -replace '[^A-Za-z0-9 *]', ''); if (-not $placa) { $placa = '?' }; if ($placa.Length -gt 24) { $placa = $placa.Substring(0, 24) }
+    function Get-Vinculos { $v = @{}; if (Test-Path $VIN) { try { $o = [IO.File]::ReadAllText($VIN, $utf8) | ConvertFrom-Json; foreach ($p in $o.PSObject.Properties) { $v[$p.Name] = $p.Value } } catch { } }; return $v }
+    if ($rota -eq '/__ar/teste') {
+        # Teste: NADA muda (vinculo, zonas, estado, nginx). So responde se esta tudo certo.
+        $v = Get-Vinculos; $idV = $(if ($v[$un] -is [string]) { $v[$un] } elseif ($v[$un]) { [string]$v[$un].maquina } else { '' })
+        $sit = $(if (-not $idV) { 'livre' } elseif ($idV -eq $maquina) { 'este' } else { 'outro' })
+        Write-Evento 'TESTE' $origem $un ("vinculo $sit" + $(if ($versao) { "; agente $versao" } else { '' }))
+        $json = '{"ok": true, "teste": true, "unidade": "' + $un + '", "ip": "' + $origem + '", "vinculo": "' + $sit + '", "hora_servidor": ' + (Get-Unix) + ', "expira_em": ' + $Expira + '}'
+        return Send-Resposta $ctx 200 "$json`n" 'application/json'
     }
     # horario sempre crescente por unidade (gravado: vale mesmo depois de reiniciar o servico)
     $res = Invoke-ComTrava {
         $tokAtual = (Get-Tokens)[$un]
-        if (-not $tokAtual -or -not (Test-Igual $tokAtual $tok)) { return @{ cod = 404; texto = "nao encontrado`n"; tipo = 'text/plain' } }
+        if (-not $tokAtual -or -not (Test-Igual $tokAtual $tok)) { return @{ cod = 404; texto = "nao encontrado`n"; tipo = 'text/plain'; cat = 'FALHA'; det = 'unidade revogada durante o sinal' } }
         $e = Get-Estado
-        if ($e.ContainsKey($un) -and [int64]$ts -le [int64]$e[$un].ts) { return @{ cod = 404; texto = "nao encontrado`n"; tipo = 'text/plain' } }
+        if ($e.ContainsKey($un) -and [int64]$ts -le [int64]$e[$un].ts) { return @{ cod = 404; texto = "nao encontrado`n"; tipo = 'text/plain'; cat = 'REPETIDO'; det = 'horario repetido ou anterior ao ultimo sinal' } }
         # Unidade VINCULADA a maquina do primeiro sinal valido: token copiado para outro
         # computador e recusado (alerta). Trocar o PC da UBS: acesso-restrito agente desvincular
-        $nome = ([string]$d.nome -replace '[^A-Za-z0-9_.-]', ''); if (-not $nome) { $nome = '?' }; if ($nome.Length -gt 40) { $nome = $nome.Substring(0, 40) }
-        $placa = ([string]$d.placa -replace '[^A-Za-z0-9 *]', ''); if (-not $placa) { $placa = '?' }; if ($placa.Length -gt 24) { $placa = $placa.Substring(0, 24) }
-        $v = @{}; if (Test-Path $VIN) { try { $o = [IO.File]::ReadAllText($VIN, $utf8) | ConvertFrom-Json; foreach ($p in $o.PSObject.Properties) { $v[$p.Name] = $p.Value } } catch { } }
+        $v = Get-Vinculos
         $idV = $(if ($v[$un] -is [string]) { $v[$un] } elseif ($v[$un]) { [string]$v[$un].maquina } else { '' })
         if (-not $idV) {
             $v[$un] = @{ maquina = $maquina; nome = $nome; placa = $placa; desde = $agora }
             Write-TextoAtomico $VIN (ConvertTo-Json $v -Compress -Depth 3); Write-Log "VINCULADO`t$un`tmaquina $($maquina.Substring(0,12)) ($nome, placa $placa)"
         } elseif ($idV -ne $maquina) {
             Write-Log "ALERTA`t$un`toutra maquina ($($maquina.Substring(0,12)), $nome, placa $placa) usou o token da unidade, vinda de $origem; recusado"
-            return @{ cod = 404; texto = "nao encontrado`n"; tipo = 'text/plain' }
+            return @{ cod = 404; texto = "nao encontrado`n"; tipo = 'text/plain'; cat = 'ALERTA'; det = "token usado em outra maquina ($nome)" }
         }
         $mudou = $false
         if ($e.ContainsKey($un) -and $e[$un].ip -eq $origem) {
-            $e[$un].ultimo = $agora; $e[$un].ts = [int64]$ts; Save-Estado $e   # nada muda no nginx
+            $e[$un].ultimo = $agora; $e[$un].ts = [int64]$ts; if ($versao) { $e[$un].versao = $versao }; Save-Estado $e   # nada muda no nginx
+            $ev = @('AUTENTICADO', 'mesmo IP', 3600)
         } else {
             $velho = $(if ($e.ContainsKey($un)) { $e[$un].ip } else { $null })
-            $e[$un] = @{ ip = $origem; desde = $agora; ultimo = $agora; ts = [int64]$ts }
+            $e[$un] = @{ ip = $origem; desde = $agora; ultimo = $agora; ts = [int64]$ts }; if ($versao) { $e[$un].versao = $versao }
             if (-not (Invoke-Aplicar $e)) { return @{ cod = 503; texto = "indisponivel`n"; tipo = 'text/plain' } }
             Save-Estado $e; $mudou = $true
             if ($velho) { Write-Log "MUDOU`t$un`tde $velho para $origem" } else { Write-Log "NOVO`t$un`t$origem" }
+            $ev = @('AUTENTICADO', $(if ($velho) { "IP mudou (antes $velho)" } else { 'IP novo' }), 60)
         }
         $json = '{"ok": true, "unidade": "' + $un + '", "ip": "' + $origem + '", "mudou": ' + $(if ($mudou) { 'true' } else { 'false' }) + ', "expira_em": ' + $Expira + '}'
-        return @{ cod = 200; texto = "$json`n"; tipo = 'application/json' }
+        return @{ cod = 200; texto = "$json`n"; tipo = 'application/json'; ev = $ev }
     }
+    if ($res.cat) { Write-Evento $res.cat $origem $un $res.det }
+    if ($res.ev) { Write-Evento $res.ev[0] $origem $un $res.ev[1] $res.ev[2] }
     Send-Resposta $ctx $res.cod $res.texto $res.tipo
 }
 function Invoke-Varredura {
@@ -198,5 +251,5 @@ while ($ouv.IsListening) {
         $ctx = $pendente.Result; $pendente = $ouv.GetContextAsync()
         try { Invoke-Sinal $ctx } catch { Write-Log "ERRO`t$($_.Exception.Message)"; try { Send-Resposta $ctx 404 "nao encontrado`n" } catch { } }
     }
-    if ((Get-Date) -ge $proxima) { $proxima = (Get-Date).AddSeconds(60); try { Invoke-Varredura } catch { Write-Log "ERRO`tvarredura: $($_.Exception.Message)" } }
+    if ((Get-Date) -ge $proxima) { $proxima = (Get-Date).AddSeconds(60); try { Write-EventosPendentes } catch { }; try { Invoke-Varredura } catch { Write-Log "ERRO`tvarredura: $($_.Exception.Message)" } }
 }

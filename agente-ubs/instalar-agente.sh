@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 # Instala o agente da UBS (Linux): roda a cada minuto e no boot (systemd timer).
 # Uso (root):
+#   sudo ./instalar-agente.sh                       pergunta servidor, unidade e token (na
+#                                                   atualização, oferece os que já estão instalados)
 #   sudo ./instalar-agente.sh <SERVIDOR> <UNIDADE> <TOKEN> [--inseguro]
 #     ex.: sudo ./instalar-agente.sh https://esus.seumunicipio.uf.gov.br UBS_CENTRO 3f9a...
 #     (o token é gerado na máquina principal: sudo acesso-restrito agente novo UBS_CENTRO)
 #     --inseguro: aceita certificado autoassinado (SÓ para teste)
 #   sudo ./instalar-agente.sh --remover
+# Antes de instalar, TESTA a conexão com o servidor (endereço, porta, certificado, relógio e
+# token; o teste não altera nada no servidor). Se falhar: no terminal, pergunta se instala
+# mesmo assim; sem terminal, instala e avisa, ou aborta sem alterar nada com EXIGIR_CONEXAO=1.
 set -euo pipefail
 cd "$(dirname "$0")"
 [ "$(id -u)" = 0 ] || { echo "Execute como root (sudo)."; exit 1; }
@@ -18,7 +23,19 @@ if [ "${1:-}" = --remover ]; then
   rm -rf "$DIRC" /var/lib/nginx-acesso-restrito-agente; systemctl daemon-reload
   echo "Agente removido (o log /var/log/nginx-acesso-restrito-agente.log foi mantido)."; exit 0
 fi
-SERVIDOR="${1:?informe o servidor, ex.: https://esus.seumunicipio.uf.gov.br}"; UNIDADE="${2:?informe a unidade}"; TOKEN="${3:?informe o token}"
+# Dados da conexão: argumentos; sem eles, pergunta (oferecendo os já instalados)
+INSEG=0; [ "${4:-}" = --inseguro ] && INSEG=1
+if [ $# -ge 3 ]; then SERVIDOR="$1"; UNIDADE="$2"; TOKEN="$3"
+else
+  SERVIDOR=""; UNIDADE=""; TOKEN=""; INSEGURO=0
+  # shellcheck disable=SC1090,SC1091
+  [ -r "$DIRC/agente.conf" ] && . "$DIRC/agente.conf" && INSEG="${INSEGURO:-0}"
+  [ -t 0 ] || { echo "Uso: sudo $0 <SERVIDOR> <UNIDADE> <TOKEN> [--inseguro]   (sem terminal, informe os três)"; exit 1; }
+  echo "== Conexão com o servidor (máquina principal)"
+  read -r -p "Endereço do servidor [${SERVIDOR:-https://esus.seumunicipio.uf.gov.br}]: " x; SERVIDOR="${x:-$SERVIDOR}"
+  read -r -p "Unidade${UNIDADE:+ [$UNIDADE]}: " x; UNIDADE="${x:-$UNIDADE}"
+  read -r -s -p "Token${TOKEN:+ [manter o atual: ****${TOKEN: -4}]}: " x; echo; TOKEN="${x:-$TOKEN}"
+fi
 SERVIDOR="${SERVIDOR%/}"; UNIDADE="$(printf '%s' "$UNIDADE" | tr 'a-z' 'A-Z')"
 [[ "$SERVIDOR" =~ ^https://[A-Za-z0-9.:-]+$ ]] || { echo "Servidor inválido: $SERVIDOR (use https://dominio; o sinal não pode ir sem criptografia)"; exit 1; }
 [[ "$UNIDADE" =~ ^[A-Z][A-Z0-9_]{1,30}$ ]] || { echo "Unidade inválida: $UNIDADE"; exit 1; }
@@ -47,6 +64,21 @@ fi
 
 for c in curl openssl; do command -v $c >/dev/null || { apt-get install -y -q $c >/dev/null 2>&1 || dnf install -y -q $c >/dev/null 2>&1; }; done
 
+# ---- teste da conexão (o mesmo do botão "Testar"; não altera nada no servidor) ---------------
+tconf="$(mktemp -d)"; trap 'rm -rf "$tconf"' EXIT
+printf 'SERVIDOR=%q\nUNIDADE=%q\nTOKEN=%q\nINSEGURO=%s\n' "$SERVIDOR" "$UNIDADE" "$TOKEN" "$INSEG" > "$tconf/agente.conf"; chmod 600 "$tconf/agente.conf"
+[ -n "${AGENTE_INTERFACE:-}" ] && printf 'INTERFACE=%q\n' "$AGENTE_INTERFACE" >> "$tconf/agente.conf"   # só para os testes automatizados
+echo
+if AGENTE_CONF="$tconf/agente.conf" bash ./agente-ubs.sh --testar; then echo
+else
+  echo
+  if [ "${EXIGIR_CONEXAO:-0}" = 1 ]; then echo "Instalação interrompida (EXIGIR_CONEXAO=1): o teste falhou. NADA do agente foi instalado."; exit 1; fi
+  if [ -t 0 ]; then
+    read -r -p "O teste falhou. Instalar mesmo assim (ex.: máquina preparada antes de ir para a UBS)? [s/N] " x
+    [[ "$x" =~ ^[sS] ]] || { echo "Nada do agente foi instalado. Corrija e rode de novo."; exit 1; }
+  else echo "AVISO: o teste falhou; instalando mesmo assim (o agente tenta a cada minuto). Para abortar nesse caso: EXIGIR_CONEXAO=1"; fi
+fi
+
 # Versão: instalação nova, atualização ou reinstalação (versao.env na pasta do agente;
 # histórico em versao-historico.log). Downgrade só de propósito: PERMITIR_DOWNGRADE=1.
 VNOVA="$(head -1 VERSION 2>/dev/null | tr -d '\r ' || true)"; [[ "$VNOVA" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || VNOVA=0.0.0
@@ -65,7 +97,7 @@ else
 fi
 
 mkdir -p "$DIRC"; chmod 700 "$DIRC"
-printf 'SERVIDOR=%q\nUNIDADE=%q\nTOKEN=%q\nINTERVALO=300\nINSEGURO=%s\n' "$SERVIDOR" "$UNIDADE" "$TOKEN" "$([ "${4:-}" = --inseguro ] && echo 1 || echo 0)" > "$DIRC/agente.conf"
+printf 'SERVIDOR=%q\nUNIDADE=%q\nTOKEN=%q\nINTERVALO=300\nINSEGURO=%s\n' "$SERVIDOR" "$UNIDADE" "$TOKEN" "$INSEG" > "$DIRC/agente.conf"
 chmod 600 "$DIRC/agente.conf"
 agora="$(date '+%Y-%m-%d %H:%M:%S')"
 printf '# Sentinela Lite: versão instalada (gravado pelo instalador; não edite)\nCOMPONENTE=agente\nVERSAO=%s\nVERSAO_ANTERIOR=%s\nINSTALACAO=%s\nINSTALADO_EM=%s\n' \
@@ -88,5 +120,6 @@ printf '[Desktop Entry]\nType=Application\nName=Verificar conexão com o e-SUS\n
 rm -f /var/lib/nginx-acesso-restrito-agente/estado
 if "$BIN"; then echo "OK: agente da unidade $UNIDADE instalado e o primeiro sinal foi aceito."; else
   echo "ATENÇÃO: agente instalado, mas o primeiro sinal falhou. Veja /var/log/nginx-acesso-restrito-agente.log"; fi
+echo "Testar a conexão (sem enviar sinal): sudo $BIN --testar"
 echo "Emergência (qualquer usuário): verificar-conexao-esus   (ou no menu: Verificar conexão com o e-SUS)"
 echo "Log: /var/log/nginx-acesso-restrito-agente.log   Remover: sudo $0 --remover"

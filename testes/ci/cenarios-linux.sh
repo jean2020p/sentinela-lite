@@ -204,8 +204,39 @@ sleep 1; confere "horário repetido (nonce novo) é recusado" 404 "$(python3 "$R
 L=/etc/nginx/acesso-restrito/listas
 confere "log registra a unidade nova" sim "$(grep -q 'NOVO.*UBS_CI' $L/agentes.log && echo sim || echo nao)"
 sinal() { python3 "$RAIZ/testes/ci/sinal_agente.py" "https://$DOM" "$1" "$2" "$3" $FORA; }   # unidade token caso
+# Botão "Testar" do agente (/__ar/teste): confere o token SEM alterar nada no servidor
+confere "/__ar/ip anuncia o recurso de teste (sem número de versão)" sim "$(curl -sk -m 10 -D - -o /dev/null --interface $FORA --resolve "$DOM:443:127.0.0.1" "https://$DOM/__ar/ip" | grep -qi '^x-ar-recursos: *teste' && echo sim || echo nao)"
+estado_listas() { cat $L/agentes-estado.json $L/agentes-maquinas.json $L/zonas-dinamicas.conf 2>/dev/null | sha256sum; }
+antes="$(estado_listas)"; pid_ng="$(cat /run/nginx.pid 2>/dev/null)"; filhos_ng="$(pgrep -P "$pid_ng" 2>/dev/null | sort | paste -sd,)"
+sleep 1; confere "teste com token certo: aceito, máquina já vinculada" "200 este" "$(sinal UBS_CI "$tok" teste)"
+sleep 1; confere "teste de outra máquina: aceito e avisa o vínculo" "200 outro" "$(sinal UBS_CI "$tok" teste-outra-maquina)"
+for caso in teste-token-errado teste-com-sinal; do
+  sleep 1; confere "teste com $caso é recusado" "404 -" "$(sinal UBS_CI "$tok" "$caso")"
+done
+confere "teste com unidade inexistente é recusado" "404 -" "$(sinal UBS_NAO_EXISTE "$tok" teste)"
+confere "teste não alterou estado, vínculo nem lista dinâmica" "$antes" "$(estado_listas)"
+confere "teste não recarregou o nginx" "$filhos_ng" "$(pgrep -P "$pid_ng" 2>/dev/null | sort | paste -sd,)"
+confere "teste não gerou alerta de outra máquina" nao "$(grep -q 'ALERTA.*UBS_CI' $L/agentes.log && echo sim || echo nao)"
+sleep 1; confere "sinal com a versão do agente é aceito" 200 "$(sinal UBS_CI "$tok" valido-versao)"
+confere "estado guarda a versão do agente" 1.2.0 "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["UBS_CI"].get("versao",""))' $L/agentes-estado.json 2>/dev/null)"
+confere "agentes: UBS_CI conectado, com a versão do agente" sim "$(acesso-restrito agentes 2>&1 | grep -qE '^ +UBS_CI +Conectado .* 1\.2\.0 ' && echo sim || echo nao)"
+# eventos da rota dos agentes (agentes-eventos.jsonl)
+E=$L/agentes-eventos.jsonl
+for cat in AUTENTICADO TESTE FALHA DESCONHECIDO REPETIDO FORA_DA_JANELA IP_DIVERGENTE; do
+  confere "evento $cat registrado" sim "$(grep -q "\"cat\":\"$cat\"" $E 2>/dev/null && echo sim || echo nao)"
+done
+confere "eventos: todas as linhas são JSON válido" sim "$(python3 -c 'import json,sys; [json.loads(l) for l in open(sys.argv[1])]' $E 2>/dev/null && echo sim || echo nao)"
+confere "eventos sem leitura para outros usuários" 0 "$(stat -c %a $E | cut -c3)"
+# robô: 200 pedidos iguais viram poucas linhas (contador), o arquivo não cresce por pedido
+n0="$(wc -l < $E)"
+for _ in $(seq 200); do curl -sk -m 5 -o /dev/null --interface $FORA --resolve "$DOM:443:127.0.0.1" -X POST -H 'X-AR-Unidade: ROBO_X' -H 'X-AR-Ts: 1' -H "X-AR-Assinatura: $(printf '0%.0s' $(seq 64))" -d '{}' "https://$DOM/__ar/sinal"; done
+confere "robô (200 pedidos): no máximo 2 linhas novas" sim "$([ $(( $(wc -l < $E) - n0 )) -le 2 ] && echo sim || echo nao)"
+# texto malicioso na unidade não quebra o JSON
+curl -sk -m 5 -o /dev/null --interface $FORA --resolve "$DOM:443:127.0.0.1" -X POST -H 'X-AR-Unidade: A"}{"x ' -d '{}' "https://$DOM/__ar/sinal"
+confere "eventos continuam JSON válido depois de texto malicioso" sim "$(python3 -c 'import json,sys; [json.loads(l) for l in open(sys.argv[1])]' $E 2>/dev/null && echo sim || echo nao)"
 sleep 1; confere "token copiado para outra máquina é recusado" 404 "$(sinal UBS_CI "$tok" outra-maquina)"
 confere "token copiado: alerta no log" sim "$(grep -q 'ALERTA.*UBS_CI' $L/agentes.log && echo sim || echo nao)"
+confere "agentes: token copiado aparece como Problema" sim "$(acesso-restrito agentes 2>&1 | grep -qE '^ +UBS_CI +Problema ' && echo sim || echo nao)"
 acesso-restrito agente desvincular UBS_CI >/dev/null 2>&1
 sleep 1; confere "depois de desvincular: máquina nova aceita" 200 "$(sinal UBS_CI "$tok" outra-maquina)"
 confere "tokens dos agentes só para o root (600)" 600 "$(stat -c %a $L/agentes.conf)"
@@ -235,6 +266,22 @@ CURL_HOME="$TRAB/agente/curl" AGENTE_CONF="$TRAB/agente/agente.conf" AGENTE_DADO
   bash "$TRAB/agente-pacote/agente-ubs.sh" --agora >"$TRAB/agente.out" 2>&1; r=$?; confere "agente real (agente-ubs.sh --agora)" 0 $r; sleep 3
 [ "$r" = 0 ] || anota error "agente real: saída" "$(cat "$TRAB/agente.out" "$TRAB/agente/agente.log" 2>&1 | tail -15)"
 c="$(cod $FORA /)"; confere "agente real liberou a unidade" 200 "$c"
+testa_agente() { CURL_HOME="$TRAB/agente/curl" AGENTE_CONF="$1" AGENTE_DADOS="$TRAB/agente/dados" AGENTE_LOG="$TRAB/agente/agente.log" bash "$TRAB/agente-pacote/agente-ubs.sh" --testar 2>&1; }
+est_ag="$(sha256sum < "$TRAB/agente/dados/estado" 2>/dev/null)"
+s="$(testa_agente "$TRAB/agente/agente.conf")"; r=$?
+confere "agente --testar: conectado com sucesso" "0 sim" "$r $(grep -q 'CONECTADO COM SUCESSO' <<<"$s" && echo sim || echo nao)"
+[ "$r" = 0 ] || anota error "agente --testar" "$s"
+confere "agente --testar: reconhece a máquina vinculada" sim "$(grep -q 'esta máquina é a vinculada' <<<"$s" && echo sim || echo nao)"
+sed "s/^TOKEN=.*/TOKEN=$(printf 'e%.0s' $(seq 64))/" "$TRAB/agente/agente.conf" > "$TRAB/agente/errado.conf"
+s="$(testa_agente "$TRAB/agente/errado.conf")"; r=$?
+confere "agente --testar com token errado: falha e diz o motivo" "1 sim" "$r $(grep -q 'recusou o token' <<<"$s" && echo sim || echo nao)"
+sed "s#^SERVIDOR=.*#SERVIDOR=https://nao-existe.invalid#" "$TRAB/agente/agente.conf" > "$TRAB/agente/dns.conf"
+s="$(testa_agente "$TRAB/agente/dns.conf")"; r=$?
+confere "agente --testar com endereço inexistente: falha no DNS" "1 sim" "$r $(grep -q 'endereço não encontrado' <<<"$s" && echo sim || echo nao)"
+sed "s#^SERVIDOR=.*#SERVIDOR=https://$DOM:9#" "$TRAB/agente/agente.conf" > "$TRAB/agente/porta.conf"
+s="$(testa_agente "$TRAB/agente/porta.conf")"; r=$?
+confere "agente --testar com porta fechada: diz que a porta não está aberta" "1 sim" "$r $(grep -q 'porta de .* não está aberta' <<<"$s" && echo sim || echo nao)"
+confere "agente --testar não enviou sinal (estado do agente intocado)" "$est_ag" "$(sha256sum < "$TRAB/agente/dados/estado" 2>/dev/null)"
 confere "identidade da máquina gravada" sim "$([ -s "$TRAB/agente/dados/maquina" ] && echo sim || echo nao)"
 acesso-restrito agente revogar UBS_REAL >/dev/null 2>&1
 # instalação do agente pelo pacote da página Releases (como na documentação) e remoção

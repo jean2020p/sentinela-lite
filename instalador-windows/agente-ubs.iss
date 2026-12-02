@@ -7,8 +7,12 @@
 ;  O assistente pede o endereco da proxy, a unidade e o token (gerado na maquina
 ;  principal: acesso-restrito agente novo <UNIDADE>). Ao final, roda o diagnostico
 ;  (relogio, servidor, firewall de saida, antivirus, GPO) e mostra o resultado.
+;  Na tela de conexao, o botao "Testar conexao" confere endereco, porta, certificado,
+;  relogio e token ANTES de instalar (rota /__ar/teste: nao altera nada no servidor).
+;  Na atualizacao, os campos vem preenchidos (o token em branco mantem o atual).
 ;  Instalacao em lote:
 ;    setup.exe /VERYSILENT /SERVIDOR=https://esus.seumunicipio.uf.gov.br /UNIDADE=UBS_CENTRO /TOKEN=<64 hex>
+;    (o teste roda e vai para o log; /EXIGIRCONEXAO=1 aborta sem instalar se o teste falhar)
 ;  Codigo livre (licenca EUPL 1.2).
 ; ============================================================================
 
@@ -68,6 +72,7 @@ Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{commondesktop}\Verificar conexão com o e-SUS"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\agente-agora.ps1"""; IconFilename: "{app}\agente.ico"; Comment: "Depois de queda de energia ou reinício: confere a conexão e avisa a troca de IP na hora"
 Name: "{group}\Verificar conexão com o e-SUS"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\agente-agora.ps1"""; IconFilename: "{app}\agente.ico"
+Name: "{group}\Testar conexão com o servidor"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -NoExit -File ""{app}\agente-ubs.ps1"" -Testar"; IconFilename: "{app}\agente.ico"; Comment: "Confere endereço, porta, certificado, relógio e token (não envia sinal)"
 Name: "{group}\Diagnóstico do agente"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -NoExit -File ""{app}\agente-ubs.ps1"" -Diagnostico"; IconFilename: "{app}\agente.ico"
 Name: "{group}\Log do agente"; Filename: "{win}\notepad.exe"; Parameters: """{commonappdata}\nginx-acesso-restrito-agente\agente.log"""
 Name: "{group}\Licença (EUPL)"; Filename: "{win}\notepad.exe"; Parameters: """{app}\LICENSE"""
@@ -82,6 +87,11 @@ var
   Resultado: Integer;
   VersaoPrevAg: string;
   DowngradeAg: Boolean;
+  BotaoTestar: TNewButton;
+  Saida: TNewMemo;
+  TokenAtual, ServidorAtual, UnidadeAtual, InseguroAtual: string;
+  TesteOk: Boolean;
+  TesteDe: string;   { dados (servidor|unidade|token) do último teste aprovado }
 
 { "1.10.2" -> número comparável (cada parte até 999) }
 function VersaoNum(const s: string): Integer;
@@ -184,17 +194,128 @@ begin
   end;
 end;
 
+{ Configuração já instalada (atualização/reinstalação): preenche os campos; o token não
+  aparece na tela, e o campo vazio mantém o token atual. }
+procedure LerConfAtual();
+var
+  l: TArrayOfString;
+  i, p: Integer;
+  k, v: string;
+begin
+  TokenAtual := ''; ServidorAtual := ''; UnidadeAtual := ''; InseguroAtual := '0';
+  if not LoadStringsFromFile(ExpandConstant('{commonappdata}\nginx-acesso-restrito-agente\agente.conf'), l) then exit;
+  for i := 0 to GetArrayLength(l) - 1 do
+  begin
+    p := Pos('=', l[i]);
+    if p > 1 then
+    begin
+      k := Trim(Copy(l[i], 1, p - 1)); v := Trim(Copy(l[i], p + 1, 1000));
+      if (Length(v) >= 2) and (v[1] = '"') and (v[Length(v)] = '"') then v := Copy(v, 2, Length(v) - 2);
+      if k = 'SERVIDOR' then ServidorAtual := v
+      else if k = 'UNIDADE' then UnidadeAtual := v
+      else if k = 'TOKEN' then TokenAtual := v
+      else if k = 'INSEGURO' then InseguroAtual := v;
+    end;
+  end;
+end;
+
+function TokenEscolhido(): string;
+begin
+  Result := Lowercase(Trim(Pag.Values[2]));
+  if Result = '' then Result := TokenAtual;
+end;
+
+function Inseguro(): string;
+begin
+  Result := ExpandConstant('{param:INSEGURO|}');
+  if Result = '' then Result := InseguroAtual;
+  if Result <> '1' then Result := '0';
+end;
+
+function ValidarCampos(avisar: Boolean): Boolean;
+var
+  m: string;
+begin
+  m := '';
+  if Pos('https://', Lowercase(Trim(Pag.Values[0]))) <> 1 then m := 'Informe o endereço completo, começando por https://'
+  else if Length(Trim(Pag.Values[1])) < 2 then m := 'Informe o nome da unidade (ex.: UBS_CENTRO).'
+  else if Length(TokenEscolhido()) <> 64 then m := 'O token tem 64 caracteres (gerado na máquina principal).';
+  Result := m = '';
+  if (not Result) and avisar then MsgBox(m, mbError, MB_OK);
+end;
+
+{ Botão "Testar": o mesmo teste do agente (agente-ubs.ps1 -Testar), com a configuração
+  digitada, ANTES de instalar. Não altera nada no servidor (rota /__ar/teste). }
+function RodarTeste(): Boolean;
+var
+  conf, saidaArq, dados: string;
+  txt: AnsiString;
+  rc: Integer;
+begin
+  Result := False;
+  ExtractTemporaryFile('agente-ubs.ps1');
+  conf := ExpandConstant('{tmp}\teste-agente.conf'); saidaArq := ExpandConstant('{tmp}\teste-agente.txt');
+  DeleteFile(saidaArq);
+  SaveStringToFile(conf, 'SERVIDOR=' + Trim(Pag.Values[0]) + #13#10 + 'UNIDADE=' + Uppercase(Trim(Pag.Values[1])) + #13#10 +
+    'TOKEN=' + TokenEscolhido() + #13#10 + 'INSEGURO=' + Inseguro() + #13#10, False);
+  if Saida <> nil then Saida.Text := 'Testando a conexão com ' + Trim(Pag.Values[0]) + '...';
+  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+       '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\agente-ubs.ps1') +
+       '" -Testar -ConfArquivo "' + conf + '" -Saida "' + saidaArq + '"', '', SW_HIDE, ewWaitUntilTerminated, rc) then rc := -1;
+  DeleteFile(conf);   { o token não fica em arquivo temporário }
+  if not LoadStringFromFile(saidaArq, txt) then
+    txt := '[FALHA]  o PowerShell não executou o teste (código ' + IntToStr(rc) + ').' + #13#10 + 'Resultado: FALHOU';
+  Log('Teste de conexão do agente:' + #13#10 + txt);
+  if Saida <> nil then Saida.Text := txt;
+  Result := rc = 0;
+  dados := Trim(Pag.Values[0]) + '|' + Uppercase(Trim(Pag.Values[1])) + '|' + TokenEscolhido();
+  TesteOk := Result;
+  if Result then TesteDe := dados else TesteDe := '';
+end;
+
+procedure BotaoTestarClick(Sender: TObject);
+begin
+  if not ValidarCampos(True) then exit;
+  BotaoTestar.Enabled := False;
+  try
+    RodarTeste();
+  finally
+    BotaoTestar.Enabled := True;
+  end;
+end;
+
 procedure InitializeWizard();
 begin
-  Pag := CreateInputQueryPage(wpLicense, 'Dados do agente', 'Máquina principal e identificação da unidade',
-    'Informe o endereço da proxy (máquina principal), o nome da unidade e o token. O token é gerado na ' +
-    'máquina principal com: acesso-restrito agente novo <UNIDADE> (ou acesso-restrito.bat agente novo no Windows).');
-  Pag.Add('Endereço da proxy (ex.: https://esus.seumunicipio.uf.gov.br):', False);
+  LerConfAtual();
+  Pag := CreateInputQueryPage(wpLicense, 'Conexão com o servidor', 'Máquina principal e identificação da unidade',
+    'Informe o endereço do servidor (máquina principal), o nome da unidade e o token, e clique em Testar. O token é gerado ' +
+    'na máquina principal (painel ou: acesso-restrito agente novo <UNIDADE>).');
+  Pag.Add('Endereço do servidor (ex.: https://esus.seumunicipio.uf.gov.br):', False);
   Pag.Add('Unidade (ex.: UBS_CENTRO):', False);
-  Pag.Add('Token (64 caracteres):', True);
-  Pag.Values[0] := ExpandConstant('{param:SERVIDOR|}');
-  Pag.Values[1] := ExpandConstant('{param:UNIDADE|}');
+  if TokenAtual <> '' then
+    Pag.Add('Token (deixe em branco para manter o atual, terminado em ' + Copy(TokenAtual, 61, 4) + '):', True)
+  else
+    Pag.Add('Token (64 caracteres):', True);
+  Pag.Values[0] := ExpandConstant('{param:SERVIDOR|}'); if Pag.Values[0] = '' then Pag.Values[0] := ServidorAtual;
+  Pag.Values[1] := ExpandConstant('{param:UNIDADE|}'); if Pag.Values[1] = '' then Pag.Values[1] := UnidadeAtual;
   Pag.Values[2] := ExpandConstant('{param:TOKEN|}');
+
+  BotaoTestar := TNewButton.Create(Pag);
+  BotaoTestar.Parent := Pag.Surface;
+  BotaoTestar.Caption := 'Testar conexão';
+  BotaoTestar.Width := ScaleX(130); BotaoTestar.Height := ScaleY(25);
+  BotaoTestar.Top := Pag.Edits[2].Top + Pag.Edits[2].Height + ScaleY(10);
+  BotaoTestar.Left := Pag.Edits[2].Left;
+  BotaoTestar.OnClick := @BotaoTestarClick;
+
+  Saida := TNewMemo.Create(Pag);
+  Saida.Parent := Pag.Surface;
+  Saida.Top := BotaoTestar.Top + BotaoTestar.Height + ScaleY(6);
+  Saida.Left := Pag.Edits[2].Left; Saida.Width := Pag.SurfaceWidth - Saida.Left;
+  Saida.Height := Pag.SurfaceHeight - Saida.Top;
+  Saida.ReadOnly := True; Saida.ScrollBars := ssVertical; Saida.WordWrap := True;
+  Saida.Font.Name := 'Consolas';
+  Saida.Text := 'Clique em "Testar conexão" para conferir endereço, porta, certificado, relógio e token antes de instalar.';
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
@@ -202,13 +323,26 @@ begin
   Result := True;
   if CurPageID = Pag.ID then
   begin
-    if Pos('https://', Lowercase(Trim(Pag.Values[0]))) <> 1 then
-    begin MsgBox('Informe o endereço completo, começando por https://', mbError, MB_OK); Result := False; end
-    else if Length(Trim(Pag.Values[1])) < 2 then
-    begin MsgBox('Informe o nome da unidade (ex.: UBS_CENTRO).', mbError, MB_OK); Result := False; end
-    else if Length(Trim(Pag.Values[2])) <> 64 then
-    begin MsgBox('O token tem 64 caracteres (gerado na máquina principal).', mbError, MB_OK); Result := False; end;
+    if Silencioso() then exit;   { silencioso: validação e teste no PrepareToInstall }
+    if not ValidarCampos(True) then begin Result := False; exit; end;
+    { sem teste aprovado para estes dados: testa agora; se falhar, pergunta }
+    if TesteDe <> Trim(Pag.Values[0]) + '|' + Uppercase(Trim(Pag.Values[1])) + '|' + TokenEscolhido() then
+      if not RodarTeste() then
+        Result := MsgBox('O teste de conexão FALHOU (veja o resultado na tela).' + #13#10#13#10 +
+                         'Instalar mesmo assim? (ex.: computador preparado antes de ir para a UBS; o agente tenta a cada minuto)',
+                         mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
   end;
+end;
+
+{ Instalação silenciosa: o teste roda e vai para o log; com /EXIGIRCONEXAO=1, teste
+  reprovado aborta SEM instalar nada. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  if not Silencioso() then exit;
+  if not ValidarCampos(False) then begin Result := 'Parâmetros /SERVIDOR, /UNIDADE e /TOKEN inválidos ou ausentes.'; exit; end;
+  if (not RodarTeste()) and (ExpandConstant('{param:EXIGIRCONEXAO|0}') = '1') then
+    Result := 'O teste de conexão falhou e /EXIGIRCONEXAO=1 foi informado: nada foi instalado. Detalhes no log da instalação.';
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -218,8 +352,8 @@ begin
   if CurStep <> ssPostInstall then exit;
   WizardForm.StatusLabel.Caption := 'Configurando o agente e rodando o diagnóstico...';
   p := '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\configurar-agente.ps1') + '" -Servidor "' +
-       Trim(Pag.Values[0]) + '" -Unidade "' + Trim(Pag.Values[1]) + '" -Token "' + Lowercase(Trim(Pag.Values[2])) + '"';
-  if ExpandConstant('{param:INSEGURO|0}') = '1' then p := p + ' -Inseguro';
+       Trim(Pag.Values[0]) + '" -Unidade "' + Uppercase(Trim(Pag.Values[1])) + '" -Token "' + TokenEscolhido() + '"';
+  if Inseguro() = '1' then p := p + ' -Inseguro';
   p := p + ' -Versao "{#MyAppVersion}"';
   if VersaoPrevAg <> '' then p := p + ' -VersaoAnterior "' + VersaoPrevAg + '"';
   if DowngradeAg then p := p + ' -Downgrade';

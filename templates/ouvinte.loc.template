@@ -11,10 +11,22 @@
         proxy_intercept_errors on;
         error_page 400 401 403 404 405 409 413 429 500 502 503 504 =404 /__erro/pagina;
     }
+    # Botão "Testar" do agente: mesma assinatura, não altera nada (só confirma o token)
+    location = /__ar/teste {
+        limit_req zone=ar_sinal burst=10 nodelay;
+        client_max_body_size 4k;
+        proxy_pass http://127.0.0.1:{{OUVINTE_PORTA}};
+        proxy_set_header Host            $host;
+        proxy_set_header X-Real-IP       $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_intercept_errors on;
+        error_page 400 401 403 404 405 409 413 429 500 502 503 504 =404 /__erro/pagina;
+    }
     # O agente pergunta "qual é o meu IP público?" (sem depender de sites de terceiros)
     location = /__ar/ip {
         limit_req zone=ar_sinal burst=10 nodelay;
         default_type text/plain;
         add_header Cache-Control "no-store" always;
+        add_header X-AR-Recursos "teste" always;   # o agente sabe que pode testar o token (sem número de versão)
         return 200 "$remote_addr\n";
     }

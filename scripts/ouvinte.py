@@ -7,13 +7,20 @@ unidade. O ouvinte mantém a lista de zonas dinâmicas (listas/zonas-dinamicas.c
   - IP novo/diferente: atualiza a lista, recarrega o nginx de forma graciosa
     (nenhuma conexão cai) e registra no log;
   - sem sinal por AGENTE_EXPIRA segundos: o IP sai da lista (registrado).
+/__ar/teste: mesmo protocolo e mesma assinatura (com o caminho /__ar/teste), mas NÃO
+altera nada (nem vínculo, nem zonas, nem nginx): só confirma que o token está certo e
+responde o IP visto e a situação do vínculo. Usado pelo botão "Testar" do agente.
+Eventos (agentes-eventos.jsonl, uma linha JSON por evento): cada pedido na rota dos
+agentes, aceito ou recusado, com categoria. Repetições do mesmo IP/categoria/unidade
+dentro de 1 min viram um contador (um robô não enche o disco).
 Segurança: HMAC-SHA256 por unidade (token), janela de 5 min, nonce (anti-replay),
 comparação em tempo constante, corpo de no máximo 4 KB, escuta só em 127.0.0.1
 (o nginx encaminha /__ar/sinal e aplica limite por IP). Falha = 404 genérico.
 
 Assinatura:  HMAC(token, "POST\\n/__ar/sinal\\n" + sha256(corpo) + "\\n" + ts + "\\n" + unidade)
 Cabeçalhos:  X-AR-Unidade, X-AR-Ts (unix), X-AR-Assinatura (hex)
-Corpo JSON:  {"unidade": "UBS_CENTRO", "ip": "<IP público visto pelo agente>", "nonce": "<hex>", "maquina": "<id da máquina>"}
+Corpo JSON:  {"unidade": "UBS_CENTRO", "ip": "<IP público visto pelo agente>", "nonce": "<hex>", "maquina": "<id da máquina>",
+             "versao": "1.2.0" (opcional; agentes 1.0/1.1 não mandam)}
 Só biblioteca padrão do Python 3.
 """
 import fcntl, hashlib, hmac, ipaddress, json, os, re, subprocess, sys, threading, time
@@ -27,10 +34,14 @@ AGENTES, DIN = os.path.join(L, "agentes.conf"), os.path.join(L, "zonas-dinamicas
 ESTADO, LOG, TRAVA = os.path.join(L, "agentes-estado.json"), os.path.join(L, "agentes.log"), os.path.join(L, ".trava")
 VINCULOS = os.path.join(L, "agentes-maquinas.json")   # unidade -> máquina vinculada
 REMOTO = os.path.join(CONF_DIR, "redes-confiaveis.sh")
+EVENTOS = os.path.join(L, "agentes-eventos.jsonl")
+EVENTOS_MAX = int(os.environ.get("AGENTE_EVENTOS_MAX_MB", "20")) * 1024 * 1024   # depois disso, gira (.1)
 RX_UN = re.compile(r"^[A-Z][A-Z0-9_]{1,30}$")
 JANELA = 300
 nonces, nonces_lock = {}, threading.Lock()
 falhas, falhas_lock = {}, threading.Lock()   # limita o registro de falhas (não enche o disco)
+agreg, agreg_lock = {}, threading.Lock()     # eventos repetidos: (categoria, ip, unidade) -> contador
+RX_VERSAO = re.compile(r"^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$")
 
 
 def registrar(msg):
@@ -49,6 +60,49 @@ def registrar_falha(chave, msg):
             return
         falhas[chave] = agora
     registrar(msg)
+
+
+def _gravar_evento(reg):
+    linha = json.dumps(reg, ensure_ascii=True, separators=(",", ":")) + "\n"
+    try:
+        if os.path.exists(EVENTOS) and os.path.getsize(EVENTOS) > EVENTOS_MAX:
+            os.replace(EVENTOS, EVENTOS + ".1")
+        fd = os.open(EVENTOS, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o640)
+        with os.fdopen(fd, "a", encoding="ascii") as f:
+            f.write(linha)
+    except OSError:
+        pass   # registrar eventos nunca derruba o ouvinte
+
+
+def evento(cat, ip, un="", det="", janela=60):
+    """Um evento da rota dos agentes. Categorias: AUTENTICADO, TESTE, FALHA, ALERTA,
+    REPETIDO, FORA_DA_JANELA, IP_DIVERGENTE, DESCONHECIDO (unidade inexistente ou
+    pedido malformado: típico de robô varrendo). Repetições do mesmo (categoria, IP,
+    unidade) dentro da janela viram um contador; o sinal de rotina usa janela de 1 h."""
+    un = re.sub(r"[^A-Za-z0-9_]", "", un or "")[:31]
+    ip = re.sub(r"[^0-9A-Fa-f:.]", "", ip or "")[:45] or "?"
+    det = re.sub(r"[\x00-\x1f\x7f]", "?", det or "")[:200]
+    k = (cat, ip, un); agora = time.time()
+    with agreg_lock:
+        a = agreg.get(k)
+        if a and agora - a["t"] < a["j"]:
+            a["n"] += 1; return
+        agreg[k] = {"t": agora, "n": 0, "j": janela}
+    _gravar_evento({"quando": int(agora), "cat": cat, "ip": ip, "unidade": un, "det": det})
+
+
+def eventos_pendentes(forcar=False):
+    """Grava o contador das repetições que passaram de 1 min (chamado pela varredura)."""
+    agora = time.time(); saida = []
+    with agreg_lock:
+        for k, a in list(agreg.items()):
+            if forcar or agora - a["t"] >= a["j"]:
+                if a["n"]: saida.append((k, a))
+                del agreg[k]
+    for (cat, ip, un), a in saida:
+        _gravar_evento({"quando": int(agora), "cat": cat, "ip": ip, "unidade": un,
+                        "det": f"repetido {a['n']} vez(es) desde {time.strftime('%H:%M:%S', time.localtime(a['t']))}",
+                        "repeticoes": a["n"]})
 
 
 class Trava:  # exclusão mútua com a ferramenta acesso-restrito (flock)
@@ -138,59 +192,78 @@ class Handler(BaseHTTPRequestHandler):
         self.responder(404)
 
     def do_POST(self):
-        if self.path != "/__ar/sinal":
+        rota = self.path
+        if rota not in ("/__ar/sinal", "/__ar/teste"):
+            return self.responder(404)
+        origem = ip_normal(self.headers.get("X-Real-IP", ""))
+        un = self.headers.get("X-AR-Unidade", "")
+
+        def nega(cat, det=""):
+            evento(cat, origem or self.headers.get("X-Real-IP", ""), un, det)
             return self.responder(404)
         try:
             n = int(self.headers.get("Content-Length", "0"))
         except ValueError:
-            return self.responder(404)
+            return nega("DESCONHECIDO", "tamanho inválido")
         if n <= 0 or n > 4096:
-            return self.responder(404)
+            return nega("DESCONHECIDO", "corpo vazio ou grande demais")
         corpo = self.rfile.read(n)
-        un = self.headers.get("X-AR-Unidade", ""); ts = self.headers.get("X-AR-Ts", "")
-        sig = self.headers.get("X-AR-Assinatura", ""); origem = ip_normal(self.headers.get("X-Real-IP", ""))
+        ts = self.headers.get("X-AR-Ts", ""); sig = self.headers.get("X-AR-Assinatura", "")
         if not RX_UN.match(un) or not re.fullmatch(r"[0-9]{1,12}", ts) or not re.fullmatch(r"[0-9a-f]{64}", sig) or not origem:
-            return self.responder(404)
+            return nega("DESCONHECIDO", "cabeçalhos ausentes ou inválidos")
         token = ler_tokens().get(un)
-        if token is None or abs(time.time() - int(ts)) > JANELA:
-            return self.responder(404)
-        msg = f"POST\n/__ar/sinal\n{hashlib.sha256(corpo).hexdigest()}\n{ts}\n{un}".encode()
+        if token is None:
+            return nega("DESCONHECIDO", "unidade inexistente")
+        if abs(time.time() - int(ts)) > JANELA:
+            return nega("FORA_DA_JANELA", f"relógio do agente {int(ts) - int(time.time()):+d} s")
+        msg = f"POST\n{rota}\n{hashlib.sha256(corpo).hexdigest()}\n{ts}\n{un}".encode()
         if not hmac.compare_digest(hmac.new(token, msg, hashlib.sha256).hexdigest(), sig):
             registrar_falha(un + origem, f"FALHA\t{un}\tassinatura inválida vinda de {origem}")
-            return self.responder(404)
+            return nega("FALHA", "assinatura inválida (token errado?)")
         try:
             dados = json.loads(corpo)
             nonce = str(dados.get("nonce", "")); informado = str(dados.get("ip", ""))
             maquina = str(dados.get("maquina", ""))
             nome = re.sub(r"[^A-Za-z0-9_.-]", "", str(dados.get("nome", "")))[:40] or "?"
             placa = re.sub(r"[^A-Za-z0-9 *]", "", str(dados.get("placa", "")))[:24] or "?"
+            versao = str(dados.get("versao", ""))
         except (ValueError, AttributeError):
-            return self.responder(404)
+            return nega("FALHA", "corpo inválido")
+        versao = versao if RX_VERSAO.match(versao) else ""
         if dados.get("unidade") != un or not re.fullmatch(r"[0-9a-f]{16,64}", nonce) or not re.fullmatch(r"[0-9a-f]{16,64}", maquina):
-            return self.responder(404)
+            return nega("FALHA", "corpo inválido")
         with nonces_lock:
             agora = time.time()
             for k in [k for k, v in nonces.items() if agora - v > 2 * JANELA]: del nonces[k]
             if nonce in nonces:
-                return self.responder(404)   # sinal repetido (replay)
+                return nega("REPETIDO", "sinal repetido (replay)")
             nonces[nonce] = agora
         # O IP informado faz parte do que foi assinado: se veio de OUTRO endereço, o sinal
         # foi capturado e reenviado por terceiros (ou há um proxy no caminho). Recusado.
         if informado and ip_normal(informado) != origem:
             informado = re.sub(r"[^0-9A-Fa-f:.]", "", informado)[:45]
             registrar_falha(un + origem, f"AVISO\t{un}\to agente assinou {informado}, mas o sinal veio de {origem}; recusado")
-            return self.responder(404)
+            return nega("IP_DIVERGENTE", f"assinou {informado}")
+        if rota == "/__ar/teste":
+            # Teste: NADA muda (vínculo, zonas, estado, nginx). Só responde se está tudo certo.
+            vinc = ler_json(VINCULOS)
+            atual_v = vinc.get(un); id_v = atual_v.get("maquina") if isinstance(atual_v, dict) else atual_v
+            situacao = "livre" if not id_v else ("este" if id_v == maquina else "outro")
+            evento("TESTE", origem, un, f"vínculo {situacao}" + (f"; agente {versao}" if versao else ""))
+            return self.responder(200, json.dumps({"ok": True, "teste": True, "unidade": un, "ip": origem, "vinculo": situacao,
+                                                   "hora_servidor": int(time.time()), "expira_em": EXPIRA}).encode() + b"\n",
+                                  "application/json")
         mudou = False
         with Trava():
             # relê o token aqui dentro: se a unidade foi revogada enquanto o sinal era
             # conferido, ele não pode recriar a zona
             if ler_tokens().get(un) != token:
-                return self.responder(404)
+                return nega("FALHA", "unidade revogada durante o sinal")
             # horário sempre crescente por unidade (gravado: vale mesmo depois de reiniciar,
             # quando a memória dos nonces se perde)
             est = ler_estado(); atual = est.get(un)
             if atual and int(ts) <= int(atual.get("ts", 0)):
-                return self.responder(404)
+                return nega("REPETIDO", "horário repetido ou anterior ao último sinal")
             # Cada unidade fica VINCULADA à máquina do primeiro sinal válido: o token
             # copiado para outro computador é recusado (alerta no log). O vínculo
             # sobrevive à expiração; trocar o PC da UBS: acesso-restrito agente desvincular
@@ -201,16 +274,21 @@ class Handler(BaseHTTPRequestHandler):
                 registrar(f"VINCULADO\t{un}\tmáquina {maquina[:12]} ({nome}, placa {placa})")
             elif id_v != maquina:
                 registrar(f"ALERTA\t{un}\toutra máquina ({maquina[:12]}, {nome}, placa {placa}) usou o token da unidade, vinda de {origem}; recusado")
-                return self.responder(404)
+                return nega("ALERTA", f"token usado em outra máquina ({nome})")
             if atual and atual.get("ip") == origem:
-                atual["ultimo"] = time.time(); atual["ts"] = int(ts); gravar(ESTADO, json.dumps(est))   # nada muda no nginx
+                atual["ultimo"] = time.time(); atual["ts"] = int(ts)   # nada muda no nginx
+                if versao: atual["versao"] = versao
+                gravar(ESTADO, json.dumps(est))
+                evento("AUTENTICADO", origem, un, "mesmo IP", janela=3600)   # rotina: 1 linha por hora
             else:
                 anterior = open(DIN, encoding="utf-8").read() if os.path.exists(DIN) else ""
                 velho = atual.get("ip") if atual else None
                 est[un] = {"ip": origem, "desde": time.time(), "ultimo": time.time(), "ts": int(ts)}
+                if versao: est[un]["versao"] = versao
                 if aplicar(est, anterior):
                     gravar(ESTADO, json.dumps(est)); mudou = True
                     registrar(f"MUDOU\t{un}\tde {velho} para {origem}" if velho else f"NOVO\t{un}\t{origem}")
+                    evento("AUTENTICADO", origem, un, f"IP mudou (antes {velho})" if velho else "IP novo")
                 else:
                     return self.responder(503)
         self.responder(200, json.dumps({"ok": True, "unidade": un, "ip": origem, "mudou": mudou, "expira_em": EXPIRA}).encode() + b"\n",
@@ -220,6 +298,7 @@ class Handler(BaseHTTPRequestHandler):
 def varredura():
     while True:
         time.sleep(60)
+        eventos_pendentes()
         try:
             with Trava():
                 est = ler_estado(); agora = time.time()

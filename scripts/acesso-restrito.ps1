@@ -228,11 +228,41 @@ function Invoke-Agente([string]$sub, [string]$un) {
         'listar' {
             $e = Get-JsonHash $ESTA; $v = Get-JsonHash $VINC
             $uns = @([IO.File]::ReadAllLines($AGT, $utf8) | Where-Object { $_ -match '^\s*([A-Z][A-Z0-9_]{1,30})\s+[0-9a-f]{64}' } | ForEach-Object { ($_ -split '\s+')[0] })
+            # Situacao (mesma regra do Linux): Conectado = sinal nos ultimos 10 min (2 x intervalo
+            # do agente); Atrasado = ate AGENTE_EXPIRA sem sinal (IP ainda liberado); Sem sinal = o
+            # IP ja saiu; Nunca conectou; Problema = recusa recente (token, outra maquina, relogio).
+            $agora = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); $INTERVALO = 300
+            $ultOk = @{}; $ultProb = @{}
+            $evt = Join-Path (Split-Path $AGT -Parent) 'agentes-eventos.jsonl'
+            if (Test-Path $evt) {
+                foreach ($l in (Get-Content $evt -Tail 20000)) {
+                    try { $x = $l | ConvertFrom-Json } catch { continue }
+                    $q = [int64]$x.quando
+                    if ($x.cat -eq 'AUTENTICADO') { if (-not $ultOk[$x.unidade] -or $q -gt $ultOk[$x.unidade]) { $ultOk[$x.unidade] = $q } }
+                    elseif ($x.cat -in 'ALERTA', 'FALHA', 'IP_DIVERGENTE', 'FORA_DA_JANELA') { $ultProb[$x.unidade] = @($q, $x.cat, $x.det) }
+                }
+            }
+            function Format-Ha([int64]$s) { if ($s -lt 60) { "ha $s s" } elseif ($s -lt 3600) { "ha $([int][Math]::Floor($s / 60)) min" } elseif ($s -lt 172800) { 'ha {0} h {1:00} min' -f [int][Math]::Floor($s / 3600), [int][Math]::Floor(($s % 3600) / 60) } else { "ha $([int][Math]::Floor($s / 86400)) dias" } }
             if (-not $uns) { Write-Host '  (nenhum agente cadastrado)' }
+            else { Write-Host ('  {0,-16} {1,-15} {2,-24} {3,-22} {4,-12} {5}' -f 'UNIDADE', 'SITUACAO', 'ULTIMO SINAL', 'IP', 'AGENTE', 'MAQUINA') }
+            $cont = @{}
             foreach ($u in $uns) {
-                $x = $v[$u]; $maq = $(if ($x -is [string]) { "maquina $($x.Substring(0,12))" } elseif ($x) { "maquina $(([string]$x.maquina).Substring(0,12)), $($x.nome), placa $($x.placa)" } else { 'sem maquina vinculada' })
-                if ($e[$u]) { $idade = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - [int64]$e[$u].ultimo; Write-Host ('  {0,-16} ATIVO    {1,-22} ultimo sinal ha {2} min  ({3})' -f $u, $e[$u].ip, [int]($idade / 60), $maq) }
-                else { Write-Host ('  {0,-16} inativo  (sem sinal valido)  ({1})' -f $u, $maq) }
+                $x = $v[$u]; $maq = $(if ($x -is [string]) { $x.Substring(0, 12) } elseif ($x) { "$($x.nome) ($(([string]$x.maquina).Substring(0,12)))" } else { '-' })
+                $d = $e[$u]; $ultimo = $(if ($d) { [int64]$d.ultimo } elseif ($ultOk[$u]) { $ultOk[$u] } else { 0 })
+                $sit = $(if ($d) { if ($agora - [int64]$d.ultimo -lt 2 * $INTERVALO) { 'Conectado' } else { 'Atrasado' } } elseif ($x) { 'Sem sinal' } else { 'Nunca conectou' })
+                $p = $ultProb[$u]
+                if ($p -and $p[0] -gt $ultimo -and ($agora - $p[0]) -lt 3600) { $sit = 'Problema' }
+                $cont[$sit] = 1 + [int]$cont[$sit]
+                $ver = $(if ($d -and $d.versao) { $d.versao } elseif ($d) { '1.1.0 ou ant.' } else { '-' })
+                $sinal = $(if ($ultimo) { [DateTimeOffset]::FromUnixTimeSeconds($ultimo).ToLocalTime().ToString('dd/MM HH:mm') + ' ' + (Format-Ha ($agora - $ultimo)) } else { 'nunca' })
+                Write-Host ('  {0,-16} {1,-15} {2,-24} {3,-22} {4,-12} {5}' -f $u, $sit, $sinal, $(if ($d) { $d.ip } else { '-' }), $ver, $maq)
+                if ($sit -eq 'Problema') { Write-Host ('  {0,-16} -> {1} {2}: {3}' -f '', $p[1], (Format-Ha ($agora - $p[0])), $p[2]) }
+            }
+            if ($uns) {
+                Write-Host ''
+                Write-Host ('  ' + (($cont.Keys | Sort-Object | ForEach-Object { "$($cont[$_]) $($_.ToLower())" }) -join ', '))
+                Write-Host '  Conectado: sinal nos ultimos 10 min. Atrasado: o IP continua liberado ate AGENTE_EXPIRA sem sinal.'
+                Write-Host '  Sem sinal: o IP ja saiu da zona. Problema: recusa recente (token errado, outra maquina, relogio). Detalhes: agentes-eventos.jsonl'
             }
         }
         { $_ -in 'revogar', 'desvincular' } {
@@ -365,6 +395,7 @@ switch ($Acao) {
     'remover'   { Invoke-Remover $Ip }
     'listar'    { Show-Lista }
     'agente'    { Invoke-Agente $(if ($Ip) { $Ip } else { 'listar' }) $Arg3 }
+    'agentes'   { Invoke-Agente 'listar' '' }
     'diagnostico' { Show-Diagnostico }
     default     { Write-Host "Acao desconhecida: $Acao (use: consultar | liberar | bloquear | remover | listar | agente | diagnostico)"; exit 1 }
 }

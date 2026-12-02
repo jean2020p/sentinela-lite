@@ -8,10 +8,17 @@
 # Uso manual: powershell -ExecutionPolicy Bypass -File agente-ubs.ps1 [-Diagnostico]
 #   -Agora: verificacao de EMERGENCIA (atalho na area de trabalho): confere a comunicacao,
 #           ve se o IP mudou e envia na hora; resultado legivel pelo usuario comum.
-param([switch]$Diagnostico, [switch]$Agora, [switch]$CriarIdentidade)
+#   -Testar: botao "Testar" (instalador e menu Iniciar): confere endereco, porta, certificado,
+#           relogio e o token (rota /__ar/teste, que NAO altera nada no servidor). Nao envia sinal.
+#           -ConfArquivo: testa outra configuracao (a do instalador, antes de instalar);
+#           -Saida: grava o resultado tambem num arquivo (o instalador mostra na tela).
+param([switch]$Diagnostico, [switch]$Agora, [switch]$CriarIdentidade, [switch]$Testar, [string]$ConfArquivo = '', [string]$Saida = '')
 $ErrorActionPreference = 'Stop'
 $Dir = Join-Path $env:ProgramData 'nginx-acesso-restrito-agente'
 $CONF = Join-Path $Dir 'agente.conf'; $LOG = Join-Path $Dir 'agente.log'; $EST = Join-Path $Dir 'estado.json'
+if ($ConfArquivo) { $CONF = $ConfArquivo }
+$VERSAO_AG = ''
+try { $m = Select-String -Path (Join-Path $Dir 'versao.env') -Pattern '^VERSAO=(\d{1,3}\.\d{1,3}\.\d{1,3})$' -ErrorAction Stop | Select-Object -First 1; if ($m) { $VERSAO_AG = $m.Matches[0].Groups[1].Value } } catch { }
 $ORIGEM = 'nginx-acesso-restrito-agente'
 $utf8 = New-Object Text.UTF8Encoding($false)
 
@@ -46,7 +53,7 @@ function Test-SerialConfiavel([string]$s) {   # recusa seriais genericos de fabr
     return ($v -notmatch '^(none|default string|n/a|na|to be filled( by o\.?e\.?m\.?)?|not specified|not applicable|unknown|invalid|x+|(system|base ?board|chassis|board|product|mother ?board)( serial( number)?)?( number)?|serial ?number|s/?n|0123456789|123456789|1234567890|12345678|oem|o\.e\.m\.?|default|not available|unavailable|empty|null)$')
 }
 function Get-SerialPlaca { try { return [string](Get-CimInstance -ClassName Win32_BaseBoard -ErrorAction Stop | Select-Object -First 1).SerialNumber } catch { return '' } }
-function Get-Maquina([switch]$Criar) {   # @{id; nome; placa}
+function Get-Maquina([switch]$Criar, [switch]$SemGravar) {   # @{id; nome; placa}
     $arq = Join-Path $Dir 'maquina.json'; $guid = Get-MachineGuid
     if (Test-Path $arq) {
         $m = [IO.File]::ReadAllText($arq, $utf8) | ConvertFrom-Json
@@ -58,6 +65,7 @@ function Get-Maquina([switch]$Criar) {   # @{id; nome; placa}
     $base = $(if (Test-SerialConfiavel $serial) { "placa:$($serial.Trim())|guid:$guid" } else { "guid:$guid" })
     $placa = $(if (Test-SerialConfiavel $serial) { '***' + $serial.Trim().Substring($serial.Trim().Length - 3) } else { 'sem serial confiavel' })
     $m = @{ id = (Get-Sha "nginx-acesso-restrito:$base").Substring(0, 32); guid = (Get-Sha "guid:$guid"); placa = $placa; criado = (Get-Date -Format 'dd/MM/yyyy HH:mm') }
+    if ($SemGravar) { return @{ id = $m.id; nome = $env:COMPUTERNAME; placa = $placa } }   # teste antes de instalar
     [IO.File]::WriteAllText($arq, (ConvertTo-Json $m -Compress), $utf8)
     return @{ id = $m.id; nome = $env:COMPUTERNAME; placa = $placa }
 }
@@ -74,24 +82,95 @@ function Get-IpPublico([string]$servidor) {
     if (-not [Net.IPAddress]::TryParse($ip, [ref]$o)) { throw "resposta inesperada do servidor: '$ip'" }
     return @($ip, $r.Headers['Date'])
 }
-function Send-Sinal($c, [string]$ip) {
+function Send-Assinado($c, [string]$ip, [string]$rota = '/__ar/sinal', $mq = $null) {   # devolve o corpo da resposta
     $ts = [string][DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     $rng =New-Object Security.Cryptography.RNGCryptoServiceProvider; $nb = New-Object byte[] 16; $rng.GetBytes($nb); $nonce = Get-Hex $nb
-    $mq = Get-Maquina
+    if (-not $mq) { $mq = Get-Maquina }
     $nome = ($mq.nome -replace '[^A-Za-z0-9_.-]', '')
-    $corpo = '{"unidade":"' + $c.UNIDADE + '","ip":"' + $ip + '","nonce":"' + $nonce + '","maquina":"' + $mq.id + '","nome":"' + $nome + '","placa":"' + ($mq.placa -replace '[^A-Za-z0-9 *]', '') + '"}'
+    $corpo = '{"unidade":"' + $c.UNIDADE + '","ip":"' + $ip + '","nonce":"' + $nonce + '","maquina":"' + $mq.id + '","nome":"' + $nome + '","placa":"' + ($mq.placa -replace '[^A-Za-z0-9 *]', '') + '"'
+    if ($VERSAO_AG) { $corpo += ',"versao":"' + $VERSAO_AG + '"' }
+    $corpo += '}'
     $cb = $utf8.GetBytes($corpo)
     $sha = Get-Hex ([Security.Cryptography.SHA256]::Create().ComputeHash($cb))
     $h = New-Object Security.Cryptography.HMACSHA256 (, (Get-HexBytes $c.TOKEN))
-    $sig = Get-Hex ($h.ComputeHash($utf8.GetBytes("POST`n/__ar/sinal`n$sha`n$ts`n$($c.UNIDADE)")))
-    $r = Invoke-WebRequest -UseBasicParsing "$($c.SERVIDOR)/__ar/sinal" -Method Post -Body $cb -ContentType 'application/json' -TimeoutSec 15 `
+    $sig = Get-Hex ($h.ComputeHash($utf8.GetBytes("POST`n$rota`n$sha`n$ts`n$($c.UNIDADE)")))
+    $r = Invoke-WebRequest -UseBasicParsing "$($c.SERVIDOR)$rota" -Method Post -Body $cb -ContentType 'application/json' -TimeoutSec 15 `
         -Headers @{ 'X-AR-Unidade' = $c.UNIDADE; 'X-AR-Ts' = $ts; 'X-AR-Assinatura' = $sig }
-    if ([string]$r.Content -notmatch '"ok":\s*true') { throw 'resposta inesperada do servidor' }
+    if ($r.Content -is [byte[]]) { return $utf8.GetString($r.Content) }
+    return [string]$r.Content
+}
+function Send-Sinal($c, [string]$ip) {
+    if ((Send-Assinado $c $ip '/__ar/sinal') -notmatch '"ok":\s*true') { throw 'resposta inesperada do servidor' }
+}
+# Teste de conexao (botao "Testar"): cada passo diz o que falhou, em linguagem simples.
+function Invoke-Teste {
+    $L = New-Object System.Collections.Generic.List[string]; $ok = $true
+    function Add-L([string]$n, [string]$m) { $L.Add(('[{0}]' -f $n).PadRight(9) + $m); Write-Host (('[{0}]' -f $n).PadRight(9) + $m) }
+    try { $c = Get-Conf } catch { Add-L 'FALHA' "configuracao nao encontrada ($CONF)"; return @($false, $L) }
+    if ($c.SERVIDOR -notmatch '^https://[A-Za-z0-9.:-]+$') { Add-L 'FALHA' 'endereco do servidor invalido: precisa comecar com https://'; return @($false, $L) }
+    if ($c.UNIDADE -cnotmatch '^[A-Z][A-Z0-9_]{1,30}$') { Add-L 'FALHA' "unidade invalida: '$($c.UNIDADE)' (ex.: UBS_CENTRO)"; return @($false, $L) }
+    if ($c.TOKEN -cnotmatch '^[0-9a-f]{64}$') { Add-L 'FALHA' 'token invalido (64 caracteres de 0-9 e a-f, gerado na maquina principal)'; return @($false, $L) }
+    Write-Host "Testando a conexao com $($c.SERVIDOR) (unidade $($c.UNIDADE))"
+    $hp = $c.SERVIDOR.Substring(8); $h = ($hp -split ':')[0]; $porta = 443; if ($hp -match ':(\d+)$') { $porta = [int]$Matches[1] }
+    try { $ips = @([Net.Dns]::GetHostAddresses($h) | ForEach-Object { $_.IPAddressToString } | Select-Object -First 3); Add-L 'OK' "endereco encontrado (DNS: $($ips -join ', '))" }
+    catch { Add-L 'FALHA' "endereco nao encontrado (DNS): confira o que foi digitado ($h)"; return @($false, $L) }
+    $tcp = New-Object Net.Sockets.TcpClient
+    try {
+        $ar = $tcp.BeginConnect($h, $porta, $null, $null)
+        if (-not $ar.AsyncWaitHandle.WaitOne(10000)) { Add-L 'FALHA' "sem resposta em 10 s: algum firewall esta bloqueando o caminho ate ${h}:$porta"; return @($false, $L) }
+        $tcp.EndConnect($ar)
+    } catch { Add-L 'FALHA' "conexao recusada: a porta $porta de $h nao esta aberta (firewall da UBS ou do servidor)"; return @($false, $L) }
+    finally { $tcp.Close() }
+    Initialize-Tls ($c.INSEGURO -eq '1')
+    try { $r = Invoke-WebRequest -UseBasicParsing "$($c.SERVIDOR)/__ar/ip" -TimeoutSec 15 }
+    catch [Net.WebException] {
+        $st = $_.Exception.Status
+        if ($st -eq 'TrustFailure') { Add-L 'FALHA' "certificado invalido ou de outro site: confira o endereco (o servidor precisa de certificado valido para $h)" }
+        elseif ($st -eq 'SecureChannelFailure') { Add-L 'FALHA' "falha ao estabelecer a conexao segura (TLS) com ${h}:$porta" }
+        elseif ($_.Exception.Response) { Add-L 'FALHA' "o endereco respondeu (HTTP $([int]$_.Exception.Response.StatusCode)), mas nao como o servidor dos agentes: confira o endereco e a porta, e se o ouvinte esta ligado no servidor (OUVINTE=1)" }
+        else { Add-L 'FALHA' "erro de comunicacao com ${h}:$porta ($($_.Exception.Message))" }
+        return @($false, $L)
+    }
+    if ($c.INSEGURO -eq '1') { Add-L 'AVISO' 'certificado NAO conferido (INSEGURO=1, so para teste)' } else { Add-L 'OK' "conexao segura (certificado valido para $h)" }
+    $ip = $(if ($r.Content -is [byte[]]) { $utf8.GetString($r.Content) } else { [string]$r.Content }).Trim(); $o = $null
+    if (-not [Net.IPAddress]::TryParse($ip, [ref]$o)) { Add-L 'FALHA' 'o endereco respondeu, mas nao como o servidor dos agentes: confira o endereco e a porta'; return @($false, $L) }
+    Add-L 'OK' "servidor Sentinela respondeu; IP desta rede visto pelo servidor: $ip"
+    if ($r.Headers['Date']) {
+        $dif = [int]((Get-Date).ToUniversalTime() - ([DateTime]::Parse($r.Headers['Date'])).ToUniversalTime()).TotalSeconds
+        if ([Math]::Abs($dif) -gt 300) { Add-L 'FALHA' ("o relogio deste computador esta {0} min {1}: o servidor recusa sinais com mais de 5 min de diferenca (acerte a hora: w32tm /resync)" -f [int]([Math]::Abs($dif) / 60), $(if ($dif -gt 0) { 'adiantado' } else { 'atrasado' })); $ok = $false }
+        elseif ([Math]::Abs($dif) -gt 60) { Add-L 'AVISO' "relogio com $([Math]::Abs($dif)) s de diferenca do servidor (o limite e 5 min; confira a sincronizacao de hora)" }
+        else { Add-L 'OK' "relogio certo (diferenca de $([Math]::Abs($dif)) s)" }
+    }
+    if ($ok) {
+        if ([string]$r.Headers['X-AR-Recursos'] -match 'teste') {
+            try { $mq = Get-Maquina -Criar -SemGravar } catch { Add-L 'FALHA' $_.Exception.Message; return @($false, $L) }
+            try {
+                $resp = Send-Assinado $c $ip '/__ar/teste' $mq
+                $vinc = ''; if ($resp -match '"vinculo":\s*"([a-z]+)"') { $vinc = $Matches[1] }
+                switch ($vinc) {
+                    'livre' { Add-L 'OK' "token aceito para $($c.UNIDADE); maquina: livre (sera vinculada a este computador no primeiro sinal)" }
+                    'este' { Add-L 'OK' "token aceito para $($c.UNIDADE); esta maquina e a vinculada a unidade" }
+                    'outro' { Add-L 'FALHA' "token certo, mas a unidade $($c.UNIDADE) esta vinculada a OUTRO computador: peca ao administrador para desvincular (acesso-restrito agente desvincular $($c.UNIDADE))"; $ok = $false }
+                    default { Add-L 'OK' "token aceito para $($c.UNIDADE)" }
+                }
+            } catch { Add-L 'FALHA' 'o servidor recusou o token: confira a unidade e o token (ou o token foi revogado)'; $ok = $false }
+        } else { Add-L 'AVISO' 'conexao OK, mas o servidor e de uma versao anterior e nao permite testar o token (atualize o servidor para o teste completo)' }
+    }
+    return @($ok, $L)
 }
 function Get-Estado { if (Test-Path $EST) { try { return ([IO.File]::ReadAllText($EST, $utf8) | ConvertFrom-Json) } catch { } }; return [pscustomobject]@{ ip = ''; envio = 0; falhando = $false } }
 function Save-Estado([string]$ip, [int64]$envio, [bool]$falhando) { [IO.File]::WriteAllText($EST, (ConvertTo-Json @{ ip = $ip; envio = $envio; falhando = $falhando } -Compress), $utf8) }
 
 if ($CriarIdentidade) { $m = Get-Maquina -Criar; Write-Host "Identidade da maquina: $($m.id.Substring(0,12)) ($($m.nome), placa $($m.placa))"; exit 0 }
+
+# ---------------------------------------------------------------- teste de conexao
+if ($Testar) {
+    $res = Invoke-Teste; $ok = [bool]$res[0]; $linhas = $res[1]
+    $fim = $(if ($ok) { 'Resultado: CONECTADO COM SUCESSO' } else { 'Resultado: FALHOU (veja acima)' })
+    Write-Host $fim
+    if ($Saida) { try { [IO.File]::WriteAllText($Saida, (($linhas -join "`r`n") + "`r`n" + $fim + "`r`n"), $utf8) } catch { } }
+    exit $(if ($ok) { 0 } else { 1 })
+}
 
 # ---------------------------------------------------------------- verificacao de emergencia
 if ($Agora) {

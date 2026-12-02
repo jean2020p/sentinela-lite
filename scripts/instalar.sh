@@ -36,7 +36,8 @@ else
   if [ "${PERMITIR_DOWNGRADE:-0}" != 1 ]; then
     echo "Instalação interrompida: está instalada a versão $VERSAO_ANT, MAIS NOVA que esta ($VERSAO_NOVA)."
     echo "  Use o pacote da versão mais nova, ou desfaça a atualização: sudo /var/backups/acesso-restrito/reverter.sh"
-    echo "  Para voltar de versão mesmo assim:  sudo PERMITIR_DOWNGRADE=1 ./instalar.sh"
+    echo "  Para voltar de versão mesmo assim (problema crítico na mais nova), na pasta deste pacote:"
+    echo "      sudo PERMITIR_DOWNGRADE=1 ./instalar-linux.sh"
     exit 1
   fi
   echo "AVISO: voltando da versão $VERSAO_ANT para a $VERSAO_NOVA (PERMITIR_DOWNGRADE=1)."

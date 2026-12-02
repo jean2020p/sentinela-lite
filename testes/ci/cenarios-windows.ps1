@@ -492,6 +492,8 @@ Secao '9e. Bloqueio por pais (GEOBLOQUEIO)'
 $geoD = Join-Path $Trab 'geo-fonte'; New-Item -ItemType Directory -Force $geoD | Out-Null
 [IO.File]::WriteAllText((Join-Path $geoD 'lacnic'), "lacnic|BR|ipv4|127.0.0.20|4|20200101|allocated|1`nlacnic|AR|ipv4|127.0.0.24|8|20200101|allocated|1`n", $utf8)
 $env:GEO_FONTE = $geoD
+# as secoes anteriores ja baixaram a lista real (mesmo pais): apaga para a 1a carga vir da lista de teste
+Remove-Item "$L\paises.db", "$L\paises-permitidos.conf" -Force -ErrorAction SilentlyContinue
 Set-EnvVal 'GEOBLOQUEIO' '1'; Set-EnvVal 'GEO_PAISES' 'BR'; $r = Invoke-Reaplicar; Confere 'reaplicar com bloqueio por pais' 'True' ($r -in 0, 2)
 $permGeo = "$L\paises-permitidos.conf"
 for ($i = 0; $i -lt 120 -and -not (Select-String -Path $permGeo -Pattern '^127\.0\.0\.20/30 1;' -Quiet -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }

@@ -545,6 +545,8 @@ secao "9e. Bloqueio por país (GEOBLOQUEIO)"
 GEOD="$TRAB/geo-fonte"; mkdir -p "$GEOD"
 printf 'lacnic|BR|ipv4|127.0.0.20|4|20200101|allocated|1\nlacnic|AR|ipv4|127.0.0.24|8|20200101|allocated|1\n' > "$GEOD/lacnic"
 export GEO_FONTE="$GEOD"
+# as seções anteriores já baixaram a lista real (mesmo país): apaga para a 1ª carga vir da lista de teste
+rm -f "$LC/paises.db" "$LC/paises-permitidos.conf"
 env_set GEOBLOQUEIO 1; env_set GEO_PAISES BR; instala; confere "reinstalar com bloqueio por país" 0 $?
 for _ in $(seq 90); do grep -q '^127\.0\.0\.20/30 1;' "$LC/paises-permitidos.conf" 2>/dev/null && break; sleep 1; done
 confere "lista dos países permitidos gerada (1ª carga)" sim "$(grep -q '^127\.0\.0\.20/30 1;' "$LC/paises-permitidos.conf" && echo sim || echo nao)"

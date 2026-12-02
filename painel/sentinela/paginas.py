@@ -2,6 +2,7 @@
 só: e()). Nenhum script inline, nenhum atributo de evento, nenhum style="": a CSP do
 painel proíbe. Componentes: layout (menu lateral), cartão, selo, tabela, número."""
 import html
+import re
 import time
 import urllib.parse
 
@@ -71,7 +72,24 @@ def tabela(cabecalhos, linhas, vazio="Nada por aqui."):
     if not linhas:
         return f'<div class="vazio">{icone("ok")}<p>{e(vazio)}</p></div>'
     th = "".join(f"<th>{e(c)}</th>" for c in cabecalhos)
-    return f'<div class="tabela"><table><thead><tr>{th}</tr></thead><tbody>{"".join(linhas)}</tbody></table></div>'
+    # telas estreitas: cada linha vira um cartão; o rótulo de cada célula vem do cabeçalho.
+    # O tamanho (pelo número de colunas) diz a partir de que largura do cartão isso acontece.
+    rotulos = [e(c) for c in cabecalhos]
+    n = len(cabecalhos)
+    tam = "t-largo" if n >= 7 else "t-medio" if n >= 5 else "t-curto" if n >= 3 else "t-mini"
+    return (f'<div class="tabela {tam}"><table><thead><tr>{th}</tr></thead>'
+            f'<tbody>{"".join(_rotular(x, rotulos) for x in linhas)}</tbody></table></div>')
+
+
+def _rotular(linha, rotulos):
+    """Põe data-rotulo="<cabeçalho>" em cada <td> da linha, na ordem."""
+    i = [0]
+
+    def um(_m):
+        r = rotulos[i[0]] if i[0] < len(rotulos) else ""
+        i[0] += 1
+        return f'<td data-rotulo="{r}"'
+    return re.sub(r"<td(?=[\s>])", um, linha)
 
 
 def numero(valor, rotulo, detalhe="", tipo="", href="", ic="inicio"):

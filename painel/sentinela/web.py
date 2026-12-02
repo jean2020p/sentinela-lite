@@ -358,17 +358,20 @@ def auditoria_get(h):
         args.append(acao)
     rs = h.painel.banco.todos(sql + " ORDER BY id DESC LIMIT 300", *args)
     acoes = [r["acao"] for r in h.painel.banco.todos("SELECT DISTINCT acao FROM auditoria ORDER BY acao")]
-    opcoes = "".join(f'<option value="{e(a)}"{" selected" if a == acao else ""}>{e(a)}</option>' for a in acoes)
-    linhas = "".join(f"<tr><td>{paginas.data(r['quando'])}</td><td>{e(r['usuario'])}</td><td>{e(r['ip'])}</td>"
-                     f"<td>{e(r['acao'])}</td><td>{e(r['alvo'])}</td><td>{e(r['resultado'])}</td>"
-                     f"<td class='det'>{e(r['detalhes'] if r['detalhes'] != '{}' else '')}</td></tr>" for r in rs)
+    linhas = [f"<tr><td class='data'>{paginas.data(r['quando'])}</td><td>{e(r['usuario'] or '-')}</td><td class='mono'>{e(r['ip'])}</td>"
+              f"<td>{e(r['acao'])}</td><td>{e(r['alvo'] or '-')}</td>"
+              f"<td>{paginas.selo(r['resultado'], 'ok' if r['resultado'] == 'ok' else 'perigo' if r['resultado'] in ('erro', 'recusado') else 'aviso')}</td>"
+              f"<td class='det'>{e(r['detalhes'] if r['detalhes'] != '{}' else '')}</td></tr>" for r in rs]
     ok, msg = auditoria.conferir(h.painel.banco)
-    corpo = (f'<p class="{"aviso" if ok else "erro"}">{e(msg)}</p>'
-             f'<form method="get" action="/auditoria" class="filtro"><label>Ação<select name="acao"><option value="">todas</option>{opcoes}</select></label>'
-             f'<button type="submit">Filtrar</button></form>'
-             f'<table><thead><tr><th>Quando</th><th>Quem</th><th>IP</th><th>Ação</th><th>Alvo</th><th>Resultado</th><th>Detalhes</th></tr></thead>'
-             f'<tbody>{linhas}</tbody></table>')
-    h.html(paginas.layout("Auditoria", corpo, _usuario(h), h.sessao["csrf"], ativo="/auditoria"))
+    filtro = ('<form method="get" action="/auditoria" class="filtro">'
+              + paginas.escolha("acao", "Ação", [("", "todas")] + [(x, x) for x in acoes], acao)
+              + '<button type="submit" class="secundario">Filtrar</button></form>')
+    corpo = (f'<div class="msg {"msg-ok" if ok else "msg-erro"}">{paginas.icone("ok" if ok else "alerta")}<p>{e(msg)}</p></div>'
+             + paginas.cartao("Registros do painel", filtro + paginas.tabela(
+                 ["Quando", "Quem", "IP", "Ação", "Alvo", "Resultado", "Detalhes"], linhas, "Nenhum registro."),
+                 descricao="Tudo o que foi feito pelo painel: entradas, bloqueios, exceções, agentes. Só inserção, encadeado por hash."))
+    h.html(paginas.layout("Auditoria", corpo, _usuario(h), h.sessao["csrf"], ativo="/auditoria",
+                          subtitulo="Quem fez o quê no painel, e quando", volta=h.path))
 
 
 def conta_get(h, aviso="", erro=""):
@@ -381,8 +384,9 @@ def conta_get(h, aviso="", erro=""):
     sen = paginas.campo("senha", "Senha atual", "password", extra="autocomplete=current-password required")
     ss = b.todos("SELECT * FROM sessoes WHERE usuario_id = ? AND etapa = 'ok' ORDER BY ultima_atividade DESC", u["id"])
     atual = contas._h(h.cookies[COOKIE])
-    lin = "".join(f"<tr><td>{e(s['ip'])}</td><td>{paginas.data(s['criada_em'])}</td><td>{paginas.data(s['ultima_atividade'])}</td>"
-                  f"<td>{'esta sessão' if s['token_hash'] == atual else ''}</td></tr>" for s in ss)
+    lin = [f"<tr><td class='mono'>{e(s['ip'])}</td><td class='data'>{paginas.data(s['criada_em'])}</td>"
+           f"<td class='data'>{paginas.data(s['ultima_atividade'])}</td>"
+           f"<td>{paginas.selo('esta sessão', 'ok') if s['token_hash'] == atual else ''}</td></tr>" for s in ss]
     if tem2:
         bloco2 = (f'<p>Ligada. Códigos de recuperação restantes: <strong>{restam}</strong>.</p>'
                   + paginas.form("/conta/recuperacao", cs, sen + cod2, "Gerar novos códigos de recuperação",
@@ -401,10 +405,9 @@ def conta_get(h, aviso="", erro=""):
                             + paginas.campo("nova2", "Repita a nova senha", "password", extra="autocomplete=new-password required minlength=12") + cod2,
                             "Trocar a senha") +
              f'</section><section class="cartao"><h2>Verificação em dois fatores</h2>{bloco2}</section></div>'
-             f'<section class="cartao"><h2>Sessões abertas</h2><table><thead><tr><th>IP</th><th>Desde</th><th>Última atividade</th><th></th></tr></thead>'
-             f'<tbody>{lin}</tbody></table>'
-             + paginas.form("/conta/sessoes", cs, "", "Encerrar as outras sessões") + '</section>')
-    h.html(paginas.layout("Minha conta", corpo, u, cs, aviso=aviso, erro=erro, ativo="/conta"), 400 if erro else 200)
+             f'<section class="cartao"><h2>Sessões abertas</h2>{paginas.tabela(["IP", "Desde", "Última atividade", ""], lin)}'
+             + paginas.form("/conta/sessoes", cs, "", "Encerrar as outras sessões", botao_classe="perigo-leve") + '</section>')
+    h.html(paginas.layout("Minha conta", corpo, u, cs, aviso=aviso, erro=erro, ativo="/conta", volta=h.path), 400 if erro else 200)
 
 
 def _confirma_identidade(h, u):

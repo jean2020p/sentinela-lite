@@ -476,7 +476,8 @@ def agentes(h, criado=None):
                       f'{"<span class=sub>criado em " + e(a["criado_em"][:10]) + "</span>" if a["criado_em"] else ""}</td>'
                       f'<td>{_cli_selo(cu, "Sem cliente")}</td>'
                       f'<td>{selo(a["situacao"], SIT_TIPO.get(a["situacao"], "neutro"))}{prob}</td><td>{sinal}</td>'
-                      f'<td class="mono">{e(a["ip"] or "-")}</td><td>{e(a["versao"] or "-")}</td><td>{maq}</td>'
+                      f'<td><span class="mono">{e(a["ip"] or "-")}</span>{"<span class=sub>agente " + e(a["versao"]) + "</span>" if a["versao"] else ""}</td>'
+                      f'<td>{maq}</td>'
                       f'<td class="acoes"><div class="acoes-linha">{acoes}</div></td></tr>')
     leg = ('<div class="legenda">'
            f'<div>{selo("Conectado", "ok")} sinal nos últimos 10 min</div>'
@@ -485,7 +486,7 @@ def agentes(h, criado=None):
            f'<div>{selo("Nunca conectou", "info")} token criado, agente não instalado</div>'
            f'<div>{selo("Problema", "perigo")} recusa recente: token errado, outra máquina, relógio</div></div>')
     corpo = (_nao_instalado(h) + topo + f'<div class="numeros">{nums}</div>'
-             + cartao("Agentes das unidades", tabela(["Unidade", "Cliente", "Situação", "Último sinal", "IP atual", "Versão", "Máquina", ""],
+             + cartao("Agentes das unidades", tabela(["Unidade", "Cliente", "Situação", "Último sinal", "IP atual", "Máquina", ""],
                                                     linhas, "Nenhum agente cadastrado."),
                       acoes='<a class="botao discreto" href="/agentes">Atualizar</a>')
              + '<div class="grade">'

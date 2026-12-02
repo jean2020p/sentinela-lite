@@ -148,7 +148,25 @@ if [ "${ESUS_PREPARAR:-auto}" != 0 ]; then
   esac
 fi
 
-systemctl reload nginx 2>/dev/null || nginx -s reload
+# O reload "dá certo" mesmo quando o processo principal do nginx recusa a configuração nova
+# (ex.: porta já ocupada, certificado num caminho que o nginx confinado não enxerga): ele
+# segue com a antiga e só registra no error.log. Confere se subiram processos novos.
+nginx_filhos() {
+  local m; m="$(systemctl show -p MainPID --value nginx 2>/dev/null || true)"
+  { [ -n "$m" ] && [ "$m" != 0 ]; } || m="$(pgrep -o -x nginx 2>/dev/null || true)"
+  [ -n "$m" ] || return 0
+  { pgrep -P "$m" 2>/dev/null || true; } | sort | paste -sd' ' -
+}
+recarregar_nginx() {
+  local antes i; antes="$(nginx_filhos)"
+  systemctl reload nginx 2>/dev/null || nginx -s reload
+  [ -n "$antes" ] || return 0   # o nginx não estava no ar: nada a comparar
+  for i in $(seq 30); do sleep 0.5; [ "$(nginx_filhos)" != "$antes" ] && return 0; done
+  echo "ERRO: o nginx não aplicou a configuração nova. Últimas linhas do error.log:" >&2
+  tail -n 3 /var/log/nginx/error.log >&2 2>/dev/null || true
+  return 1
+}
+recarregar_nginx || falhou $LINENO
 echo "OK: proxy instalada e nginx recarregado."
 
 # Bloqueia o acesso DIRETO às portas internas (ex.: e-SUS :8080). Sem isso,

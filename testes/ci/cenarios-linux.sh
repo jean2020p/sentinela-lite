@@ -66,16 +66,18 @@ bash "$RAIZ/instalador-linux/empacotar.sh" "$TRAB/pacotes" >"$TRAB/empacotar.log
 tar -xzf "$TRAB"/pacotes/sentinela-lite_v*_Linux.tar.gz -C "$TRAB" && mv "$TRAB"/sentinela-lite-[0-9]*/ "$TRAB/repo"
 mkdir -p "$TRAB/agente-pacote" && tar -xzf "$TRAB"/pacotes/sentinela-lite-agente_v*_Linux.tar.gz -C "$TRAB/agente-pacote" --strip-components=1
 simulador liga
-# certificado de teste assinado por uma AC de teste (modo "arquivo")
-openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=AC de teste do Sentinela" -keyout "$TRAB/ac.key" -out "$TRAB/ac.pem" 2>/dev/null
-openssl req -newkey rsa:2048 -nodes -subj "/CN=$DOM" -keyout "$TRAB/srv.key" -out "$TRAB/srv.csr" 2>/dev/null
+# certificado de teste assinado por uma AC de teste (modo "arquivo"), fora do /tmp:
+# o nginx confinado (PrivateTmp) não enxerga o /tmp de quem instala
+CERTS=/etc/sentinela-ci; rm -rf "$CERTS"; mkdir -p "$CERTS"
+openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=AC de teste do Sentinela" -keyout "$CERTS/ac.key" -out "$CERTS/ac.pem" 2>/dev/null
+openssl req -newkey rsa:2048 -nodes -subj "/CN=$DOM" -keyout "$CERTS/srv.key" -out "$CERTS/srv.csr" 2>/dev/null
 printf 'subjectAltName=DNS:%s\n' "$DOM" > "$TRAB/san.ext"
-openssl x509 -req -in "$TRAB/srv.csr" -CA "$TRAB/ac.pem" -CAkey "$TRAB/ac.key" -CAcreateserial -days 365 -extfile "$TRAB/san.ext" -out "$TRAB/srv.pem" 2>/dev/null
-cat "$TRAB/srv.pem" "$TRAB/ac.pem" > "$TRAB/fullchain.pem"
+openssl x509 -req -in "$CERTS/srv.csr" -CA "$CERTS/ac.pem" -CAkey "$CERTS/ac.key" -CAcreateserial -days 365 -extfile "$TRAB/san.ext" -out "$CERTS/srv.pem" 2>/dev/null
+cat "$CERTS/srv.pem" "$CERTS/ac.pem" > "$CERTS/fullchain.pem"
 cp "$RAIZ/.env.example" "$TRAB/.env"
 env_set IPS_LIBERADOS 203.0.113.10
 env_set ESUS_DOMINIO "$DOM"; env_set ESUS_UPSTREAM http://127.0.0.1:8080
-env_set ESUS_SSL arquivo; env_set ESUS_SSL_CERT "$TRAB/fullchain.pem"; env_set ESUS_SSL_KEY "$TRAB/srv.key"
+env_set ESUS_SSL arquivo; env_set ESUS_SSL_CERT "$CERTS/fullchain.pem"; env_set ESUS_SSL_KEY "$CERTS/srv.key"
 env_set ESUS_PREPARAR 0; env_set SAIS_ATIVO 0; env_set LETSENCRYPT_EMAIL ci@exemplo.org
 rm -f /etc/nginx/sites-enabled/default   # site padrão da distribuição (se houver)
 
@@ -264,6 +266,15 @@ confere "testar: IP qualquer não chega à proxy" sim "$($R testar 8.8.8.8 | gre
 cp "$TRAB/din.bak" "$D"; $R aplicar --automatico
 confere "unidade sai do firewall quando sai da lista" nao "$(nft list set inet ar_redes unidades4 2>/dev/null | grep -q '198.51.100.9' && echo sim || echo nao)"
 acesso-restrito agente revogar UBS_FW >/dev/null 2>&1
+# porta nova JÁ OCUPADA: o nginx -t passa, mas o nginx no ar não consegue abrir a porta e
+# seguiria com a configuração antiga; a instalação tem que perceber, recusar e desfazer
+python3 -c 'import socket,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("0.0.0.0", 9443)); s.listen(1); time.sleep(120)' & pid_porta=$!
+sleep 1; antes="$(hash_nginx)"
+env_set PORTA_AGENTES 9443; instala; r=$?
+confere "porta dos agentes já ocupada: instalação recusada" sim "$([ "$r" != 0 ] && grep -q 'não aplicou a configuração nova' "$TRAB/instalar.log" && echo sim || echo nao)"
+confere "porta ocupada: /etc/nginx volta ao que era" "$antes" "$(hash_nginx)"
+confere "porta ocupada: a porta antiga (8443) segue no ar" 200 "$(a8443 "https://$DOM:8443/__ar/ip")"
+kill "$pid_porta" 2>/dev/null; wait "$pid_porta" 2>/dev/null
 # trocar a porta dos agentes (ex.: 8443 ocupada): nginx, firewall e "agente novo" acompanham
 env_set PORTA_AGENTES 9443; instala; confere "porta dos agentes trocada para 9443: reinstalar" 0 $?
 regra="$(nft list table inet ar_redes 2>&1)"

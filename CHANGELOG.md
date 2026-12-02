@@ -18,6 +18,7 @@ Correções de segurança e melhorias herdadas das contribuições de **@weesrnp
 
 **Correções**
 - **Instalação guiada no Linux (`instalar-linux.sh`):** a 1.0.0 recusava o endereço interno do e-SUS, até o padrão `http://127.0.0.1:8080`, e a **instalação nova parava** com "endereço interno inválido". Quem já tinha um `.env` e respondia **S** não era afetado. Encontrado pelo teste novo que instala a partir do pacote, como na documentação.
+- **Instalação no Linux que "dava certo" sem aplicar nada:** o `systemctl reload nginx` não avisa quando o nginx no ar recusa a configuração nova (ex.: `PORTA_AGENTES` trocada para uma porta já ocupada, ou certificado num caminho que o nginx confinado não enxerga). Ele seguia com a configuração antiga, e a instalação dizia "OK". Agora a instalação confere se o nginx aplicou a configuração; se não aplicou, mostra o erro e desfaz tudo.
 - **Firewall restrito (Linux):** a trava que impede se trancar fora do servidor agora acha a sessão SSH também quando o comando roda pelo `sudo`, que apaga o `SSH_CLIENT` (#1).
 - **Atualização automática do nginx (Windows):** se o nginx novo não subir, volta o executável anterior e sobe o serviço de novo, em vez de deixar a proxy fora do ar; espera o processo antigo soltar o arquivo (#3).
 - `agente novo` aponta para a página Releases em vez de citar uma versão fixa do instalador do agente.

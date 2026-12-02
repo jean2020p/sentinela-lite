@@ -46,3 +46,8 @@ document.addEventListener("click", function (ev) {
   window.addEventListener("resize", function () { clearTimeout(espera); espera = setTimeout(ajustar, 120); });
   if (document.readyState === "loading") { document.addEventListener("DOMContentLoaded", ajustar); } else { ajustar(); }
 })();
+// imprimir (códigos reserva)
+document.addEventListener("click", function (ev) {
+  var b = ev.target.closest ? ev.target.closest("[data-imprimir]") : null;
+  if (b) { window.print(); }
+});

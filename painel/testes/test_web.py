@@ -160,12 +160,16 @@ class Web(unittest.TestCase):
         cl.entrar()
         r = cl.req("GET", "/conta/2fa")
         self.assertIn("<svg", r.texto)
-        seg = re.search(r'class="chave">([A-Z2-7 ]+)<', r.texto).group(1).replace(" ", "")
+        self.assertIn('aria-label="Menu principal"', r.texto)          # cadastro pela conta: com o menu
+        self.assertIn("Cancelar e voltar", r.texto)
+        seg = re.search(r'id="chave-2fa">([A-Z2-7 ]+)<', r.texto).group(1).replace(" ", "")
         cs = cl.csrf(r.texto)
         r = cl.req("POST", "/conta/2fa", {"csrf": cs, "senha": "errada-errada-1", "codigo": totp.codigo(seg, totp.passo_atual())})
         self.assertIn("senha atual", r.texto)
         r = cl.req("POST", "/conta/2fa", {"csrf": cs, "senha": SENHA, "codigo": totp.codigo(seg, totp.passo_atual())})
-        self.assertIn("Códigos de recuperação", r.texto)
+        self.assertIn("Códigos reserva", r.texto)
+        self.assertIn("Baixar (.txt)", r.texto)
+        self.assertIn('aria-label="Menu principal"', r.texto)   # com o menu: dá para voltar
         rec = re.findall(r"<li><code>([a-z0-9-]+)</code></li>", r.texto)
         self.assertEqual(len(rec), 10)
         # agora de fora: senha -> pede o código; código errado não entra; recuperação entra

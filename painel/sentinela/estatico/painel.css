@@ -324,6 +324,21 @@ progress::-moz-progress-bar { background: var(--primaria); border-radius: 999px;
 .lista-barras li { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 2fr) auto; align-items: center; gap: 12px; padding: 8px 0; }
 .lista-barras progress { width: 100%; }
 .lista-barras .sub { display: inline; margin-left: 4px; }
+/* verificação em duas etapas */
+.grade-2fa { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; align-items: start; }
+.grade-2fa .cartao { margin-bottom: 0; }
+.qr-centro { display: flex; justify-content: center; margin: 6px 0 14px; }
+.qr-centro .qr svg { width: 220px; height: 220px; }
+.cartao.estreito-largo { max-width: 720px; margin-left: auto; margin-right: auto; }
+.codigos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 24px; padding-left: 26px; margin: 16px 0 20px; columns: auto; }
+.codigos code { font-size: 16px; letter-spacing: 1px; padding: 4px 10px; }
+.oculto { display: none; }
+form.centro { text-align: center; margin-top: 12px; }
+@media print {
+  .lateral, .topo-acoes, .acoes-linha, .demo, footer, .msg-ok { display: none !important; }
+  .app { display: block; } .conteudo { padding: 0; } .cartao { box-shadow: none; border: 0; }
+  body { background: #fff; color: #000; }
+}
 hr { border: 0; border-top: 1px solid var(--borda); margin: 18px 0; }
 
 /* ---- tabelas que se adaptam: se a tabela não cabe na largura (o script mede), cada linha vira um

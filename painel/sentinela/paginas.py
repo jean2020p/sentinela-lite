@@ -257,32 +257,52 @@ def login(pre, erro="", login_valor=""):
 def segundo_fator(csrf, erro=""):
     corpo = (f'<form method="post" action="/2fa" class="cartao estreito">'
              f'<input type="hidden" name="csrf" value="{e(csrf)}">'
-             f'{campo("codigo", "Código do aplicativo autenticador", extra="inputmode=numeric autocomplete=one-time-code required autofocus maxlength=20")}'
-             f'<p class="miudo">Perdeu o celular? Use um dos códigos de recuperação (formato abcde-fghjk).</p>'
+             f'{campo("codigo", "Código do aplicativo ou código reserva", extra="inputmode=text autocomplete=one-time-code required autofocus maxlength=20")}'
+             f'<p class="miudo">Abra o aplicativo autenticador e digite os 6 números. <strong>Sem o celular?</strong> Digite um dos '
+             f'seus <strong>códigos reserva</strong> (ex.: abcde-fghjk); cada um vale uma vez.</p>'
              f'<button type="submit" class="largo">Confirmar</button>'
-             f'<p class="miudo">Sem o celular e sem códigos: no servidor, <code>acesso-restrito painel redefinir-2fa</code>.</p></form>')
-    return layout("Verificação em dois fatores", corpo, erro=erro, volta="/2fa")
+             f'<p class="miudo">Sem o celular e sem códigos reserva: no servidor, <code>acesso-restrito painel redefinir-2fa</code>.</p></form>'
+             + form("/sair", csrf, "", "Cancelar e sair", "estreito centro", botao_classe="discreto"))
+    return layout("Verificação em duas etapas", corpo, erro=erro, volta="/2fa")
 
 
-def cadastro_2fa(csrf, qr_svg, segredo, acao, pedir_senha, erro=""):
+def cadastro_2fa(csrf, qr_svg, segredo, acao, pedir_senha, erro="", usuario=None, volta=""):
+    """Ligar a verificação em duas etapas: QR Code de um lado, confirmação do outro. Pela conta
+    (usuario), com o menu e o "Cancelar"; no login obrigatório, só o "Sair"."""
     blocos = " ".join(segredo[i:i + 4] for i in range(0, len(segredo), 4))
     senha = campo("senha", "Sua senha atual", "password", extra="autocomplete=current-password required") if pedir_senha else ""
-    corpo = (f'<div class="cartao estreito">'
-             f'<ol class="passos"><li>Abra o aplicativo autenticador (Google Authenticator, Microsoft Authenticator, Authy, FreeOTP).</li>'
-             f'<li>Leia o QR Code abaixo (ou digite a chave manualmente).</li>'
-             f'<li>Digite o código de 6 dígitos que o aplicativo mostra.</li></ol>'
-             f'<div class="qr">{qr_svg}</div>'
-             f'<p>Chave manual: <code class="chave">{e(blocos)}</code></p>'
-             f'<form method="post" action="{e(acao)}">'
-             f'<input type="hidden" name="csrf" value="{e(csrf)}">{senha}'
-             f'{campo("codigo", "Código do aplicativo", extra="inputmode=numeric autocomplete=one-time-code required maxlength=6")}'
-             f'<button type="submit" class="largo">Ativar a verificação em dois fatores</button></form></div>')
-    return layout("Cadastrar o aplicativo autenticador", corpo, erro=erro)
+    esquerda = cartao("1. Leia o QR Code",
+                      '<ol class="passos"><li>Instale um aplicativo autenticador no celular: Google Authenticator, Microsoft '
+                      'Authenticator, Authy ou FreeOTP.</li><li>No aplicativo, toque em <strong>adicionar</strong> e leia o QR Code.</li></ol>'
+                      f'<div class="qr-centro"><div class="qr">{qr_svg}</div></div>'
+                      '<p class="miudo">Não consegue ler? Digite esta chave no aplicativo:</p>' + copiavel(blocos, "chave-2fa"))
+    voltar = (f'<a class="botao secundario" href="{e(volta)}">Cancelar e voltar</a>' if usuario
+              else form("/sair", csrf, "", "Sair", "", botao_classe="secundario"))
+    direita = cartao("2. Confirme",
+                     f'<form method="post" action="{e(acao)}"><input type="hidden" name="csrf" value="{e(csrf)}">'
+                     '<p>Digite o código de 6 números que o aplicativo mostra agora.</p>' + senha
+                     + campo("codigo", "Código do aplicativo", extra="inputmode=numeric autocomplete=one-time-code required maxlength=6 placeholder=\"123456\"")
+                     + '<button type="submit" class="largo azul">Ativar a verificação em duas etapas</button></form>'
+                     '<p class="miudo">Ao ativar, você recebe <strong>10 códigos reserva</strong> para entrar sem o celular.</p>'
+                     f'<div class="acoes-linha esquerda">{voltar}</div>')
+    corpo = f'<div class="grade-2fa">{esquerda}{direita}</div>'
+    return layout("Ligar a verificação em duas etapas", corpo, usuario, csrf, erro=erro, ativo="/conta" if usuario else "",
+                  subtitulo="Senha + código do celular: mesmo com a senha vazada, ninguém entra sem o seu celular", volta=acao)
 
 
-def codigos_recuperacao(codigos, destino="/"):
+def codigos_recuperacao(codigos, destino="/", usuario=None, csrf="", aviso="Verificação em duas etapas ativada."):
     lis = "".join(f"<li><code>{e(c)}</code></li>" for c in codigos)
-    corpo = (f'<div class="cartao estreito"><p><strong>Guarde estes códigos agora.</strong> Cada um vale uma vez, para entrar '
-             f'se você perder o celular. Eles não serão mostrados de novo.</p><ol class="codigos">{lis}</ol>'
-             f'<p><a class="botao" href="{e(destino)}">Já guardei os códigos</a></p></div>')
-    return layout("Códigos de recuperação", corpo, aviso="Verificação em dois fatores ativada.")
+    texto = "Sentinela Lite - códigos reserva (verificação em duas etapas)\nCada código vale UMA vez, no lugar do código do celular.\n\n" + "\n".join(codigos) + "\n"
+    baixar = "data:text/plain;charset=utf-8," + urllib.parse.quote(texto)
+    corpo = cartao("Seus códigos reserva",
+                   '<div class="msg msg-aviso">' + icone("alerta") + '<p><strong>Guarde agora</strong>: eles não serão mostrados de novo. '
+                   'Cada código entra <strong>uma vez</strong> no lugar do código do celular (se você perder ou trocar de celular). '
+                   'Guarde fora do computador: impresso, num cofre de senhas ou num lugar seguro.</p></div>'
+                   f'<ol class="codigos">{lis}</ol><pre id="codigos-texto" class="oculto">{e(texto)}</pre>'
+                   '<div class="acoes-linha esquerda">'
+                   f'<button type="button" class="secundario" data-copiar="codigos-texto">{icone("copiar")}<span>Copiar todos</span></button>'
+                   f'<a class="botao secundario" href="{e(baixar)}" download="sentinela-codigos-reserva.txt">Baixar (.txt)</a>'
+                   '<button type="button" class="secundario" data-imprimir="1">Imprimir</button>'
+                   f'<a class="botao azul" href="{e(destino)}">Já guardei os códigos</a></div>', classe="estreito-largo")
+    return layout("Códigos reserva", corpo, usuario, csrf, aviso=aviso, ativo="/conta" if usuario else "")
+

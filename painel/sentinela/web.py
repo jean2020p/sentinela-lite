@@ -325,8 +325,15 @@ def _segredo_pendente(h):
 def cadastro_get(h, acao="/2fa/cadastro", pedir_senha=False, erro=""):
     u = _usuario(h)
     seg = _segredo_pendente(h)
-    h.html(paginas.cadastro_2fa(h.sessao["csrf"], qr.svg(totp.uri(seg, _conta_rotulo(u))), seg, acao, pedir_senha, erro),
-           400 if erro else 200)
+    logado = h.sessao["etapa"] == "ok"   # pela Minha conta: com o menu e o "Cancelar"
+    h.html(paginas.cadastro_2fa(h.sessao["csrf"], qr.svg(totp.uri(seg, _conta_rotulo(u))), seg, acao, pedir_senha, erro,
+                                usuario=u if logado else None, volta="/conta"), 400 if erro else 200)
+
+
+def _csrf_novo(h, token):
+    """Depois de trocar o token da sessão, o CSRF também é outro: lê de novo."""
+    s = contas.sessao(h.painel.banco, token, h.painel.cfg.inatividade)
+    return s["csrf"] if s else ""
 
 
 def cadastro_post(h):
@@ -461,13 +468,19 @@ def conta_get(h, aviso="", erro=""):
            f"<td class='data'>{paginas.data(s['ultima_atividade'])}</td>"
            f"<td>{paginas.selo('esta sessão', 'ok') if s['token_hash'] == atual else ''}</td></tr>" for s in ss]
     if tem2:
-        bloco2 = (f'<p>Ligada. Códigos de recuperação restantes: <strong>{restam}</strong>.</p>'
-                  + paginas.form("/conta/recuperacao", cs, sen + cod2, "Gerar novos códigos de recuperação",
-                                 confirmar="Os códigos antigos deixam de valer. Continuar?")
-                  + '<p class="miudo">Desligar o 2FA só no servidor: <code>acesso-restrito painel redefinir-2fa</code>.</p>')
+        tipo = "perigo" if restam == 0 else "aviso" if restam <= 3 else "ok"
+        bloco2 = (f'<p>{paginas.selo("Ligada", "ok")} Para entrar: senha + código do aplicativo.</p>'
+                  f'<p><strong>Códigos reserva:</strong> {paginas.selo(f"{restam} de 10 restantes", tipo)}</p>'
+                  '<p class="miudo">Cada código reserva entra uma vez no lugar do celular. '
+                  + ('<strong>Restam poucos: gere novos.</strong> ' if restam <= 3 else '')
+                  + 'Gerar novos invalida os antigos.</p>'
+                  + paginas.form("/conta/recuperacao", cs, sen + cod2, "Gerar novos códigos reserva",
+                                 confirmar="Os códigos reserva antigos deixam de valer. Continuar?", botao_classe="azul")
+                  + '<p class="miudo">Desligar a verificação: só no servidor, <code>acesso-restrito painel redefinir-2fa</code>.</p>')
     else:
-        bloco2 = ('<p>Desligada. Com ela, além da senha, é pedido o código do celular; e só com ela dá para entrar '
-                  'de fora da rede interna.</p><p><a class="botao" href="/conta/2fa">Ligar a verificação em dois fatores</a></p>')
+        bloco2 = (f'<p>{paginas.selo("Desligada", "aviso")}</p><p>Com ela, além da senha, é pedido o código do celular; e só com ela '
+                  'dá para entrar de fora da rede interna. Você também recebe códigos reserva para entrar sem o celular.</p>'
+                  '<p><a class="botao azul" href="/conta/2fa">Ligar a verificação em duas etapas</a></p>')
     rot = identidade.mascarar(u["login_tipo"], u["login"]) if u["login_tipo"] != "nome" else u["login"]
     corpo = (f'<div class="grade">'
              f'<section class="cartao"><h2>Login</h2><p>Atual: <strong>{e(rot)}</strong></p>'
@@ -477,7 +490,7 @@ def conta_get(h, aviso="", erro=""):
              + paginas.form("/conta/senha", cs, sen + paginas.campo("nova", "Nova senha (mínimo 12 caracteres)", "password", extra="autocomplete=new-password required minlength=12")
                             + paginas.campo("nova2", "Repita a nova senha", "password", extra="autocomplete=new-password required minlength=12") + cod2,
                             "Trocar a senha") +
-             f'</section><section class="cartao"><h2>Verificação em dois fatores</h2>{bloco2}</section></div>'
+             f'</section><section class="cartao"><h2>Verificação em duas etapas</h2>{bloco2}</section></div>'
              f'<section class="cartao"><h2>Sessões abertas</h2>{paginas.tabela(["IP", "Desde", "Última atividade", ""], lin)}'
              + paginas.form("/conta/sessoes", cs, "", "Encerrar as outras sessões", botao_classe="perigo-leve") + '</section>')
     h.html(paginas.layout("Minha conta", corpo, u, cs, aviso=aviso, erro=erro, ativo="/conta", volta=h.path), 400 if erro else 200)
@@ -551,7 +564,7 @@ def conta_2fa_post(h):
         return cadastro_get(h, "/conta/2fa", True, str(x))
     novo = contas.trocar_token(h.painel.banco, h.cookies[COOKIE], "ok")
     h.cookie(COOKIE, novo)
-    h.html(paginas.codigos_recuperacao(cods, "/conta"))
+    h.html(paginas.codigos_recuperacao(cods, "/conta", u, _csrf_novo(h, novo)))
 
 
 def conta_recuperacao(h):
@@ -565,7 +578,8 @@ def conta_recuperacao(h):
     for c in cods:
         b.exec("INSERT INTO codigos_recuperacao(usuario_id, hash) VALUES (?, ?)", u["id"], totp.hash_recuperacao(c))
     h.audit("codigos-recuperacao-novos", "ok")
-    h.html(paginas.codigos_recuperacao(cods, "/conta"))
+    h.html(paginas.codigos_recuperacao(cods, "/conta", u, h.sessao["csrf"],
+                                       aviso="Novos códigos reserva gerados: os antigos deixaram de valer."))
 
 
 ROTAS = {

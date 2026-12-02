@@ -307,8 +307,10 @@ function New-Alvo([string]$alvo) {
             $zm = (Read-Modelo 'zonas-livre.map.template').Replace('{{P}}', $P)
         } else {
             if ($zonas -eq 'TODAS') { $rxz = '[A-Z0-9_]+' } else {
-                foreach ($z in Get-Lista $zonas) { Assert-Formato "${P}_ZONAS" $z '^[A-Z][A-Z0-9_]{1,30}$' }
-                $rxz = '(?:' + ((Get-Lista $zonas) -join '|') + ')'
+                $itensZ = @(Get-Lista $zonas)
+                if (-not $itensZ.Count) { Stop-Erro "${P}_ZONAS invalido: '$zonas' nao contem nenhuma zona." }
+                foreach ($z in $itensZ) { Assert-Formato "${P}_ZONAS" $z '^[A-Z][A-Z0-9_]{1,30}$' }
+                $rxz = '(?:' + ($itensZ -join '|') + ')'
             }
             $zm = (Read-Modelo 'zonas-restrito.map.template').Replace('{{P}}', $P).Replace('{{ZONAS_TEXTO}}', $zonas.Replace(',', ', ')).
                 Replace('{{ZONAS}}', $zonas).Replace('{{RX}}', $rxz)

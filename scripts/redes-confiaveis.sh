@@ -86,6 +86,35 @@ for l in os.fdopen(3):
 sys.exit(1)
 PY
 }
+sessoes_ssh() { # imprime IPs remotos de sessões SSH ativas (funciona mesmo via sudo)
+  python3 - "${SSH_CLIENT:-}" <<'PY'
+import ipaddress, shutil, subprocess, sys
+ips = set()
+def add(addr):
+    host = addr.strip().strip("[]").split("%", 1)[0]
+    if not host: return
+    try: ip = ipaddress.ip_address(host)
+    except ValueError: return
+    mapped = getattr(ip, "ipv4_mapped", None)
+    if mapped: ip = mapped
+    if not (ip.is_loopback or ip.is_unspecified): ips.add(str(ip))
+
+ssh_cli = sys.argv[1].split()
+if ssh_cli: add(ssh_cli[0])
+if shutil.which("ss"):
+    r = subprocess.run(["ss", "-Htnp"], capture_output=True, text=True)
+    for l in r.stdout.splitlines():
+        parts = l.split()
+        if len(parts) < 5 or parts[0] != "ESTAB": continue
+        _, _, lport = parts[3].rpartition(":")
+        proc = " ".join(parts[5:])
+        if lport == "22" or "sshd" in proc:
+            host, _, _ = parts[4].rpartition(":")
+            add(host)
+for ip in sorted(ips):
+    print(ip)
+PY
+}
 
 case "${1:-status}" in
   aplicar)
@@ -93,9 +122,12 @@ case "${1:-status}" in
     automatico=0; forcar=0; for a in "$@"; do [ "$a" = --automatico ] && automatico=1; [ "$a" = --forcar ] && forcar=1; done
     if [ "$automatico" = 0 ] && [ "$forcar" = 0 ]; then
       [ -n "${IPS_GESTAO:-}" ] || { echo "Recusado: defina IPS_GESTAO (IP fixo da equipe de TI) antes de restringir o firewall. (--forcar ignora)"; exit 1; }
-      cli="${SSH_CLIENT:-}"; cli="${cli%% *}"   # pelo sudo o SSH_CLIENT pode não existir
-      if [ -n "$cli" ] && ! contem "$cli"; then
-        echo "Recusado: o seu IP atual ($cli) perderia o acesso a esta máquina. Inclua-o em IPS_GESTAO ou numa zona. (--forcar ignora)"; exit 1
+      fora=()
+      while IFS= read -r ip; do
+        [ -n "$ip" ] && ! contem "$ip" && fora+=("$ip")
+      done < <(sessoes_ssh)
+      if [ "${#fora[@]}" -gt 0 ]; then
+        echo "Recusado: a(s) sessão(ões) SSH aberta(s) de ${fora[*]} perderia(m) o acesso a esta máquina. Inclua em IPS_GESTAO ou numa zona. (--forcar ignora)"; exit 1
       fi
     fi
     v4="$(redes | awk '$1==4{print $2}' | paste -sd, - | sed 's/,/, /g')"

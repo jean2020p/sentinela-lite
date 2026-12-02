@@ -492,7 +492,7 @@ c="$(curl -s -m 15 -o /dev/null -w '%{redirect_url}' --resolve "$DOM:80:127.0.0.
 confere "porta 80 redireciona para a 9443" "https://$DOM:9443/x?y=1" "$c"
 c="$(curl -sk -m 15 -o /dev/null -w '%{http_code}' --resolve "outro.teste.local:9443:127.0.0.1" "https://outro.teste.local:9443/" 2>/dev/null || true)"
 confere "9443 por domínio desconhecido: TLS recusado" 000 "$c"
-confere "porta registrada para o firewall" "443 9443" "$(paste -sd' ' /etc/nginx/acesso-restrito/portas-sistemas.conf 2>/dev/null || echo 443)"
+confere "porta registrada para o firewall (só a do sistema ativo)" "9443" "$(paste -sd' ' /etc/nginx/acesso-restrito/portas-sistemas.conf 2>/dev/null || echo 443)"
 env_set ESUS_PORTA 443; env_set ESUS_CLIENTE ""; env_set CLIENTES ""; env_set ESUS_ZONAS ""
 instala; confere "volta sem cliente e na 443" 0 $?
 confere "pasta de clientes removida" nao "$([ -d /etc/nginx/acesso-restrito/clientes ] && echo sim || echo nao)"

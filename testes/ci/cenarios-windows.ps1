@@ -210,6 +210,17 @@ if ($Agente -and (Test-Path $Agente)) {
     # verdade nunca vem de la). O sinal completo de um agente real e testado no Linux.
     Confere 'agente: servidor alcancavel em HTTPS' 'True' ($dg -match '\[OK\] servidor alcancavel em HTTPS')
     Confere 'agente: identidade da maquina criada' 'True' ($dg -match '\[OK\] identidade da maquina')
+    # atualizar/reinstalar POR CIMA (a pasta ja tem arquivos): na 1.0.0 o icacls /T deixava os
+    # arquivos sem permissao nenhuma, nem o SYSTEM lia o token, e o agente parava sem aviso
+    $tok3 = ([regex]::Match((Invoke-Ferramenta @('agente', 'novo', 'UBS_WIN2')), '\b[0-9a-f]{64}\b')).Value
+    $p = Start-Process $Agente -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', "/SERVIDOR=https://$Dom", '/UNIDADE=UBS_WIN2', "/TOKEN=$tok3", '/INSEGURO=1') -PassThru
+    Confere 'agente reinstalado por cima: instalador termina' 'True' $p.WaitForExit(300000)
+    $DA = "$env:ProgramData\nginx-acesso-restrito-agente"
+    Confere 'agente reinstalado: configuracao nova gravada' 'True' ([bool](Select-String -Path "$DA\agente.conf" -Pattern '^UNIDADE=UBS_WIN2' -Quiet -ErrorAction SilentlyContinue))
+    $sysLe = [bool]((Get-Acl "$DA\agente.conf").Access | Where-Object { try { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-18' } catch { $false } })
+    Confere 'agente reinstalado: SYSTEM le o token' 'True' $sysLe
+    Confere 'agente reinstalado: tarefa agendada existe' 'True' ([bool](Get-ScheduledTask -TaskName 'nginx-acesso-restrito-agente' -ErrorAction SilentlyContinue))
+    Invoke-Ferramenta @('agente', 'revogar', 'UBS_WIN2') | Out-Null
 }
 
 Secao '8b. Permissoes: segredos fora do alcance de usuarios comuns e do nginx'

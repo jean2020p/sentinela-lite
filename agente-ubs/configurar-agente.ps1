@@ -30,13 +30,19 @@ function New-PastaProtegida([string]$p, [string[]]$extra = @()) {
             $q = "$p.suspeita-$(Get-Date -Format 'yyyyMMddHHmmss')"
             Rename-Item $p $q -Force
             & icacls $q /setowner '*S-1-5-32-544' /T /C | Out-Null
-            & icacls $q /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /T /C | Out-Null
+            & icacls $q /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+            if (Get-ChildItem $q -Force) { & icacls (Join-Path $q '*') /reset /T /C | Out-Null }
             Write-Host "AVISO: $p tinha outro dono ($dono); movida para $q (confira) e recriada."
         }
     }
     New-Item -ItemType Directory -Force $p | Out-Null
     & icacls $p /setowner '*S-1-5-32-544' /T /C | Out-Null
-    & icacls $p /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' @extra /T /C | Out-Null
+    # Regras com heranca SO na pasta; os itens dentro dela passam a herdar dela (/reset).
+    # Com /T as mesmas regras iam tambem para cada ARQUIVO, onde (OI)(CI) e invalido: o
+    # arquivo ficava sem permissao nenhuma (nem o SYSTEM lia o token) e, ao atualizar ou
+    # reinstalar o agente, ele parava. O /reset tambem conserta quem ja ficou assim.
+    & icacls $p /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' @extra | Out-Null
+    if (Get-ChildItem $p -Force) { & icacls (Join-Path $p '*') /reset /T /C | Out-Null }
 }
 # so SYSTEM (S-1-5-18) e Administradores (S-1-5-32-544): o token e segredo
 New-PastaProtegida $Dir

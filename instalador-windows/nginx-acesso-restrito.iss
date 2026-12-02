@@ -156,7 +156,7 @@ begin
     'function Get-Dono($p){ try { (Get-Acl -LiteralPath $p).GetOwner([Security.Principal.SecurityIdentifier]).Value } catch { '''' } }; ' +
     'if (Test-Path -LiteralPath $d) { $ts=Get-Date -Format yyyyMMddHHmmss; ' +
     'if ((Get-Dono $d) -notin $ok) { $s=$d+''-suspeito-''+$ts; Rename-Item -LiteralPath $d $s; ' +
-    'icacls $s /setowner ''*S-1-5-32-544'' /T /C /Q | Out-Null; icacls $s /inheritance:r /grant:r ''*S-1-5-18:(OI)(CI)F'' ''*S-1-5-32-544:(OI)(CI)F'' /T /C /Q | Out-Null } ' +
+    'icacls $s /setowner ''*S-1-5-32-544'' /T /C /Q | Out-Null; icacls $s /inheritance:r /grant:r ''*S-1-5-18:(OI)(CI)F'' ''*S-1-5-32-544:(OI)(CI)F'' /C /Q | Out-Null; icacls ($s+''\*'') /reset /T /C /Q | Out-Null } ' +
     'else { $q=Join-Path $d (''quarentena\''+$ts); ' +
     'foreach ($i in @(Get-ChildItem -LiteralPath $d -Recurse -Force | Sort-Object { $_.FullName.Length })) { ' +
     'if ($i.FullName -notlike ($d+''\quarentena\*'') -and (Test-Path -LiteralPath $i.FullName) -and (Get-Dono $i.FullName) -notin $ok) { ' +

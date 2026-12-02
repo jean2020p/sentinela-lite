@@ -37,7 +37,7 @@ Os mesmos roteiros rodam à mão, **só em máquina descartável** (eles instala
 ```bash
 sudo bash testes/ci/cenarios-linux.sh                                           # Linux
 powershell -ExecutionPolicy Bypass -File testes\ci\paridade.ps1                 # Windows (Git Bash instalado)
-powershell -ExecutionPolicy Bypass -File testes\ci\cenarios-windows.ps1 -Instalador releases\sentinela-lite_setup_v1.0.0_Windows.exe
+powershell -ExecutionPolicy Bypass -File testes\ci\cenarios-windows.ps1 -Instalador (Get-Item releases\sentinela-lite_setup_v*_Windows.exe).FullName
 ```
 
 Para localizar um ID informado por um usuário:

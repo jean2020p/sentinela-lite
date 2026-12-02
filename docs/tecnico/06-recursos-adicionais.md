@@ -103,9 +103,9 @@ Muitas unidades têm IP público **dinâmico**, que o provedor troca sem aviso. 
 
 ```bash
 # Windows: instalador gráfico (pede servidor, unidade e token) ou silencioso
-sentinela-lite-agente_setup_v1.0.0_Windows.exe /VERYSILENT /SERVIDOR=https://esus.seumunicipio.uf.gov.br /UNIDADE=UBS_CENTRO /TOKEN=<token>
+sentinela-lite-agente_setup_v<versão>_Windows.exe /VERYSILENT /SERVIDOR=https://esus.seumunicipio.uf.gov.br /UNIDADE=UBS_CENTRO /TOKEN=<token>
 # Linux
-tar -xzf sentinela-lite-agente_v1.0.0_Linux.tar.gz && cd sentinela-lite-agente-1.0.0   # pacote da página Releases
+tar -xzf sentinela-lite-agente_v<versão>_Linux.tar.gz && cd sentinela-lite-agente-<versão>   # pacote da página Releases
 sudo ./instalar-agente.sh https://esus.seumunicipio.uf.gov.br UBS_CENTRO <token>
 # remover: sudo ./instalar-agente.sh --remover
 ```

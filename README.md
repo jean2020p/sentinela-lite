@@ -43,6 +43,8 @@ O agente das UBS (opcional) também está em Releases, para Windows e Linux.
 
 Os detalhes de cada tela e de cada pergunta estão no **[Guia passo a passo](docs/GUIA.md)**.
 
+O que mudou em cada versão: [CHANGELOG.md](CHANGELOG.md).
+
 ## Limites
 
 Nenhuma proteção é total. O Sentinela Lite reduz riscos, mas **não garante a mitigação de todas as vulnerabilidades** e **não protege contra ataques vindos de dentro das redes liberadas**. Mantenha o e-SUS e o sistema operacional atualizados, o antivírus ligado e os backups em dia. Veja os [limites da proteção](docs/tecnico/08-seguranca.md#limites-da-proteção-leia).

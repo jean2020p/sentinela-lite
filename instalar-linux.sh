@@ -98,7 +98,8 @@ if [ "$usar_existente" = 0 ]; then
   done
   ups="$(pergunta '   Endereço interno do e-SUS neste servidor' 'http://127.0.0.1:8080')"
   [[ "$ups" =~ ^https?:// ]] || ups="http://$ups"; ups="${ups%/}"
-  [[ "$ups" =~ ^https?://[A-Za-z0-9.:\[\]-]+$ ]] || { echo "ERRO: endereço interno inválido (use http://endereço:porta)."; exit 1; }
+  rx_ups='^https?://[][A-Za-z0-9.:-]+$'   # "]" primeiro na lista; com \[\] o bash recusava até o padrão
+  [[ "$ups" =~ $rx_ups ]] || { echo "ERRO: endereço interno inválido (use http://endereço:porta)."; exit 1; }
 
   echo
   echo "3) Certificado HTTPS (Let's Encrypt, gratuito e renovado sozinho)"

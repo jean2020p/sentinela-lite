@@ -1,7 +1,7 @@
 # Testes de ponta a ponta do Sentinela Lite no Windows (GitHub Actions: windows-2022).
 # Roda numa maquina DESCARTAVEL: instala com o instalador de verdade, reconfigura,
 # desinstala e restaura. NAO rode num servidor de verdade.
-#   powershell -ExecutionPolicy Bypass -File testes\ci\cenarios-windows.ps1 -Instalador releases\sentinela-lite_setup_v1.0.0_Windows.exe
+#   powershell -ExecutionPolicy Bypass -File testes\ci\cenarios-windows.ps1 -Instalador (Get-Item releases\sentinela-lite_setup_v*_Windows.exe).FullName
 # "Fora da rede" = conexoes saindo de 127.0.0.2 (a proxy so confia em 127.0.0.1 e IPS_LIBERADOS).
 param([Parameter(Mandatory)][string]$Instalador, [string]$Agente = '', [string]$CacheNginx = '')
 $ErrorActionPreference = 'Continue'

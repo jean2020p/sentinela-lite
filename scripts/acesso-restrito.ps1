@@ -220,8 +220,9 @@ function Invoke-Agente([string]$sub, [string]$un) {
             if ($ev['FIREWALL_PROXY_RESTRITA'] -eq '1') { $d += ':' + $(if ($ev['PORTA_AGENTES'] -match '^\d{2,5}$') { $ev['PORTA_AGENTES'] } else { '8443' }) }
             Write-Host "Agente criado para a unidade $un. Guarde o token (so aparece agora):"; Write-Host ''; Write-Host "  $tok"; Write-Host ''
             Write-Host 'Instalar na maquina da UBS:'
-            Write-Host "  Windows:  sentinela-lite-agente_setup_v1.0.0_Windows.exe /VERYSILENT /SERVIDOR=https://$d /UNIDADE=$un /TOKEN=$tok"
+            Write-Host "  Windows:  sentinela-lite-agente_setup_v<versao>_Windows.exe /VERYSILENT /SERVIDOR=https://$d /UNIDADE=$un /TOKEN=$tok"
             Write-Host "  Linux:    sudo ./instalar-agente.sh https://$d $un $tok"
+            Write-Host "  (instaladores do agente na pagina Releases: https://github.com/jean2020p/sentinela-lite/releases)"
             Write-Host "Para o sistema aceitar a unidade: <SISTEMA>_ZONAS=TODAS (ou incluir $un) no proxy\.env."
         }
         'listar' {

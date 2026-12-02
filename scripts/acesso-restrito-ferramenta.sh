@@ -181,8 +181,9 @@ cmd_agente() {
       echo "Agente criado para a unidade $un. Guarde o token (só aparece agora):"
       echo; echo "  $tok"; echo
       echo "Instalar na máquina da UBS:"
-      echo "  Windows:  sentinela-lite-agente_setup_v1.0.0_Windows.exe /VERYSILENT /SERVIDOR=https://$d /UNIDADE=$un /TOKEN=$tok"
+      echo "  Windows:  sentinela-lite-agente_setup_v<versão>_Windows.exe /VERYSILENT /SERVIDOR=https://$d /UNIDADE=$un /TOKEN=$tok"
       echo "  Linux:    sudo ./instalar-agente.sh https://$d $un $tok"
+      echo "  (instaladores do agente na página Releases: https://github.com/jean2020p/sentinela-lite/releases)"
       echo "Para o sistema aceitar a unidade: <SISTEMA>_ZONAS=TODAS (ou incluir $un) no .env."
       ;;
     listar)

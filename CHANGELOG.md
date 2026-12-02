@@ -1,0 +1,33 @@
+# Histórico de versões
+
+O número segue `MAIOR.MENOR.CORREÇÃO`: **MENOR** traz melhorias e correções sem obrigar a refazer a configuração; **MAIOR** avisa que algo muda na forma de configurar.
+
+**Como atualizar:** baixe a versão nova na página [Releases](https://github.com/jean2020p/sentinela-lite/releases). No Windows, execute o instalador novo por cima. No Linux, descompacte, copie o `.env` da pasta antiga para a nova e rode `sudo ./instalar-linux.sh` respondendo **S** (veja o [Guia, 5.1](docs/GUIA.md#51-atualizar-para-uma-versão-nova)).
+
+## 1.1.0 (dezembro de 2026)
+
+Correções de segurança e melhorias herdadas das contribuições de **@weesrnp** (PRs #1 a #6), conferidas na esteira automática e em homologação com o e-SUS PEC 5.6.5 real.
+
+**Segurança**
+- **`/reset` com parâmetro de matriz** (`/;x/reset`, `/x/..;/reset`, `/.;/reset`): na 1.0.0 esses caminhos passavam pela proxy, porque o servidor Java ignora o trecho com `;`. O e-SUS 5.6.5 recusava sozinho (erro 400), mas a proteção não pode depender disso. Agora a própria proxy bloqueia (#4).
+- **`<SISTEMA>_ZONAS` só com separadores** (ex.: `ESUS_ZONAS=,;`): a 1.0.0 aceitava e gerava uma regra que **liberava o sistema para qualquer IP**. Agora a configuração é recusada com uma mensagem clara (#5).
+- **Windows, backup na área de trabalho:** não copia mais o keystore do e-SUS (`certmgr-config`, `.p12`, `.pfx`, `.jks`) (#6).
+- **Windows, permissões:** usuários comuns não leem mais o `.env` nem os logs; o nginx só lê as listas de rede, não os tokens dos agentes (#6).
+- **Windows, agentes:** revogar uma unidade no mesmo instante em que chega um sinal dela não devolve mais o IP; gravação dos arquivos com trava e substituição atômica, como no Linux (#2).
+- **`PORTA_AGENTES`** aceita só portas de 10 a 65535, sem zero na frente (`99999` quebrava o nginx; `0080` virava a porta 80).
+
+**Correções**
+- **Instalação guiada no Linux (`instalar-linux.sh`):** a 1.0.0 recusava o endereço interno do e-SUS, até o padrão `http://127.0.0.1:8080`, e a **instalação nova parava** com "endereço interno inválido". Quem já tinha um `.env` e respondia **S** não era afetado. Encontrado pelo teste novo que instala a partir do pacote, como na documentação.
+- **Firewall restrito (Linux):** a trava que impede se trancar fora do servidor agora acha a sessão SSH também quando o comando roda pelo `sudo`, que apaga o `SSH_CLIENT` (#1).
+- **Atualização automática do nginx (Windows):** se o nginx novo não subir, volta o executável anterior e sobe o serviço de novo, em vez de deixar a proxy fora do ar; espera o processo antigo soltar o arquivo (#3).
+- `agente novo` aponta para a página Releases em vez de citar uma versão fixa do instalador do agente.
+
+**Testes automáticos**
+- O Linux instala a partir do **pacote `.tar.gz`** com o instalador guiado, como na documentação; o Windows roda a mesma lista de ataques do `testes/testar.sh`.
+- Novos cenários: variações do `/reset`, token copiado para outra máquina, revogação durante sinais, permissões dos segredos, instalador do agente Linux, trava anti-bloqueio de SSH, troca da porta dos agentes, atualização do nginx com o serviço no ar.
+- A paridade confere que cada configuração inválida é recusada **pelo motivo certo**.
+- `instalador-linux/empacotar.sh` gera os pacotes da página Releases.
+
+## 1.0.0 (novembro de 2026)
+
+Primeira versão pública.

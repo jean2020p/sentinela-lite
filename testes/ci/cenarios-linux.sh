@@ -214,12 +214,13 @@ R=/etc/nginx/acesso-restrito/redes-confiaveis.sh
 confere "tabela nft ar_redes criada" sim "$(nft list table inet ar_redes >/dev/null 2>&1 && echo sim || echo nao)"
 confere "IP de gestão é confiável" sim "$($R testar 10.10.10.10 | grep -q 'CONFIÁVEL' && echo sim || echo nao)"
 confere "IP qualquer não é confiável" sim "$($R testar 8.8.8.8 | grep -q 'NÃO é confiável' && echo sim || echo nao)"
+# (saída lida antes do grep: a recusa sai com código 1 e o pipefail derrubaria o "| grep")
 # trava anti-bloqueio: aplicar à mão com uma sessão SSH aberta de um IP fora das redes confiáveis
 # é recusado, inclusive pelo sudo (que apaga o SSH_CLIENT): a sessão é achada pelo "ss"
 RE=/etc/nginx/acesso-restrito/redes-confiaveis.env; cp "$RE" "$TRAB/rc.env"; sed -i 's/^IPS_GESTAO=.*/IPS_GESTAO=/' "$RE"
-confere "aplicar sem IPS_GESTAO é recusado" sim "$($R aplicar 2>&1 | grep -q 'defina IPS_GESTAO' && echo sim || echo nao)"
+confere "aplicar sem IPS_GESTAO é recusado" sim "$(grep -q 'defina IPS_GESTAO' <<<"$($R aplicar 2>&1)" && echo sim || echo nao)"
 cp "$TRAB/rc.env" "$RE"
-confere "sessão SSH (SSH_CLIENT) de fora: aplicar recusado" sim "$(SSH_CLIENT='203.0.113.77 50000 22' $R aplicar 2>&1 | grep -q '203.0.113.77' && echo sim || echo nao)"
+confere "sessão SSH (SSH_CLIENT) de fora: aplicar recusado" sim "$(grep -q '203.0.113.77' <<<"$(SSH_CLIENT='203.0.113.77 50000 22' $R aplicar 2>&1)" && echo sim || echo nao)"
 ip addr add 198.51.100.77/32 dev lo 2>/dev/null; ip addr add 198.51.100.78/32 dev lo 2>/dev/null
 python3 - <<'PY' &
 import socket, time
@@ -233,7 +234,7 @@ time.sleep(25)
 PY
 pid_ssh=$!
 sleep 2
-confere "sessão SSH achada pelo ss (sem SSH_CLIENT): aplicar recusado" sim "$(env -u SSH_CLIENT $R aplicar 2>&1 | grep -q '198.51.100.78' && echo sim || echo nao)"
+confere "sessão SSH achada pelo ss (sem SSH_CLIENT): aplicar recusado" sim "$(grep -q '198.51.100.78' <<<"$(env -u SSH_CLIENT $R aplicar 2>&1)" && echo sim || echo nao)"
 kill "$pid_ssh" 2>/dev/null; wait "$pid_ssh" 2>/dev/null
 ip addr del 198.51.100.77/32 dev lo 2>/dev/null; ip addr del 198.51.100.78/32 dev lo 2>/dev/null
 

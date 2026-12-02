@@ -7,8 +7,9 @@
 # core.autocrlf poderia trocar os .sh para CRLF, e o bash não roda script com CRLF).
 #   instalador-linux/empacotar.sh [pasta-de-saída]
 set -euo pipefail
-RAIZ="$(cd "$(dirname "$0")/.." && pwd)"; cd "$RAIZ"
-SAIDA="${1:-$RAIZ/releases}"; mkdir -p "$SAIDA"; SAIDA="$(cd "$SAIDA" && pwd)"
+RAIZ="$(cd "$(dirname "$0")/.." && pwd)"
+SAIDA="${1:-$RAIZ/releases}"; mkdir -p "$SAIDA"; SAIDA="$(cd "$SAIDA" && pwd)"   # antes do cd: caminho relativo vale de onde foi chamado
+cd "$RAIZ"
 V="$(head -1 VERSION | tr -d '\r ')"
 [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "VERSION inválida: '$V'"; exit 1; }
 git_() { git -c safe.directory="$RAIZ" -c core.autocrlf=false "$@"; }   # safe.directory: rodando com sudo

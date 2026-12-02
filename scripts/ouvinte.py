@@ -29,7 +29,7 @@ o servidor e falsos positivos já revertidos NUNCA são bloqueados sozinhos. No 
 AUTOBLOQUEIO_MAX_HORA bloqueios por hora (um ataque de muitos IPs não enche a lista).
 Só biblioteca padrão do Python 3.
 """
-import collections, fcntl, hashlib, hmac, ipaddress, json, os, queue, re, subprocess, sys, threading, time
+import collections, fcntl, glob, hashlib, hmac, ipaddress, json, os, queue, re, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 CONF_DIR = os.environ.get("CONF_DIR", "/etc/nginx/acesso-restrito")
@@ -121,11 +121,14 @@ def autobloqueador():
 
 
 def expirar_bloqueios():
-    """Bloqueios com validade vencida saem (a ferramenta confere e recarrega o nginx)."""
-    try:
-        texto = open(BLQ, encoding="utf-8").read()
-    except OSError:
-        return
+    """Bloqueios com validade vencida saem (a ferramenta confere e recarrega o nginx), na
+    lista geral e na de cada cliente (listas/bloqueados-<C>.conf)."""
+    texto = ""
+    for arq in [BLQ] + sorted(glob.glob(os.path.join(L, "bloqueados-*.conf"))):
+        try:
+            texto += open(arq, encoding="utf-8").read()
+        except OSError:
+            pass
     agora = time.time()
     if any(int(x) <= agora for x in re.findall(r"exp=([0-9]{1,12})\]", texto)):
         r = subprocess.run([FERRAMENTA, "expirar"], capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)

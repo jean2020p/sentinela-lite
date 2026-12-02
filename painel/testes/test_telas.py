@@ -24,6 +24,13 @@ class Montar(unittest.TestCase):
         self.assertEqual(m("desbloquear", {"ip": "1.2.3.4", "falso_positivo": "1"}), ["desbloquear", "1.2.3.4", "--falso-positivo"])
         self.assertEqual(m("agente-novo", {"unidade": "ubs_sul"}), ["agente", "novo", "UBS_SUL"])
         self.assertEqual(m("falso-positivo-remover", {"ip": "1.2.3.4"}), ["falso-positivo", "remover", "1.2.3.4"])
+        # cliente: só nas ações que a ferramenta aceita com --cliente
+        self.assertEqual(m("bloquear", {"ip": "1.2.3.4", "cliente": "itabuna"})[-2:], ["--cliente", "ITABUNA"])
+        self.assertEqual(m("agente-novo", {"unidade": "UBS_A", "cliente": "ILHEUS"}), ["agente", "novo", "UBS_A", "--cliente", "ILHEUS"])
+        self.assertNotIn("--cliente", m("falso-positivo-remover", {"ip": "1.2.3.4", "cliente": "ITABUNA"}))
+        for c in ("PREF_A", "A", "--confirmar", "ITABUNAITABUNA"):
+            with self.assertRaises(executor.ErroAcao, msg=c):
+                m("bloquear", {"ip": "1.2.3.4", "cliente": c})
         for acao, p in [("bloquear", {"ip": "0.0.0.0/0"}), ("bloquear", {"ip": "1.2.3.4", "validade": "99d"}),
                         ("bloquear", {"ip": "--confirmar"}), ("liberar", {"ip": "1.2.3.4", "zona": "a b"}),
                         ("liberar", {"ip": "1.2.3.4", "zona": "-x"}), ("agente-novo", {"unidade": ".*"}),
@@ -41,6 +48,8 @@ class Montar(unittest.TestCase):
         r = executor.Resultado(0, f"Agente criado para a unidade X. Guarde o token (só aparece agora):\n\n  {tok}\n")
         self.assertEqual(r.token, tok)
         self.assertEqual(executor.Resultado(0, "OK: liberar 1.2.3.4 aplicado").mensagem(), "liberar 1.2.3.4 aplicado")
+        self.assertFalse(executor.Resultado(0, "ERRO: nome de zona invalido").ok)       # Windows antigo: erro com código 0
+        self.assertEqual(executor.Resultado(0, "Agente criado para a unidade ITABUNA__UBS_A. Guarde").unidade, "ITABUNA__UBS_A")
 
     def test_ferramenta_chama_sem_shell_e_repassa_quem(self):
         f = executor.Ferramenta("/caminho/acesso-restrito")
@@ -76,25 +85,40 @@ class Demonstracao(unittest.TestCase):
         s = self.s
         self.assertTrue(s.instalado())
         sit = {a["unidade"]: a["situacao"] for a in s.agentes()}
-        self.assertEqual(sit, {"UBS_CENTRO": "Conectado", "UBS_NORTE": "Atrasado", "UBS_SUL": "Problema", "UBS_RURAL": "Nunca conectou"})
+        self.assertEqual(sit, {"ITABUNA__UBS_CENTRO": "Conectado", "ITABUNA__UBS_NORTE": "Atrasado",
+                               "ILHEUS__UBS_SUL": "Problema", "ILHEUS__UBS_RURAL": "Nunca conectou"})
+        self.assertEqual([(c["codigo"], c["nome"], c["ips"]) for c in s.clientes()],
+                         [("ILHEUS", "Prefeitura Municipal de Ilhéus", ["203.0.113.40"]),
+                          ("ITABUNA", "Prefeitura Municipal de Itabuna", ["198.51.100.128/28"])])
         bl = {b["ip"]: b for b in s.bloqueios()}
         self.assertTrue(bl["185.220.101.47"]["automatico"])
         self.assertGreater(bl["185.220.101.47"]["expira"], time.time())
         self.assertFalse(bl["45.155.205.0/24"]["automatico"])
+        self.assertEqual((bl["45.155.205.0/24"]["cliente"], bl["177.20.30.40"]["cliente"]), ("", "ITABUNA"))
+        self.assertEqual([b["ip"] for b in s.bloqueios(cliente="ITABUNA")], ["177.20.30.40"])
         self.assertEqual([f["ip"] for f in s.falsos_positivos()], ["198.51.100.99"])
-        self.assertEqual({x["nome"]: x["zonas"] for x in s.sistemas()}, {"ESUS": "TODAS", "RELATORIOS": "UBS_CENTRO,SECRETARIA", "SITE": "livre"})
+        self.assertEqual({x["nome"]: (x["cliente"], x["porta"], x["zonas"]) for x in s.sistemas()},
+                         {"ESUSILH": ("ILHEUS", 9443, "TODAS"), "ESUSITA": ("ITABUNA", 443, "TODAS"),
+                          "RELATORIOS": ("", 443, "SECRETARIA"), "SITE": ("", 443, "livre")})
+        # isolamento (ordem: ESUSILH, ESUSITA, RELATORIOS, SITE)
+        ok = lambda ip: [a["ok"] for a in s.consultar(ip)["acessos"]]   # noqa: E731
         c = s.consultar("198.51.100.70")
-        self.assertEqual((c["zona"], c["bloqueio"]), ("UBS_CENTRO", None))
-        self.assertEqual([a["ok"] for a in c["acessos"]], [True, True, True])
-        c = s.consultar("192.0.2.77")   # HOSPITAL: não está nas zonas do RELATORIOS
-        self.assertEqual([a["ok"] for a in c["acessos"]], [True, False, True])
+        self.assertEqual((c["zona"], c["bloqueio"]), ("ITABUNA__UBS_CENTRO", None))
+        self.assertEqual(ok("198.51.100.70"), [False, True, False, True])    # zona de Itabuna: só o e-SUS de Itabuna
+        self.assertEqual(ok("192.0.2.77"), [True, False, False, True])       # zona de Ilhéus: só o de Ilhéus
+        self.assertEqual(ok("198.51.100.130"), [False, True, False, True])   # rede interna de Itabuna
+        self.assertIn("rede interna do cliente ITABUNA", s.consultar("198.51.100.130")["acessos"][1]["por"])
+        self.assertEqual(ok("192.168.10.5"), [True, True, True, True])       # rede interna geral: tudo
+        self.assertEqual(ok("198.51.100.10"), [False, False, True, True])    # SECRETARIA (sem cliente)
+        c = s.consultar("177.20.30.40")                                       # bloqueado só em Itabuna
+        self.assertEqual((ok("177.20.30.40"), c["acessos"][1]["por"]), ([False, False, False, True], "bloqueado no cliente ITABUNA"))
         self.assertIsNotNone(s.consultar("45.155.205.9")["bloqueio"])
         with self.assertRaises(ValueError):
             s.consultar("1.2.3.0/24")
         sus = {c["ip"]: c for c in s.suspeitos(24)}
         self.assertTrue(sus["185.220.101.47"]["bloqueado"])
         self.assertFalse(sus["91.92.240.13"]["bloqueado"])
-        self.assertEqual(s.eventos(50, cat="ALERTA")[0]["unidade"], "UBS_SUL")
+        self.assertEqual(s.eventos(50, cat="ALERTA")[0]["unidade"], "ILHEUS__UBS_SUL")
         self.assertEqual(s.alteracoes(1)[0]["quem"], "automático")
 
     def test_acoes(self):
@@ -117,9 +141,24 @@ class Demonstracao(unittest.TestCase):
         r = x.executar("agente-novo", {"unidade": "UBS_LESTE"})
         self.assertEqual(len(r.token), 64)
         self.assertFalse(x.executar("agente-novo", {"unidade": "UBS_LESTE"}).ok)       # já existe
-        self.assertTrue(x.executar("agente-revogar", {"unidade": "UBS_CENTRO"}).ok)
-        self.assertNotIn("UBS_CENTRO", [d["zona"] for d in s.dinamicas()])
-        self.assertNotIn("UBS_CENTRO", [a["unidade"] for a in s.agentes()])
+        self.assertTrue(x.executar("agente-revogar", {"unidade": "UBS_CENTRO", "cliente": "ITABUNA"}).ok)
+        self.assertNotIn("ITABUNA__UBS_CENTRO", [d["zona"] for d in s.dinamicas()])
+        self.assertNotIn("ITABUNA__UBS_CENTRO", [a["unidade"] for a in s.agentes()])
+        # clientes
+        self.assertTrue(x.executar("liberar", {"ip": "203.0.113.64/27", "zona": "ubs_leste", "cliente": "ILHEUS"}).ok)
+        self.assertIn("ILHEUS__UBS_LESTE", s.nomes_zonas())
+        r = x.executar("liberar", {"ip": "203.0.113.96/27", "zona": "ITABUNA__X", "cliente": "ILHEUS"})
+        self.assertIn("outro cliente", r.saida)
+        r = x.executar("bloquear", {"ip": "200.1.1.1", "motivo": "só Itabuna", "cliente": "ITABUNA"})
+        self.assertTrue(r.ok, r.saida)
+        self.assertIn("200.1.1.1", [b["ip"] for b in s.bloqueios(cliente="ITABUNA")])
+        self.assertNotIn("200.1.1.1", [b["ip"] for b in s.bloqueios(cliente="")])
+        self.assertIn("cliente ITABUNA:", s.alteracoes(1)[0]["motivo"])
+        self.assertFalse(x.executar("desbloquear", {"ip": "200.1.1.1"}).ok)              # não está na geral
+        self.assertTrue(x.executar("desbloquear", {"ip": "200.1.1.1", "cliente": "ITABUNA"}).ok)
+        self.assertIn("não existe", x.executar("bloquear", {"ip": "200.1.1.2", "cliente": "OUTRO"}).saida)
+        r = x.executar("agente-novo", {"unidade": "UBS_MAR", "cliente": "ILHEUS"})
+        self.assertEqual(r.unidade, "ILHEUS__UBS_MAR")
         acoes = [a["acao"] for a in s.alteracoes(20)]
         for a in ("bloquear", "desbloquear", "liberar", "agente-novo", "agente-revogado"):
             self.assertIn(a, acoes)
@@ -160,12 +199,14 @@ class Telas(unittest.TestCase):
         return self.cl.req("POST", caminho, dict(dados, csrf=cs))
 
     def test_todas_as_telas(self):
-        for caminho, trecho in [("/", "Precisa de atenção"), ("/consultar?ip=198.51.100.70", "Zona UBS_CENTRO"),
+        for caminho, trecho in [("/", "Precisa de atenção"), ("/consultar?ip=198.51.100.70", "Zona UBS_CENTRO (cliente ITABUNA)"),
                                 ("/consultar?ip=x", "não é um endereço IP"), ("/excecoes", "SECRETARIA"),
                                 ("/bloqueios", "Foi engano"), ("/bloqueios?filtro=auto", "185.220.101.47"),
                                 ("/agentes", "Nunca conectou"), ("/registros", "Exceção criada"),
                                 ("/registros?aba=eventos&cat=ALERTA", "NOTEBOOK-JOAO"), ("/sistemas", "Todas as zonas"),
-                                ("/diagnostico", "demonstração"), ("/auditoria", "Auditoria"), ("/conta", "Minha conta")]:
+                                ("/diagnostico", "demonstração"), ("/auditoria", "Auditoria"), ("/conta", "Minha conta"),
+                                ("/clientes", "Prefeitura Municipal de Itabuna"), ("/sistemas", "9443"),
+                                ("/excecoes", "Vale para"), ("/agentes", "cliente ITABUNA")]:
             self.assertIn(trecho, self.get(caminho), caminho)
         self.assertIn("Modo de demonstração", self.get("/"))
 
@@ -182,10 +223,14 @@ class Telas(unittest.TestCase):
         r = self.post("/bloqueios/bloquear", {"ip": "198.51.100.10", "motivo": "teste <b>", "validade": "24h", "confirmar": "1"})
         self.assertEqual((r.status, r.headers["Location"]), (303, "/bloqueios"))
         t = self.get("/bloqueios")
-        self.assertIn("198.51.100.10 bloqueado (24 horas)", t)
+        self.assertIn("198.51.100.10 bloqueado (24 horas, em todos os sistemas)", t)
         self.assertIn("teste &lt;b&gt;", t)
         self.assertEqual(self.post("/bloqueios/desbloquear", {"ip": "198.51.100.10", "falso_positivo": "1"}).status, 303)
         self.assertIn("marcado como falso positivo", self.get("/bloqueios"))
+        r = self.post("/bloqueios/bloquear", {"ip": "200.9.9.9", "motivo": "x", "cliente": "ITABUNA"})
+        self.assertIn("200.9.9.9 bloqueado (permanente, só no cliente ITABUNA)", self.get("/bloqueios"))
+        self.assertEqual(self.post("/bloqueios/desbloquear", {"ip": "200.9.9.9", "cliente": "ITABUNA"}).status, 303)
+        self.assertIn("200.9.9.9 desbloqueado no cliente ITABUNA", self.get("/bloqueios"))
         r = self.post("/bloqueios/bloquear", {"ip": "0.0.0.0/0"})
         self.assertIn("/0", self.get("/bloqueios"))
         aud = self.get("/auditoria")

@@ -98,6 +98,32 @@ def _resta(s):
     return f"faltam {s // 86400} dias"
 
 
+def _opcoes_cliente(s, geral="Sem cliente (geral)"):
+    return [("", geral)] + [(c["codigo"], f'{c["codigo"]} · {c["nome"]}') for c in s.clientes()]
+
+
+def _campo_cliente(s, rotulo, atual="", geral="Sem cliente (geral)", ajuda=""):
+    """Seleção de cliente; vazio quando o servidor não tem clientes."""
+    if not s.codigos_clientes():
+        return ""
+    return escolha("cliente", rotulo, _opcoes_cliente(s, geral), atual, ajuda)
+
+
+def _cli_selo(c, geral="Geral"):
+    return selo(c, "info") if c else selo(geral, "neutro")
+
+
+def _nome_unidade(nome):
+    """"ITABUNA__UBS_CENTRO" -> "UBS_CENTRO" com o cliente embaixo."""
+    c, x = servidor.cliente_de(nome)
+    return f'{e(x)}<span class="sub">cliente {e(c)}</span>' if c else e(x)
+
+
+def _quem_curto(q):
+    q = q or ""
+    return e(q[7:] + " (painel)") if q.startswith("painel/") else e(q)
+
+
 def _quem_selo(q):
     if servidor.eh_automatico(q):
         return selo("Automático", "aviso")
@@ -121,7 +147,8 @@ def visao_geral(h):
                      f'{prob} com problema' if prob else "sinal nos últimos 10 min",
                      "t-perigo" if prob else ("t-ok" if res["agentes"] and con == res["agentes"] else "t-aviso" if res["agentes"] else ""),
                      "/agentes", "agente")
-            + numero(res["sistemas"], "Sistemas protegidos", "atrás da proxy", "", "/sistemas", "sistema"))
+            + numero(res["sistemas"], "Sistemas protegidos", f'{res["clientes"]} cliente(s)' if res["clientes"] else "atrás da proxy",
+                     "", "/clientes" if res["clientes"] else "/sistemas", "sistema"))
 
     itens = []
     if not s.instalado():
@@ -195,8 +222,12 @@ def consultar(h):
         else:
             cs = h.sessao["csrf"]
             sel = []
-            sel.append(selo(f'Bloqueado ({r["bloqueio"]["ip"]})', "perigo") if r["bloqueio"] else selo("Não bloqueado", "ok"))
-            sel.append(selo(f'Zona {r["zona"]}', "info") if r["zona"] else selo("Sem zona", "neutro"))
+            sel.append(selo(f'Bloqueado em todos ({r["bloqueio"]["ip"]})', "perigo") if r["bloqueio"] else
+                       selo("Não bloqueado" + (" na lista geral" if r["bloqueio_clientes"] else ""), "ok"))
+            for c, b in sorted(r["bloqueio_clientes"].items()):
+                sel.append(selo(f'Bloqueado no cliente {c} ({b["ip"]})', "perigo"))
+            zc, zx = servidor.cliente_de(r["zona"])
+            sel.append(selo(f'Zona {zx}' + (f' (cliente {zc})' if zc else ""), "info") if r["zona"] else selo("Sem zona", "neutro"))
             if r["interna"]:
                 sel.append(selo(f'Rede interna ({r["interna"]})', "ok"))
             if r["falso_positivo"]:
@@ -211,9 +242,13 @@ def consultar(h):
                                       "Foi engano", "", f'Desbloquear {bl["ip"]} e marcar como falso positivo?', "secundario"))
             else:
                 acoes.append(f'<a class="botao perigo" href="{e(url("/bloqueios", ip=r["ip"]))}">{icone("bloqueio")}Bloquear</a>')
+            for c, b in sorted(r["bloqueio_clientes"].items()):
+                acoes.append(form("/bloqueios/desbloquear", cs, oculto("ip", b["ip"]) + oculto("cliente", c), f"Desbloquear no cliente {c}",
+                                  "", f'Desbloquear {b["ip"]} no cliente {c}?', "secundario"))
             if not r["zona"]:
                 acoes.append(f'<a class="botao secundario" href="{e(url("/excecoes", ip=r["ip"]))}">{icone("escudo")}Liberar numa zona</a>')
-            linhas = [f'<tr><td><strong>{e(a["sistema"])}</strong><span class="sub">{e(a["dominio"])}</span></td>'
+            linhas = [f'<tr><td><strong>{e(a["sistema"])}</strong><span class="sub">{e(a["dominio"])}'
+                      f'{"" if a["porta"] == 443 else ":" + str(a["porta"])}</span></td><td>{_cli_selo(a["cliente"], "Sem cliente")}</td>'
                       f'<td>{selo("Permitido", "ok") if a["ok"] else selo("Negado", "perigo")}</td><td>{e(a["por"])}</td></tr>'
                       for a in r["acessos"]]
             det = ""
@@ -224,7 +259,7 @@ def consultar(h):
             corpo += cartao("Resultado",
                             f'<div class="resultado-ip"><span class="ip">{e(r["ip"])}</span><div class="selos">{"".join(sel)}</div></div>'
                             f'{det}<div class="acoes-linha">{"".join(acoes)}</div><hr>'
-                            + tabela(["Sistema", "Acesso", "Por quê"], linhas, "Nenhum sistema configurado."))
+                            + tabela(["Sistema", "Cliente", "Acesso", "Por quê"], linhas, "Nenhum sistema configurado."))
     _pagina(h, "Consultar IP", corpo, "/consultar", erro=erro, subtitulo="Descubra o que a proxy faz com um endereço")
 
 
@@ -234,10 +269,11 @@ def excecoes(h):
     q = _q(h)
     zonas = s.zonas()
     nomes = s.nomes_zonas()
-    lista = "".join(f'<option value="{e(n)}">' for n in nomes)
+    lista = "".join(f'<option value="{e(servidor.cliente_de(n)[1])}">' for n in nomes)
     nova = form("/excecoes/liberar", cs,
                 '<div class="linha-form">'
                 + campo("ip", "IP ou faixa", valor=q.get("ip", ""), extra="required maxlength=49 placeholder=\"200.10.20.30 ou 200.10.20.0/24\"")
+                + _campo_cliente(s, "Cliente", q.get("cliente", ""), ajuda="A zona fica só para os sistemas desse cliente.")
                 + campo("zona", "Zona", valor=q.get("zona", ""), extra="required maxlength=31 list=zonas-existentes placeholder=\"UBS_CENTRO\" autocapitalize=characters",
                         ajuda="Letras, números e _. Use uma existente ou crie outra.")
                 + campo("comentario", "Comentário", extra="maxlength=120 placeholder=\"ex.: UBS Centro, link da operadora X\"")
@@ -253,13 +289,17 @@ def excecoes(h):
                   + form("/excecoes/remover", cs, oculto("ip", z["ip"]), "Remover", "", f'Remover {z["ip"]} da zona {nome}? '
                          'Ele deixa de acessar os sistemas que exigem essa zona.', "perigo-leve") + "</td></tr>"
                   for z in por_zona[nome]]
-        blocos += (f'<h3 class="zona-nome">{selo(nome, "info")} <span class="miudo">{len(por_zona[nome])} endereço(s)</span></h3>'
+        zc, zx = servidor.cliente_de(nome)
+        blocos += (f'<h3 class="zona-nome">{selo(zx, "info")}{" " + _cli_selo(zc) if zc else ""} '
+                   f'<span class="miudo">{len(por_zona[nome])} endereço(s)</span></h3>'
                    + tabela(["IP / faixa", "Desde", "Por", "Comentário", ""], linhas))
     if not blocos:
         blocos = tabela([], [], "Nenhuma exceção cadastrada.")
     din = s.dinamicas()
-    ldin = [f'<tr><td>{selo(d["zona"], "info")}</td><td class="mono">{e(d["ip"])}</td></tr>' for d in din]
-    interna = [f'<tr><td class="mono">{e(r)}</td></tr>' for r in s.rede_interna()]
+    ldin = [f'<tr><td>{_nome_unidade(d["zona"])}</td><td class="mono">{e(d["ip"])}</td></tr>' for d in din]
+    interna = [f'<tr><td class="mono">{e(r)}</td><td>{_cli_selo("", "Todos os sistemas")}</td></tr>' for r in s.rede_interna()]
+    for c in s.clientes():
+        interna += [f'<tr><td class="mono">{e(r)}</td><td>{_cli_selo(c["codigo"])}</td></tr>' for r in c["ips"]]
     sist = ", ".join(f'{x["nome"]} ({x["zonas"]})' for x in s.sistemas()) or "nenhum"
     corpo = (_nao_instalado(h)
              + cartao("Nova exceção", nova, descricao="Coloca um IP (ou faixa) numa zona. Os sistemas que aceitam essa zona "
@@ -268,15 +308,17 @@ def excecoes(h):
              + '<div class="grade">'
              + cartao("Zonas dos agentes", tabela(["Unidade", "IP atual"], ldin, "Nenhum agente conectado agora."),
                       descricao="Mantidas sozinhas pelos agentes das UBS. Para mudar, use a tela Agentes.")
-             + cartao("Rede interna e gestão", tabela(["Faixa"], interna, "Nenhuma faixa configurada."),
-                      descricao="IPS_LIBERADOS e IPS_GESTAO do .env: acessam todos os sistemas.")
+             + cartao("Rede interna e gestão", tabela(["Faixa", "Vale para"], interna, "Nenhuma faixa configurada."),
+                      descricao="IPS_LIBERADOS (todos os sistemas) e a rede interna de cada cliente (só os sistemas dele).")
              + '</div>')
     _pagina(h, "Exceções", corpo, "/excecoes", subtitulo="IPs liberados por zona (UBS, secretarias, parceiros)")
 
 
 def excecoes_liberar(h):
     r = _executar(h, "liberar", h.f, h.f.get("ip", ""))
-    _resultado(h, r, "/excecoes", f'{_ip_f(h)} liberado na zona {h.f.get("zona", "").strip().upper()}. O nginx já foi recarregado.')
+    cli = h.f.get("cliente", "").strip().upper()
+    _resultado(h, r, "/excecoes", f'{_ip_f(h)} liberado na zona {h.f.get("zona", "").strip().upper()}'
+                                  f'{" do cliente " + cli if cli else ""}. O nginx já foi recarregado.')
 
 
 def excecoes_remover(h):
@@ -298,6 +340,8 @@ def bloqueios(h, confirmar=None):
                 + campo("ip", "IP ou faixa", valor=pre.get("ip", q.get("ip", "")), extra="required maxlength=49 placeholder=\"ex.: 45.155.205.0/24\"")
                 + campo("motivo", "Motivo", valor=pre.get("motivo", q.get("motivo", "")), extra="maxlength=120 placeholder=\"ex.: varredura no /reset\"")
                 + escolha("validade", "Validade", validades, pre.get("validade", q.get("validade", "")))
+                + _campo_cliente(s, "Vale para", pre.get("cliente", q.get("cliente", "")), "Todos os sistemas (lista geral)",
+                                 "Robôs e ameaças: lista geral. Só um cliente: lista dele.")
                 + "</div>", "Bloquear", botao_classe="perigo")
     aviso_conf = ""
     if confirmar:
@@ -307,19 +351,22 @@ def bloqueios(h, confirmar=None):
                             f'que hoje têm acesso liberado:</p></div><ul>{itens}</ul>'
                             '<p class="miudo">Bloquear mesmo assim corta o acesso deles a todos os sistemas.</p>'
                             + form("/bloqueios/bloquear", cs, oculto("ip", confirmar["ip"]) + oculto("motivo", confirmar["motivo"])
-                                   + oculto("validade", confirmar["validade"]) + oculto("confirmar", "1"),
+                                   + oculto("validade", confirmar["validade"]) + oculto("cliente", confirmar.get("cliente", ""))
+                                   + oculto("confirmar", "1"),
                                    "Bloquear mesmo assim", botao_classe="perigo")
                             + ' <a class="botao secundario" href="/bloqueios">Cancelar</a>', classe="destaque")
     linhas = []
     for b in vis:
-        acoes = form("/bloqueios/desbloquear", cs, oculto("ip", b["ip"]), "Desbloquear", "",
+        acoes = form("/bloqueios/desbloquear", cs, oculto("ip", b["ip"]) + oculto("cliente", b["cliente"]), "Desbloquear", "",
                      f'Desbloquear {b["ip"]}? Ele volta a acessar como antes.', "discreto")
-        acoes += form("/bloqueios/desbloquear", cs, oculto("ip", b["ip"]) + oculto("falso_positivo", "1"), "Foi engano", "",
-                      f'Desbloquear {b["ip"]} e marcar como falso positivo? O bloqueio automático não vai pegá-lo de novo.',
-                      "secundario")
+        if not b["cliente"]:   # o bloqueio automático só usa a lista geral
+            acoes += form("/bloqueios/desbloquear", cs, oculto("ip", b["ip"]) + oculto("falso_positivo", "1"), "Foi engano", "",
+                          f'Desbloquear {b["ip"]} e marcar como falso positivo? O bloqueio automático não vai pegá-lo de novo.',
+                          "secundario")
         linhas.append(f'<tr><td class="mono">{e(b["ip"])}</td>'
                       f'<td>{selo("Automático", "aviso") if b["automatico"] else selo("Manual", "neutro")}</td>'
-                      f'<td class="data">{_quando(b)}<span class="sub">{"" if b["automatico"] else e(b["quem"] or "")}</span></td>'
+                      f'<td>{_cli_selo(b["cliente"], "Todos os sistemas")}</td>'
+                      f'<td class="data">{_quando(b)}<span class="sub">{"" if b["automatico"] else _quem_curto(b["quem"])}</span></td>'
                       f'<td>{_validade(b, agora)}</td><td>{e(b["motivo"] or "-")}</td>'
                       f'<td class="acoes"><div class="acoes-linha">{acoes}</div></td></tr>')
     n_auto = sum(1 for b in todos if b["automatico"])
@@ -340,7 +387,7 @@ def bloqueios(h, confirmar=None):
     corpo = (_nao_instalado(h) + aviso_conf
              + cartao("Bloquear um IP", novo, descricao="O bloqueio vence a zona e a rede interna. A ferramenta recusa sozinha "
                                                        "o seu próprio IP, o servidor e os sistemas protegidos.")
-             + cartao("Bloqueados", ab + tabela(["IP / faixa", "Origem", "Desde", "Validade", "Motivo", ""], linhas,
+             + cartao("Bloqueados", ab + tabela(["IP / faixa", "Origem", "Vale para", "Desde", "Validade", "Motivo", ""], linhas,
                                                 "Nenhum bloqueio" + (" neste filtro." if filtro else ".")),
                       descricao="Bloqueio automático errado? Use <strong>Foi engano</strong>: desbloqueia e o automático não pega mais esse IP.")
              + '<div class="grade">'
@@ -362,15 +409,18 @@ def bloqueios_bloquear(h):
         except executor.ErroAcao:
             pass
         return bloqueios(h, {"ip": ip, "motivo": h.f.get("motivo", ""), "validade": h.f.get("validade", ""),
-                             "itens": r.itens, "saida": r.mensagem()})
+                             "cliente": h.f.get("cliente", ""), "itens": r.itens, "saida": r.mensagem()})
     v = executor.VALIDADES.get(h.f.get("validade", ""), "")
-    _resultado(h, r, "/bloqueios", f"{_ip_f(h)} bloqueado ({v}). O nginx já foi recarregado.")
+    cli = h.f.get("cliente", "").strip().upper()
+    _resultado(h, r, "/bloqueios", f"{_ip_f(h)} bloqueado ({v}{', só no cliente ' + cli if cli else ', em todos os sistemas'}). "
+                                   "O nginx já foi recarregado.")
 
 
 def bloqueios_desbloquear(h):
     r = _executar(h, "desbloquear", h.f, h.f.get("ip", ""))
     fp = " e marcado como falso positivo: o bloqueio automático não vai pegá-lo de novo" if h.f.get("falso_positivo") == "1" else ""
-    _resultado(h, r, "/bloqueios", f"{_ip_f(h)} desbloqueado{fp}.")
+    cli = h.f.get("cliente", "").strip().upper()
+    _resultado(h, r, "/bloqueios", f"{_ip_f(h)} desbloqueado{' no cliente ' + cli if cli else ''}{fp}.")
 
 
 def bloqueios_fp_remover(h):
@@ -415,6 +465,7 @@ def agentes(h, criado=None):
                           {"Conectado": "ok", "Atrasado": "relogio", "Problema": "alerta"}.get(k, "agente"))
                    for k in ("Conectado", "Atrasado", "Problema", "Sem sinal", "Nunca conectou") if k in cont or k in ("Conectado", "Problema"))
     novo = form("/agentes/novo", cs, '<div class="linha-form">'
+                + _campo_cliente(s, "Cliente", ajuda="A unidade entra só nos sistemas desse cliente.")
                 + campo("unidade", "Nome da unidade", extra="required maxlength=31 placeholder=\"UBS_CENTRO\" autocapitalize=characters",
                         ajuda="Letras maiúsculas, números e _; vira a zona dessa UBS.") + "</div>", "Criar agente e gerar token")
     linhas = []
@@ -428,7 +479,8 @@ def agentes(h, criado=None):
                   if a["maquina"] or a["maquina_id"] else "")
                  + form("/agentes/revogar", cs, oculto("unidade", a["unidade"]), "Revogar", "",
                         f'Revogar o agente {a["unidade"]}? O token deixa de valer e o IP da unidade sai da lista na hora.', "perigo-leve"))
-        linhas.append(f'<tr><td><strong>{e(a["unidade"])}</strong>'
+        cu, xu = servidor.cliente_de(a["unidade"])
+        linhas.append(f'<tr><td><strong>{e(xu)}</strong>{"<span class=sub>cliente " + e(cu) + "</span>" if cu else ""}'
                       f'{"<span class=sub>criado em " + e(a["criado_em"]) + "</span>" if a["criado_em"] else ""}</td>'
                       f'<td>{selo(a["situacao"], SIT_TIPO.get(a["situacao"], "neutro"))}{prob}</td><td>{sinal}</td>'
                       f'<td class="mono">{e(a["ip"] or "-")}</td><td>{e(a["versao"] or "-")}</td><td>{maq}</td>'
@@ -454,7 +506,8 @@ def agentes(h, criado=None):
 def agentes_novo(h):
     r = _executar(h, "agente-novo", h.f, h.f.get("unidade", ""))
     if r is not None and r.ok and r.token:
-        return agentes(h, (h.f.get("unidade", "").strip().upper(), r.token))
+        un = r.unidade or h.f.get("unidade", "").strip().upper()
+        return agentes(h, (un, r.token))
     _resultado(h, r, "/agentes")
 
 
@@ -471,7 +524,7 @@ def registros(h):
     s, q = _srv(h), _q(h)
     aba = q.get("aba", "alteracoes")
     ab = abas([("alteracoes", "Alterações nas listas", "/registros"), ("eventos", "Eventos dos agentes", "/registros?aba=eventos")], aba)
-    bloq = [b["ip"] for b in s.bloqueios()]
+    bloq = [b["ip"] for b in s.bloqueios(cliente="")]
     if aba == "eventos":
         cat = q.get("cat", "") if q.get("cat", "") in servidor.CATEGORIAS else ""
         ip = re.sub(r"[^0-9A-Fa-f:.]", "", q.get("ip", ""))[:45]
@@ -511,24 +564,68 @@ def registros(h):
 
 
 # ======================================================================== sistemas
+def _zonas_selos(x):
+    if x["zonas"] in ("", "livre"):
+        return selo("Livre (qualquer IP não bloqueado)", "neutro")
+    if x["zonas"] == "TODAS":
+        return selo("Todas as zonas" + (f' do cliente {x["cliente"]}' if x["cliente"] else ""), "info")
+    return '<div class="selos">' + "".join(selo(servidor.cliente_de(n)[1], "info") for n in x["zonas"].split(",")) + "</div>"
+
+
 def sistemas(h):
     s = _srv(h)
     linhas = []
     for x in s.sistemas():
-        if x["zonas"] in ("", "livre"):
-            z = selo("Livre (qualquer IP não bloqueado)", "neutro")
-        elif x["zonas"] == "TODAS":
-            z = selo("Todas as zonas", "info")
-        else:
-            z = '<div class="selos">' + "".join(selo(n, "info") for n in x["zonas"].split(",")) + "</div>"
-        linhas.append(f'<tr><td><strong>{e(x["nome"])}</strong></td><td class="mono">{e(x["dominio"])}</td><td>{z}</td>'
+        porta = selo("443", "neutro") if x["porta"] == 443 else selo(str(x["porta"]), "aviso")
+        linhas.append(f'<tr><td><strong>{e(x["nome"])}</strong></td><td>{_cli_selo(x["cliente"], "Sem cliente")}</td>'
+                      f'<td class="mono">{e(x["dominio"])}</td><td>{porta}</td><td>{_zonas_selos(x)}</td>'
                       f'<td class="mono">{e(x["destino"])}</td></tr>')
     corpo = (_nao_instalado(h)
-             + cartao("Sistemas atrás da proxy", tabela(["Sistema", "Domínio", "Quem acessa (além da rede interna)", "Destino interno"],
-                                                       linhas, "Nenhum sistema configurado."),
-                      descricao="As zonas aceitas por sistema vêm de &lt;SISTEMA&gt;_ZONAS no .env. "
-                                "A edição pelo painel chega numa próxima etapa (Configuração)."))
-    _pagina(h, "Sistemas", corpo, "/sistemas", subtitulo="O que a proxy protege e quem pode acessar")
+             + cartao("Sistemas atrás da proxy", tabela(["Sistema", "Cliente", "Domínio", "Porta", "Quem acessa (além da rede interna)",
+                                                        "Destino interno"], linhas, "Nenhum sistema configurado."),
+                      descricao="Definidos no .env (&lt;SISTEMA&gt;_DOMINIO, _UPSTREAM, _PORTA, _CLIENTE, _ZONAS). "
+                                "Cadastrar e editar pelo painel chega na etapa de Configuração."))
+    _pagina(h, "Sistemas", corpo, "/sistemas", subtitulo="O que a proxy protege, em que porta e quem pode acessar")
+
+
+# ======================================================================== clientes
+def clientes(h):
+    s = _srv(h)
+    cls = s.clientes()
+    sist, zonas, ags, blq = s.sistemas(), s.zonas(), s.agentes(), s.bloqueios()
+    cartoes = ""
+    for c in cls:
+        cod = c["codigo"]
+        ss = [x for x in sist if x["cliente"] == cod]
+        zz = [z for z in zonas if z["cliente"] == cod]
+        aa = [a for a in ags if a["cliente"] == cod]
+        bb = [b for b in blq if b["cliente"] == cod]
+        con = sum(1 for a in aa if a["situacao"] == "Conectado")
+        lis = "".join(f'<li><strong>{e(x["nome"])}</strong> <span class="mono">{e(x["dominio"])}'
+                      f'{"" if x["porta"] == 443 else ":" + str(x["porta"])}</span></li>' for x in ss) or "<li>nenhum sistema</li>"
+        ips = ", ".join(e(r) for r in c["ips"]) or "nenhuma (só a geral)"
+        corpo = (f'<div class="numeros mini">'
+                 + numero(len(ss), "Sistemas", "", "", url("/sistemas"), "sistema")
+                 + numero(len({z["zona"] for z in zz}), "Zonas", f"{len(zz)} endereço(s)", "", url("/excecoes"), "escudo")
+                 + numero(f"{con}/{len(aa)}", "Agentes conectados", "", "t-ok" if aa and con == len(aa) else ("t-aviso" if aa else ""),
+                          url("/agentes"), "agente")
+                 + numero(len(bb), "Bloqueios próprios", "além da lista geral", "t-perigo" if bb else "", url("/bloqueios"), "bloqueio")
+                 + f'</div><p><strong>Rede interna do cliente:</strong> <span class="mono">{ips}</span></p>'
+                   f'<ul class="lista-simples">{lis}</ul>')
+        cartoes += cartao(f'{c["nome"]}', corpo, acoes=selo(cod, "info"))
+    if not cls:
+        cartoes = cartao("Nenhum cliente", '<p>Este servidor atende um só município ou empresa: a rede interna e os bloqueios valem para '
+                                           'todos os sistemas.</p><p class="miudo">Para atender vários municípios isolados, defina '
+                                           '<code>CLIENTES</code> no .env (ex.: <code>CLIENTES=ITABUNA,ILHEUS</code>), com '
+                                           '<code>&lt;C&gt;_NOME</code> e <code>&lt;C&gt;_IPS_LIBERADOS</code>, e '
+                                           '<code>&lt;SISTEMA&gt;_CLIENTE</code> em cada sistema.</p>')
+    como = ('<ul class="lista-simples">'
+            '<li><strong>Rede interna própria:</strong> a do cliente vale só nos sistemas dele; a geral (equipe do servidor) vale em todos.</li>'
+            '<li><strong>Unidades próprias:</strong> zonas e agentes do cliente entram só nos sistemas dele, mesmo com TODAS as zonas.</li>'
+            '<li><strong>Bloqueios:</strong> a lista geral (robôs, ameaças, bloqueio automático) vale sempre, para todos. '
+            'Cada cliente pode ter a lista dele a mais.</li></ul>')
+    corpo = _nao_instalado(h) + cartoes + cartao("Como funciona o isolamento", como)
+    _pagina(h, "Clientes", corpo, "/clientes", subtitulo="Municípios ou empresas isolados no mesmo servidor")
 
 
 # ======================================================================== diagnóstico
@@ -574,6 +671,7 @@ ROTAS = {
     ("POST", "/agentes/desvincular"): (agentes_desvincular, "ok"),
     ("GET", "/registros"): (registros, "ok"),
     ("GET", "/sistemas"): (sistemas, "ok"),
+    ("GET", "/clientes"): (clientes, "ok"),
     ("GET", "/diagnostico"): (lambda h: diagnostico(h), "ok"),
     ("POST", "/diagnostico"): (diagnostico_post, "ok"),
 }

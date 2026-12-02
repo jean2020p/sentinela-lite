@@ -63,6 +63,14 @@ def _cauda(arq, n):
         return []
 
 
+def cliente_de(nome):
+    """Zona/unidade "C__X" -> ("C", "X"); sem cliente -> ("", nome)."""
+    if "__" in (nome or ""):
+        c, x = nome.split("__", 1)
+        return c, x
+    return "", nome or ""
+
+
 def eh_automatico(quem):
     return (quem or "").strip().lower() in ("automático", "automatico")
 
@@ -107,22 +115,52 @@ class Servidor:
 
     # ---- listas --------------------------------------------------------------------
     def zonas(self):
-        return [{"ip": i["ip"], "zona": i["valor"], "quando": i["quando"], "quem": i["quem"], "motivo": i["motivo"]}
+        return [{"ip": i["ip"], "zona": i["valor"], "cliente": cliente_de(i["valor"])[0], "curta": cliente_de(i["valor"])[1],
+                 "quando": i["quando"], "quem": i["quem"], "motivo": i["motivo"]}
                 for i in listas.ler_conf(_texto(self._l("zonas.conf")))]
 
     def dinamicas(self):
-        return [{"ip": i["ip"], "zona": i["valor"]} for i in listas.ler_conf(_texto(self._l("zonas-dinamicas.conf")))]
+        return [{"ip": i["ip"], "zona": i["valor"], "cliente": cliente_de(i["valor"])[0]}
+                for i in listas.ler_conf(_texto(self._l("zonas-dinamicas.conf")))]
 
-    def rede_interna(self):
-        return [i["ip"] for i in listas.ler_conf(_texto(os.path.join(self.conf, "ips-liberados.conf")))]
-
-    def bloqueios(self, agora=None):
-        agora = time.time() if agora is None else agora
+    # ---- clientes (vários municípios/empresas isolados) -------------------------------
+    def clientes(self):
+        """[{codigo, nome, ips}] a partir do que o gerador instalou (listas/bloqueados-<C>.conf,
+        clientes/<c>-ips.conf e o nome no comum.conf)."""
+        nomes = dict(re.findall(r"(?m)^# --- Cliente ([A-Z][A-Z0-9]{1,11}): (.*?) ---\s*$", _texto(os.path.join(self.conf, "comum.conf"))))
+        try:
+            arqs = sorted(f for f in os.listdir(self.l) if re.fullmatch(r"bloqueados-[A-Z][A-Z0-9]{1,11}\.conf", f))
+        except OSError:
+            arqs = []
         saida = []
-        for i in listas.ler_conf(_texto(self._l("bloqueados.conf"))):
-            i["automatico"] = eh_automatico(i["quem"])
-            i["vencido"] = bool(i["expira"]) and i["expira"] <= agora
-            saida.append(i)
+        for f in arqs:
+            c = f[11:-5]
+            ips = [i["ip"] for i in listas.ler_conf(_texto(os.path.join(self.conf, "clientes", c.lower() + "-ips.conf")))]
+            saida.append({"codigo": c, "nome": nomes.get(c, c), "ips": ips})
+        return saida
+
+    def codigos_clientes(self):
+        return [c["codigo"] for c in self.clientes()]
+
+    def rede_interna(self, cliente=""):
+        geral = [i["ip"] for i in listas.ler_conf(_texto(os.path.join(self.conf, "ips-liberados.conf")))]
+        if not cliente:
+            return geral
+        return geral + [i["ip"] for i in listas.ler_conf(_texto(os.path.join(self.conf, "clientes", cliente.lower() + "-ips.conf")))]
+
+    def bloqueios(self, agora=None, cliente=None):
+        """Lista geral (cliente "") e a de cada cliente. cliente=None: todas; "": só a geral."""
+        agora = time.time() if agora is None else agora
+        fontes = [("", "bloqueados.conf")] + [(c, f"bloqueados-{c}.conf") for c in self.codigos_clientes()]
+        saida = []
+        for c, arq in fontes:
+            if cliente is not None and c != cliente:
+                continue
+            for i in listas.ler_conf(_texto(self._l(arq))):
+                i["automatico"] = eh_automatico(i["quem"])
+                i["vencido"] = bool(i["expira"]) and i["expira"] <= agora
+                i["cliente"] = c
+                saida.append(i)
         return saida
 
     def falsos_positivos(self):
@@ -138,7 +176,7 @@ class Servidor:
         return saida
 
     def nomes_zonas(self):
-        return sorted({z["zona"] for z in self.zonas()})
+        return sorted({z["zona"] for z in self.zonas()} | {d["zona"] for d in self.dinamicas()})
 
     # ---- sistemas ------------------------------------------------------------------
     def sistemas(self):
@@ -153,9 +191,12 @@ class Servidor:
             dom = re.search(r"server_name\s+([^_\s;][^\s;]*)", t)
             z = re.search(r"(?m)^# ar-zonas: (\S+)", t)
             up = re.search(r"proxy_pass\s+(https?://[^;\s]+)", t)
+            cl = re.search(r"(?m)^# ar-cliente: (\S+)", t)
+            pt = re.search(r"(?m)^# ar-porta: ([0-9]+)", t)
             zonas = z.group(1) if z else "livre"
             saida.append({"arquivo": f, "nome": f[:-5].upper(), "dominio": dom.group(1) if dom else "-",
-                          "zonas": zonas, "destino": up.group(1) if up else "-"})
+                          "zonas": zonas, "destino": up.group(1) if up else "-",
+                          "cliente": "" if not cl or cl.group(1) == "-" else cl.group(1), "porta": int(pt.group(1)) if pt else 443})
         return saida
 
     # ---- agentes -------------------------------------------------------------------
@@ -199,7 +240,7 @@ class Servidor:
             if p and p[0] > ultimo and agora - p[0] < 3600:
                 sit, problema = "Problema", f"{p[1]} {ha(agora - p[0])}: {p[2]}"
             saida.append({
-                "unidade": u, "situacao": sit, "ultimo": ultimo, "ha": ha(agora - ultimo) if ultimo else "nunca",
+                "unidade": u, "cliente": cliente_de(u)[0], "situacao": sit, "ultimo": ultimo, "ha": ha(agora - ultimo) if ultimo else "nunca",
                 "ip": (d or {}).get("ip", ""), "versao": (d or {}).get("versao") or ("1.1.0 ou anterior" if d else ""),
                 "maquina": (x or {}).get("nome", "") if x else "", "maquina_id": ((x or {}).get("maquina") or "")[:12],
                 "criado_em": criado.get(u, ("", ""))[0], "criado_por": criado.get(u, ("", ""))[1], "problema": problema,
@@ -244,7 +285,7 @@ class Servidor:
             c = cont.setdefault(ev["ip"], {"ip": ev["ip"], "n": 0, "ultimo": 0})
             c["n"] += 1 + ev["repeticoes"]
             c["ultimo"] = max(c["ultimo"], ev["quando"])
-        bloq = [b["ip"] for b in self.bloqueios(agora)]
+        bloq = [b["ip"] for b in self.bloqueios(agora, cliente="")]   # o robô some com a lista geral
         for c in cont.values():
             c["bloqueado"] = any(contem(r, c["ip"]) for r in bloq)
         return sorted(cont.values(), key=lambda c: -c["n"])
@@ -252,7 +293,9 @@ class Servidor:
     # ---- consultar um IP -----------------------------------------------------------
     def consultar(self, ip):
         ip = ipaddress.ip_address(ip).compressed   # ValueError se inválido
-        bloq = next((b for b in self.bloqueios() if contem(b["ip"], ip)), None)
+        todos = self.bloqueios()
+        bloq = next((b for b in todos if not b["cliente"] and contem(b["ip"], ip)), None)
+        bloq_cli = {b["cliente"]: b for b in todos if b["cliente"] and contem(b["ip"], ip)}
         zona, melhor = "", -1
         for z in self.zonas() + self.dinamicas():
             if contem(z["ip"], ip):
@@ -263,25 +306,35 @@ class Servidor:
         fp = next((f["ip"] for f in self.falsos_positivos() if sobrepoe(f["ip"], ip)), "")
         acessos = []
         for s in self.sistemas():
-            z = s["zonas"]
+            z, sc = s["zonas"], s["cliente"]
+            int2 = interna or (next((r for r in self.rede_interna(sc)[len(self.rede_interna()):] if contem(r, ip)), "") if sc else "")
+            zc = cliente_de(zona)[0]
             if bloq:
-                ok, por = False, "bloqueado"
+                ok, por = False, "bloqueado em todos os sistemas"
+            elif sc and sc in bloq_cli:
+                ok, por = False, f"bloqueado no cliente {sc}"
             elif z in ("", "livre"):
                 ok, por = True, "acesso livre"
-            elif interna:
-                ok, por = True, "rede interna"
-            elif zona and (z == "TODAS" or zona in z.split(",")):
-                ok, por = True, f"zona {zona}"
+            elif int2:
+                ok, por = True, "rede interna" + (f" do cliente {sc}" if sc and not interna else "")
+            elif zona and z == "TODAS" and zc == sc:
+                ok, por = True, f"zona {cliente_de(zona)[1]}"
+            elif zona and z != "TODAS" and zona in z.split(","):
+                ok, por = True, f"zona {cliente_de(zona)[1]}"
+            elif sc:
+                ok, por = False, f"não é da rede interna nem de uma zona do cliente {sc}"
             else:
                 ok, por = False, f"fora das zonas {z}"
-            acessos.append({"sistema": s["nome"], "dominio": s["dominio"], "ok": ok, "por": por})
-        return {"ip": ip, "bloqueio": bloq, "zona": zona, "interna": interna, "falso_positivo": fp, "acessos": acessos}
+            acessos.append({"sistema": s["nome"], "dominio": s["dominio"], "porta": s["porta"], "cliente": sc, "ok": ok, "por": por})
+        return {"ip": ip, "bloqueio": bloq, "bloqueio_clientes": bloq_cli, "zona": zona, "interna": interna,
+                "falso_positivo": fp, "acessos": acessos}
 
     def resumo(self):
         bl, ag = self.bloqueios(), self.agentes()
         sit = {}
         for a in ag:
             sit[a["situacao"]] = sit.get(a["situacao"], 0) + 1
-        return {"zonas": len(self.zonas()), "nomes_zonas": len(self.nomes_zonas()), "bloqueios": len(bl),
+        return {"zonas": len(self.zonas()), "nomes_zonas": len({z["zona"] for z in self.zonas()}), "bloqueios": len(bl),
+                "clientes": len(self.codigos_clientes()),
                 "auto": sum(1 for b in bl if b["automatico"]), "agentes": len(ag), "situacoes": sit,
                 "sistemas": len(self.sistemas()), "falsos": len(self.falsos_positivos())}

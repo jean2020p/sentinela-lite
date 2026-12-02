@@ -228,6 +228,11 @@ td.acoes { text-align: right; white-space: nowrap; }
 .zona-nome { display: flex; align-items: center; gap: 10px; font-size: 15px; margin: 18px 0 8px; }
 .zona-nome:first-child { margin-top: 0; }
 .cartao.destaque { border-color: var(--primaria); box-shadow: 0 0 0 3px var(--primaria-suave), var(--sombra); }
+.numeros.mini { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.numeros.mini .numero { padding: 12px 14px; box-shadow: none; }
+.numeros.mini .num-val { font-size: 21px; }
+.lista-simples { margin: 8px 0 0; padding-left: 18px; }
+.lista-simples li { margin: 4px 0; }
 hr { border: 0; border-top: 1px solid var(--borda); margin: 18px 0; }
 
 /* ---- celular e tablet ---- */

@@ -423,6 +423,32 @@ Set-EnvVal 'FIREWALL_PROXY_RESTRITA' '0'; Set-EnvVal 'OUVINTE' '0'; Set-EnvVal '
 Confere 'emergencia (abrir) remove as regras' '0' (@(Get-NetFirewallRule -DisplayName 'nginx-acesso-restrito-ip: redes nao confiaveis*' -ErrorAction SilentlyContinue).Count)
 Set-EnvVal 'FIREWALL_RESTRITO' '0'; Invoke-Reaplicar | Out-Null
 
+Secao '9c. Clientes isolados e porta externa por sistema'
+Set-EnvVal 'CLIENTES' 'MUNA'; Set-EnvVal 'MUNA_IPS_LIBERADOS' '127.0.0.9'; Set-EnvVal 'ESUS_CLIENTE' 'MUNA'; Set-EnvVal 'ESUS_ZONAS' 'TODAS'
+$r = Invoke-Reaplicar; Confere 'reaplicar com um cliente' 'True' ($r -in 0, 2)
+if ($r -notin 0, 2) { Write-Anotacao 'error' 'cliente: configurar.log' ((Get-Content (Join-Path $Trab 'configurar.log') -Tail 25 -ErrorAction SilentlyContinue) -join "`n") }
+Confere 'rede interna do cliente: /reset liberado' '200' (Get-Cod '127.0.0.9' '/reset')
+Confere 'fora do cliente: sistema bloqueado' '404' (Get-Cod '127.0.0.10' '/')
+Invoke-Ferramenta @('liberar', '127.0.0.10', 'UBS_A', 'zona do cliente', '--cliente', 'MUNA') | Out-Null; Start-Sleep 2
+Confere 'liberar --cliente grava a zona MUNA__UBS_A' 'True' ([bool](Select-String -Path "$L\zonas.conf" -Pattern '^127\.0\.0\.10\s+MUNA__UBS_A;' -Quiet))
+Confere 'zona do cliente entra' '200' (Get-Cod '127.0.0.10' '/')
+Invoke-Ferramenta @('bloquear', '127.0.0.10', 'teste', '--cliente', 'MUNA', '--confirmar') | Out-Null; Start-Sleep 2
+Confere 'bloquear --cliente vai para a lista do cliente' 'True False' "$([bool](Select-String -Path "$L\bloqueados-MUNA.conf" -Pattern '^127\.0\.0\.10 ' -Quiet)) $([bool](Select-String -Path "$L\bloqueados.conf" -Pattern '^127\.0\.0\.10 ' -Quiet))"
+Confere 'lista de bloqueio do cliente vale' '404' (Get-Cod '127.0.0.10' '/')
+Confere 'bloqueios mostra a lista do cliente' 'True' ((Invoke-Ferramenta @('bloqueios')) -match 'SO NO CLIENTE MUNA')
+Confere 'consultar mostra o bloqueio do cliente' 'True' ((Invoke-Ferramenta @('consultar', '127.0.0.10')) -match 'SIM no cliente MUNA')
+Invoke-Ferramenta @('desbloquear', '127.0.0.10', '--cliente', 'MUNA') | Out-Null; Start-Sleep 2
+Confere 'desbloquear --cliente: entra de novo' '200' (Get-Cod '127.0.0.10' '/')
+$s = Invoke-Ferramenta @('liberar', '127.0.0.13', 'X', '--cliente', 'NADA'); Confere 'cliente inexistente recusado' '1 True' "$LASTEXITCODE $($s -match 'nao existe')"
+Invoke-Ferramenta @('remover', '127.0.0.10') | Out-Null
+Set-EnvVal 'ESUS_PORTA' '9443'; $r = Invoke-Reaplicar; Confere 'reaplicar com ESUS_PORTA=9443' 'True' ($r -in 0, 2)
+Confere 'sistema responde na 9443' '200' (& curl.exe -sk -m 15 -o NUL -w '%{http_code}' --resolve "${Dom}:9443:127.0.0.1" "https://${Dom}:9443/" 2>$null)
+$lib = Get-NetFirewallRule -DisplayName 'nginx-acesso-restrito-ip: libera HTTP/HTTPS' -ErrorAction SilentlyContinue | Get-NetFirewallPortFilter
+Confere 'firewall libera a 9443 para o nginx' 'True' ((@($lib.LocalPort)) -contains '9443')
+Set-EnvVal 'ESUS_PORTA' '443'; Set-EnvVal 'ESUS_CLIENTE' ''; Set-EnvVal 'CLIENTES' ''; Set-EnvVal 'ESUS_ZONAS' ''
+$r = Invoke-Reaplicar; Confere 'volta sem cliente e na 443' 'True' ($r -in 0, 2)
+Confere 'sistema de volta na 443' '200' (Get-Cod '127.0.0.1' '/')
+
 Secao '10. Assinatura do nginx sem gpg'
 if ($CacheNginx -and (Test-Path "$CacheNginx.asc")) {
     . "$N\assinatura-pgp.ps1"

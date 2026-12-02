@@ -20,6 +20,8 @@
 #   acesso-restrito agentes                          último sinal, IP, versão do agente e máquina
 #   acesso-restrito agente revogar <UNIDADE>         corta o acesso da unidade na hora
 #   acesso-restrito agente desvincular <UNIDADE>     a UBS trocou de computador (vincula o próximo)
+#   --cliente <C>  (com CLIENTES no .env): liberar, bloquear, desbloquear, remover e agente
+#                  agem no cliente C: zona C__<ZONA>, lista de bloqueio do cliente, unidade C__<UNIDADE>
 #
 # Bloqueio automático (AUTOBLOQUEIO=1, padrão com OUVINTE=1): o ouvinte bloqueia por
 # AUTOBLOQUEIO_HORAS o IP que erra a rota dos agentes AUTOBLOQUEIO_LIMITE vezes em 10 min
@@ -79,10 +81,11 @@ comentario() { grep -E "^[[:space:]]*${1//./\\.}[[:space:]]" "$2" | head -1 | se
 # ---- aplicar com segurança ------------------------------------------------------------
 aplicar() { # <acao> <ip> <arquivo-zonas-novo> <arquivo-bloqueados-novo> [motivo]
   local acao="$1" ip="$2" nz="$3" nb="$4" motivo="${5:-}" h
+  [ -z "${CLIENTE:-}" ] || motivo="cliente $CLIENTE: $motivo"
   h="$L/historico/$(date +%Y%m%d-%H%M%S)-$acao"; mkdir -p "$h"; cp -a "$ZON" "$BLQ" "$h/"
   cp "$nz" "$ZON"; cp "$nb" "$BLQ"; rm -f "$nz" "$nb"
   if ! nginx -t >/dev/null 2>&1; then
-    cp -a "$h/zonas.conf" "$ZON"; cp -a "$h/bloqueados.conf" "$BLQ"
+    cp -a "$h/zonas.conf" "$ZON"; cp -a "$h/$(basename "$BLQ")" "$BLQ"
     erro "o nginx recusou a alteração; listas restauradas. Detalhe: $(nginx -t 2>&1 | tail -2 | head -1)"; return 1
   fi
   systemctl reload nginx 2>/dev/null || nginx -s reload
@@ -96,12 +99,24 @@ sem_ip() { # <arquivo> <ip> -> cópia sem as linhas desse IP/faixa
   local t; t="$(mktemp)"; awk -v ip="$2" '{ s=$0; sub(/^[ \t]+/, "", s); split(s, a, /[ \t]+/); if (tolower(a[1]) != tolower(ip)) print }' "$1" > "$t"; echo "$t"
 }
 limpa() { printf '%s' "$1" | tr -d '\000-\037;{}' | cut -c1-120; }
+# zona_do_cliente <ZONA> -> com --cliente C: C__ZONA; zona C__X só se o cliente C existe
+zona_do_cliente() {
+  local z="$1"
+  if [ -n "${CLIENTE:-}" ]; then
+    case "$z" in *__*) [ "${z%%__*}" = "$CLIENTE" ] || { erro "a zona $z é de outro cliente (use --cliente ${z%%__*})"; return 1; };;
+                 *) z="${CLIENTE}__$z";; esac
+  else
+    case "$z" in *__*) [ -f "$L/bloqueados-${z%%__*}.conf" ] || { erro "a zona $z é do cliente ${z%%__*}, que não existe (CLIENTES no .env)"; return 1; };; esac
+  fi
+  printf '%s' "$z"
+}
 
 cmd_liberar() {
   local ip="${1:-}" zona="${2:-}" com; com="$(limpa "${3:-}")"
   valida_ip "$ip" || return 1
   zona="$(printf '%s' "$zona" | tr 'a-z' 'A-Z')"
-  [[ "$zona" =~ ^[A-Z][A-Z0-9_]{1,30}$ ]] || { erro "nome de zona inválido: '$zona' (letras, números e _; ex.: UBS_CENTRO)"; return 1; }
+  zona="$(zona_do_cliente "$zona")" || return 1
+  [[ "$zona" =~ ^[A-Z][A-Z0-9_]{1,30}$ ]] || { erro "nome de zona inválido: '$zona' (letras, números e _; ex.: UBS_CENTRO; até 31 com o cliente)"; return 1; }
   local nz nb; nz="$(sem_ip "$ZON" "$ip")"; nb="$(mktemp)"; cp "$BLQ" "$nb"
   printf '%-22s %s;   # %s %s: %s\n' "$ip" "$zona" "$(date +%d/%m/%Y)" "$QUEM" "${com:-sem comentário}" >> "$nz"
   entradas "$BLQ" | while read -r r _; do contem "$r" "${ip%/*}" && echo "AVISO: $ip também está BLOQUEADO ($r); o bloqueio vence a zona."; done
@@ -228,8 +243,17 @@ cmd_falso_positivo() {
     *) erro "use: falso-positivo listar | falso-positivo remover <IP>" ;;
   esac
 }
-# expirar: tira os bloqueios com validade vencida (o ouvinte chama a cada minuto)
+# expirar: tira os bloqueios com validade vencida (o ouvinte chama a cada minuto), na
+# lista geral e na de cada cliente
 cmd_expirar() {
+  local f cl
+  for f in "$L/bloqueados.conf" "$L"/bloqueados-*.conf; do
+    [ -f "$f" ] || continue
+    cl=""; case "$f" in */bloqueados-*.conf) cl="${f##*/bloqueados-}"; cl="${cl%.conf}";; esac
+    CLIENTE="$cl" BLQ="$f" _expirar_lista || return 1
+  done
+}
+_expirar_lista() {
   local agora r n=0 nz nb; agora="$(date +%s)"
   nb="$(mktemp)"; cp "$BLQ" "$nb"
   while read -r r; do
@@ -239,10 +263,21 @@ cmd_expirar() {
   nz="$(mktemp)"; cp "$ZON" "$nz"
   QUEM="automático" aplicar expirou "$n bloqueio(s)" "$nz" "$nb" "validade vencida"
 }
-# bloqueios: lista com quem bloqueou, quando, validade e como reverter
+# bloqueios: lista com quem bloqueou, quando, validade e como reverter (geral e por cliente)
 cmd_bloqueios() {
-  local r v c quando por motivo exp agora n=0 auto=0; agora="$(date +%s)"
-  echo "BLOQUEADOS ($BLQ):"
+  local f cl
+  for f in "$L/bloqueados.conf" "$L"/bloqueados-*.conf; do
+    [ -f "$f" ] || continue
+    cl=""; case "$f" in */bloqueados-*.conf) cl="${f##*/bloqueados-}"; cl="${cl%.conf}";; esac
+    [ -z "${CLIENTE:-}" ] || [ "$cl" = "$CLIENTE" ] || continue
+    BLQ="$f" _bloqueios_lista "$cl"; echo
+  done
+  [ -f "$IGN" ] && grep -qvE '^[[:space:]]*(#|$)' "$IGN" && cmd_falso_positivo listar
+  return 0
+}
+_bloqueios_lista() {
+  local r v c quando por motivo exp agora n=0 auto=0 cl="${1:-}"; agora="$(date +%s)"
+  if [ -n "$cl" ]; then echo "BLOQUEADOS SÓ NO CLIENTE $cl ($BLQ):"; else echo "BLOQUEADOS EM TODOS OS SISTEMAS ($BLQ):"; fi
   if [ -z "$(entradas "$BLQ")" ]; then echo "  (nenhum)"; else
     printf '  %-22s %-17s %-12s %-22s %s\n' "IP/FAIXA" "DESDE" "POR" "VALIDADE" "MOTIVO"
     while read -r r v; do
@@ -260,11 +295,10 @@ cmd_bloqueios() {
     done < <(entradas "$BLQ")
     echo
     echo "  $n bloqueio(s), $auto automático(s)."
-    echo "  Desbloquear:                     acesso-restrito desbloquear <IP>"
-    echo "  Foi engano (falso positivo)?     acesso-restrito desbloquear <IP> --falso-positivo"
-    echo "                                   (desbloqueia e o bloqueio automático não pega mais esse IP)"
+    echo "  Desbloquear:                     acesso-restrito desbloquear <IP>${cl:+ --cliente $cl}"
+    [ -n "$cl" ] || echo "  Foi engano (falso positivo)?     acesso-restrito desbloquear <IP> --falso-positivo"
+    [ -n "$cl" ] || echo "                                   (desbloqueia e o bloqueio automático não pega mais esse IP)"
   fi
-  [ -f "$IGN" ] && grep -qvE '^[[:space:]]*(#|$)' "$IGN" && { echo; cmd_falso_positivo listar; }
   return 0
 }
 cmd_consultar() {
@@ -277,19 +311,32 @@ cmd_consultar() {
   done < <(entradas "$ZON"; [ -f "$DIN" ] && entradas "$DIN")
   while read -r r v; do contem "$r" "$ip" && interna="$r"; done < <(entradas "$CONF_DIR/ips-liberados.conf")
   echo "IP $ip"
-  if [ -n "$bloq" ]; then echo "  bloqueado:     SIM ($bloq: $(comentario "$bloq" "$BLQ"))"; else echo "  bloqueado:     não"; fi
+  if [ -n "$bloq" ]; then echo "  bloqueado:     SIM, em todos os sistemas ($bloq: $(comentario "$bloq" "$BLQ"))"; else echo "  bloqueado:     não (lista geral)"; fi
+  local f cl bcl=""   # listas de bloqueio dos clientes
+  for f in "$L"/bloqueados-*.conf; do
+    [ -f "$f" ] || continue; cl="${f##*/bloqueados-}"; cl="${cl%.conf}"
+    while read -r r v; do contem "$r" "$ip" && { bcl+=" $cl "; echo "  bloqueado:     SIM no cliente $cl ($r: $(comentario "$r" "$f"))"; }; done < <(entradas "$f")
+  done
   echo "  zona:          ${zona:-nenhuma}"
   if [ -n "$interna" ]; then echo "  rede interna:  sim ($interna)"; else echo "  rede interna:  não"; fi
   echo "  acesso aos sistemas:"
-  local f dom z ok
+  local dom z ok sc int2
   for f in "$CONF_DIR"/sistemas/*.conf; do
     dom="$(grep -m1 -oE 'server_name [^_][^;]*' "$f" | awk '{print $2}')"
     z="$(sed -n 's/^# ar-zonas: //p' "$f" | head -1)"
+    sc="$(sed -n 's/^# ar-cliente: //p' "$f" | head -1)"; [ "$sc" = - ] && sc=""
+    int2="$interna"   # rede interna do cliente do sistema (somada à geral)
+    if [ -n "$sc" ] && [ -z "$int2" ]; then
+      while read -r r v; do contem "$r" "$ip" && int2="$r"; done < <(entradas "$CONF_DIR/clientes/${sc,,}-ips.conf" 2>/dev/null)
+    fi
     if [ -n "$bloq" ]; then ok="NEGADO (bloqueado)"
+    elif [ -n "$sc" ] && [[ "$bcl" == *" $sc "* ]]; then ok="NEGADO (bloqueado no cliente $sc)"
     elif [ -z "$z" ] || [ "$z" = livre ]; then ok="PERMITIDO (acesso livre)"
-    elif [ -n "$interna" ]; then ok="PERMITIDO (rede interna)"
-    elif [ -n "$zona" ] && { [ "$z" = TODAS ] || [[ ",$z," == *",$zona,"* ]]; }; then ok="PERMITIDO (zona $zona)"
-    else ok="NEGADO (fora das zonas $z)"; fi
+    elif [ -n "$int2" ]; then ok="PERMITIDO (rede interna${sc:+ do cliente $sc})"
+    elif [ -n "$zona" ] && [ -n "$sc" ] && [ "$z" = TODAS ] && [[ "$zona" == "${sc}__"* ]]; then ok="PERMITIDO (zona $zona)"
+    elif [ -n "$zona" ] && [ -z "$sc" ] && [ "$z" = TODAS ] && [[ "$zona" != *__* ]]; then ok="PERMITIDO (zona $zona)"
+    elif [ -n "$zona" ] && [ "$z" != TODAS ] && [[ ",$z," == *",$zona,"* ]]; then ok="PERMITIDO (zona $zona)"
+    else ok="NEGADO (fora das zonas $z${sc:+ do cliente $sc})"; fi
     printf '    %-40s %s\n' "$dom" "$ok"
   done
 }
@@ -315,6 +362,7 @@ dominio() { grep -h -m1 -oE 'server_name [^_][^;]*' "$CONF_DIR"/sistemas/*.conf 
 cmd_agente() {
   local sub="${1:-listar}" un="${2:-}"
   un="$(printf '%s' "$un" | tr 'a-z' 'A-Z')"
+  case "$sub" in novo|revogar|desvincular) [ -z "$un" ] || un="$(zona_do_cliente "$un")" || return 1 ;; esac
   # nome entra em regex do grep/sed: só o formato de unidade (".*" apagaria todas)
   case "$sub" in novo|revogar|desvincular)
     [[ "$un" =~ ^[A-Z][A-Z0-9_]{1,30}$ ]] || { erro "nome de unidade inválido: '$un' (ex.: UBS_CENTRO)"; return 1; } ;;
@@ -544,19 +592,30 @@ menu() {
 
 # Opções (em qualquer posição): --confirmar (bloqueio de IP de agente/zona/rede interna
 # sem perguntar), --expira <30m|24h|7d>, --falso-positivo, --automatico (uso do ouvinte)
-CONFIRMAR=0; FALSO_POSITIVO=0; AUTOMATICO=0; EXPIRA=""; args=(); prox=""
+CONFIRMAR=0; FALSO_POSITIVO=0; AUTOMATICO=0; EXPIRA=""; CLIENTE=""; args=(); prox=""
 for a in "$@"; do
   if [ "$prox" = expira ]; then EXPIRA="$a"; prox=""; continue; fi
+  if [ "$prox" = cliente ]; then CLIENTE="$a"; prox=""; continue; fi
   case "$a" in
     --confirmar) CONFIRMAR=1 ;;
     --falso-positivo) FALSO_POSITIVO=1 ;;
     --automatico) AUTOMATICO=1 ;;
     --expira) prox=expira ;;
     --expira=*) EXPIRA="${a#--expira=}" ;;
+    --cliente) prox=cliente ;;
+    --cliente=*) CLIENTE="${a#--cliente=}" ;;
     *) args+=("$a") ;;
   esac
 done
 set -- ${args[@]+"${args[@]}"}
+# --cliente C: zonas C__<ZONA>, lista de bloqueio do cliente, unidades C__<UNIDADE>
+CLIENTE="$(printf '%s' "$CLIENTE" | tr 'a-z' 'A-Z')"
+if [ -n "$CLIENTE" ]; then
+  [[ "$CLIENTE" =~ ^[A-Z][A-Z0-9]{1,11}$ ]] || { echo "ERRO: cliente inválido: '$CLIENTE' (ex.: ITABUNA)" >&2; exit 1; }
+  [ -f "$L/bloqueados-$CLIENTE.conf" ] || { echo "ERRO: o cliente $CLIENTE não existe (inclua em CLIENTES no .env, gere e instale)." >&2; exit 1; }
+  [ "$AUTOMATICO" = 0 ] || { echo "ERRO: o bloqueio automático usa só a lista geral (sem --cliente)." >&2; exit 2; }
+  BLQ="$L/bloqueados-$CLIENTE.conf"
+fi
 # alterações nas listas: uma de cada vez (administrador, painel e bloqueio automático)
 com_trava() { ( flock -w 60 8 || { echo "ERRO: outra alteração das listas está em andamento; tente de novo." >&2; exit 1; }; "$@" ) 8>"$L/.trava-listas"; }
 case "${1:-}" in
@@ -573,6 +632,6 @@ case "${1:-}" in
   diagnostico) com_trava cmd_expirar >/dev/null 2>&1; cmd_diagnostico "${2:-}" ;;
   agente)    cmd_agente "${2:-listar}" "${3:-}" ;;
   agentes)   cmd_agente listar "" ;;
-  -h|--help|ajuda) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//' ;;
+  -h|--help|ajuda) sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) echo "Ação desconhecida: $1 (use: consultar | liberar | bloquear | desbloquear | bloqueios | remover | listar)"; exit 1 ;;
 esac

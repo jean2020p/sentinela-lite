@@ -12,6 +12,8 @@
 #   .\acesso-restrito.ps1 listar
 #   .\acesso-restrito.ps1 agente novo|listar|revogar|desvincular [UNIDADE]   (OUVINTE=1)
 #   .\acesso-restrito.ps1 diagnostico      confere se tudo consegue rodar (tambem diario)
+#   --cliente <C>  (com CLIENTES no .env): liberar, bloquear, desbloquear, remover e agente agem
+#                  no cliente C: zona C__<ZONA>, lista de bloqueio do cliente, unidade C__<UNIDADE>
 # Cada alteracao: guarda as listas anteriores em listas\historico\, roda
 # "nginx -t" e recarrega; se falhar, volta as listas. Registro em listas\alteracoes.log.
 # Bloqueio automatico (AUTOBLOQUEIO=1, com OUVINTE=1): o ouvinte bloqueia por AUTOBLOQUEIO_HORAS
@@ -34,20 +36,43 @@ if (-not $admin) {
 if (-not ((Test-Path $ZON) -and (Test-Path $BLQ))) { Write-Host "Listas nao encontradas em $L. A proxy esta instalada?"; exit 1 }
 # Opcoes (em qualquer posicao): --confirmar (bloqueio de IP de agente/zona/rede interna sem
 # perguntar), --expira <30m|24h|7d>, --falso-positivo, --automatico (uso do ouvinte)
-$Confirmar = $false; $FalsoPositivo = $false; $Automatico = $false; $Expira = ''; $rc = 0
+$Confirmar = $false; $FalsoPositivo = $false; $Automatico = $false; $Expira = ''; $Cliente = ''; $rc = 0
 $todos = @(@($Arg3) + @($Resto) | Where-Object { $_ -ne '' }); $sobra = @(); $prox = ''
 foreach ($a in $todos) {
     if ($prox -eq 'expira') { $Expira = $a; $prox = ''; continue }
+    if ($prox -eq 'cliente') { $Cliente = $a; $prox = ''; continue }
     switch -regex ($a) {
         '^--confirmar$' { $Confirmar = $true; break }
         '^--falso-positivo$' { $FalsoPositivo = $true; break }
         '^--automatico$' { $Automatico = $true; break }
         '^--expira$' { $prox = 'expira'; break }
         '^--expira=' { $Expira = $a.Substring(9); break }
+        '^--cliente$' { $prox = 'cliente'; break }
+        '^--cliente=' { $Cliente = $a.Substring(10); break }
         default { $sobra += $a }
     }
 }
 $Arg3 = $(if ($sobra.Count) { $sobra[0] } else { '' }); $Resto = @($sobra | Select-Object -Skip 1)
+# --cliente C: zonas C__<ZONA>, lista de bloqueio do cliente, unidades C__<UNIDADE>
+$Cliente = $Cliente.ToUpper()
+if ($Cliente) {
+    if ($Cliente -cnotmatch '^[A-Z][A-Z0-9]{1,11}$') { Write-Host "ERRO: cliente invalido: '$Cliente' (ex.: ITABUNA)"; exit 1 }
+    if (-not (Test-Path (Join-Path $L "bloqueados-$Cliente.conf"))) { Write-Host "ERRO: o cliente $Cliente nao existe (inclua em CLIENTES no proxy\.env, gere e instale)."; exit 1 }
+    if ($Automatico) { Write-Host 'ERRO: o bloqueio automatico usa so a lista geral (sem --cliente).'; exit 2 }
+    $BLQ = Join-Path $L "bloqueados-$Cliente.conf"
+}
+function Get-ZonaDoCliente([string]$z) {   # com --cliente C: C__ZONA; zona C__X so se o cliente existe ($null = erro)
+    if ($script:Cliente) {
+        if ($z.Contains('__')) {
+            $c = $z.Substring(0, $z.IndexOf('__'))
+            if ($c -ne $script:Cliente) { Write-Host "ERRO: a zona $z e de outro cliente (use --cliente $c)"; return $null }
+        } else { $z = "$($script:Cliente)__$z" }
+    } elseif ($z.Contains('__')) {
+        $c = $z.Substring(0, $z.IndexOf('__'))
+        if (-not (Test-Path (Join-Path $L "bloqueados-$c.conf"))) { Write-Host "ERRO: a zona $z e do cliente $c, que nao existe (CLIENTES no proxy\.env)"; return $null }
+    }
+    return $z
+}
 
 # ---- IPs ---------------------------------------------------------------------------
 function Get-Rede([string]$t) {   # @(IPAddress, prefixo) ou $null
@@ -96,12 +121,13 @@ $quem = $env:USERNAME
 if ($env:AR_QUEM -cmatch '^painel/[A-Za-z0-9_.@-]{1,30}$') { $quem = $env:AR_QUEM }
 
 function Invoke-Aplicar([string]$acao, [string]$ip, [string[]]$zonas, [string[]]$bloq, [string]$motivo) {
+    if ($script:Cliente) { $motivo = "cliente $($script:Cliente): $motivo" }
     $h = Join-Path $L ('historico\' + (Get-Date -Format 'yyyyMMdd-HHmmss') + "-$acao")
     New-Item -ItemType Directory -Force $h | Out-Null; Copy-Item $ZON, $BLQ $h
     [IO.File]::WriteAllText($ZON, (($zonas -join "`n") + "`n"), $utf8)
     [IO.File]::WriteAllText($BLQ, (($bloq -join "`n") + "`n"), $utf8)
     if (-not (Update-ArNginx $Pasta)) {
-        Copy-Item (Join-Path $h 'zonas.conf') $ZON -Force; Copy-Item (Join-Path $h 'bloqueados.conf') $BLQ -Force
+        Copy-Item (Join-Path $h 'zonas.conf') $ZON -Force; Copy-Item (Join-Path $h (Split-Path $BLQ -Leaf)) $BLQ -Force
         Write-Host 'ERRO: o nginx recusou a alteracao; listas restauradas.'; $script:rc = 1; return
     }
     Start-Sleep 1   # o reload e assincrono: espera os processos novos assumirem
@@ -113,9 +139,10 @@ function Invoke-Aplicar([string]$acao, [string]$ip, [string[]]$zonas, [string[]]
 }
 
 function Invoke-Liberar([string]$ip, [string]$zona, [string]$com) {
-    if (-not (Test-IpValido $ip)) { return }
-    $zona = $zona.ToUpper()
-    if ($zona -cnotmatch '^[A-Z][A-Z0-9_]{1,30}$') { Write-Host "ERRO: nome de zona invalido: '$zona' (ex.: UBS_CENTRO)"; return }
+    if (-not (Test-IpValido $ip)) { $script:rc = 1; return }
+    $zona = Get-ZonaDoCliente $zona.ToUpper()
+    if ($null -eq $zona) { $script:rc = 1; return }
+    if ($zona -cnotmatch '^[A-Z][A-Z0-9_]{1,30}$') { Write-Host "ERRO: nome de zona invalido: '$zona' (ex.: UBS_CENTRO; ate 31 com o cliente)"; $script:rc = 1; return }
     $com = Get-Limpo $com; if (-not $com) { $com = 'sem comentario' }
     $z = Get-SemIp $ZON $ip
     $z += ('{0,-22} {1};   # {2} {3}: {4}' -f $ip, $zona, (Get-Date -Format 'dd/MM/yyyy'), $quem, $com)
@@ -219,7 +246,17 @@ function Invoke-FalsoPositivo([string]$sub, [string]$ip) {
         }
     }
 }
-function Invoke-Expirar {   # tira os bloqueios com validade vencida (o ouvinte chama a cada minuto)
+function Invoke-Expirar {   # tira os bloqueios vencidos (o ouvinte chama a cada minuto): lista geral e de cada cliente
+    $orig = $script:BLQ
+    foreach ($f in @($orig) + @(Get-ChildItem $L -Filter 'bloqueados-*.conf' -File | Sort-Object Name | ForEach-Object { $_.FullName })) {
+        $script:BLQ = $f
+        $script:Cliente = $(if ((Split-Path $f -Leaf) -match '^bloqueados-(.+)\.conf$') { $Matches[1] } else { '' })
+        Invoke-ExpirarLista
+        if ($script:rc -ne 0) { break }
+    }
+    $script:BLQ = $orig; $script:Cliente = ''
+}
+function Invoke-ExpirarLista {
     $agora = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     $venc = @(Get-Entradas $BLQ | Where-Object { $_.Comentario -match 'exp=(\d{1,12})\]' -and [int64]$Matches[1] -le $agora } | ForEach-Object { $_.Rede })
     if (-not $venc.Count) { return }
@@ -227,9 +264,19 @@ function Invoke-Expirar {   # tira os bloqueios com validade vencida (o ouvinte 
     $script:quem = 'automatico'
     Invoke-Aplicar 'expirou' "$($venc.Count) bloqueio(s)" ([IO.File]::ReadAllLines($ZON, $utf8)) $b 'validade vencida'
 }
-function Show-Bloqueios {
+function Show-Bloqueios {   # lista geral e a de cada cliente
+    $orig = $script:BLQ; $so = $script:Cliente
+    foreach ($f in @(Join-Path $L 'bloqueados.conf') + @(Get-ChildItem $L -Filter 'bloqueados-*.conf' -File | Sort-Object Name | ForEach-Object { $_.FullName })) {
+        $cl = $(if ((Split-Path $f -Leaf) -match '^bloqueados-(.+)\.conf$') { $Matches[1] } else { '' })
+        if ($so -and $cl -ne $so) { continue }
+        $script:BLQ = $f; Show-BloqueiosLista $cl; Write-Host ''
+    }
+    $script:BLQ = $orig
+    if ((Test-Path $IGN) -and @([IO.File]::ReadAllLines($IGN, $utf8) | Where-Object { $_ -notmatch '^\s*(#|$)' }).Count) { Invoke-FalsoPositivo 'listar' '' }
+}
+function Show-BloqueiosLista([string]$cl) {
     $agora = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-    Write-Host "BLOQUEADOS ($BLQ):"
+    if ($cl) { Write-Host "BLOQUEADOS SO NO CLIENTE $cl ($BLQ):" } else { Write-Host "BLOQUEADOS EM TODOS OS SISTEMAS ($BLQ):" }
     $b = @(Get-Entradas $BLQ)
     if (-not $b) { Write-Host '  (nenhum)' }
     else {
@@ -248,18 +295,19 @@ function Show-Bloqueios {
         }
         Write-Host ''
         Write-Host "  $($b.Count) bloqueio(s), $auto automatico(s)."
-        Write-Host '  Desbloquear:                     acesso-restrito.ps1 desbloquear <IP>'
-        Write-Host '  Foi engano (falso positivo)?     acesso-restrito.ps1 desbloquear <IP> --falso-positivo'
-        Write-Host '                                   (desbloqueia e o bloqueio automatico nao pega mais esse IP)'
+        Write-Host ("  Desbloquear:                     acesso-restrito.ps1 desbloquear <IP>" + $(if ($cl) { " --cliente $cl" } else { '' }))
+        if (-not $cl) {
+            Write-Host '  Foi engano (falso positivo)?     acesso-restrito.ps1 desbloquear <IP> --falso-positivo'
+            Write-Host '                                   (desbloqueia e o bloqueio automatico nao pega mais esse IP)'
+        }
     }
-    if ((Test-Path $IGN) -and @([IO.File]::ReadAllLines($IGN, $utf8) | Where-Object { $_ -notmatch '^\s*(#|$)' }).Count) { Write-Host ''; Invoke-FalsoPositivo 'listar' '' }
 }
 # alteracoes nas listas: uma de cada vez (administrador, painel e bloqueio automatico)
 function Invoke-ComTravaListas([scriptblock]$bloco) { Invoke-ComTravaAgentes $bloco 'listas' }
 function Invoke-Remover([string]$ip) {
-    if (-not (Test-IpValido $ip)) { return }
+    if (-not (Test-IpValido $ip)) { $script:rc = 1; return }
     $existe = @(Get-Entradas $ZON) + @(Get-Entradas $BLQ) | Where-Object { $_.Rede -ieq $ip }
-    if (-not $existe) { Write-Host "ERRO: $ip nao esta cadastrado (nem em zona, nem bloqueado)."; return }
+    if (-not $existe) { Write-Host "ERRO: $ip nao esta cadastrado (nem em zona, nem bloqueado)."; $script:rc = 1; return }
     Invoke-Aplicar 'remover' $ip (Get-SemIp $ZON $ip) (Get-SemIp $BLQ $ip) ''
 }
 function Show-Consulta([string]$ip) {
@@ -268,7 +316,12 @@ function Show-Consulta([string]$ip) {
     $zona = @(Get-Entradas $ZON | Where-Object { Test-Contem $_.Rede $ip } | Sort-Object { (Get-Rede $_.Rede)[1] } -Descending) | Select-Object -First 1
     $int = @(Get-Entradas (Join-Path $cfg 'ips-liberados.conf') | Where-Object { Test-Contem $_.Rede $ip }) | Select-Object -First 1
     Write-Host "IP $ip"
-    Write-Host ("  bloqueado:     " + $(if ($bloq) { "SIM ($($bloq.Rede): $($bloq.Comentario))" } else { 'nao' }))
+    Write-Host ("  bloqueado:     " + $(if ($bloq) { "SIM, em todos os sistemas ($($bloq.Rede): $($bloq.Comentario))" } else { 'nao (lista geral)' }))
+    $bcl = @()   # listas de bloqueio dos clientes
+    foreach ($f in @(Get-ChildItem $L -Filter 'bloqueados-*.conf' -File | Sort-Object Name)) {
+        $cl = $f.BaseName.Substring(11)
+        foreach ($b in @(Get-Entradas $f.FullName | Where-Object { Test-Contem $_.Rede $ip })) { $bcl += $cl; Write-Host "  bloqueado:     SIM no cliente $cl ($($b.Rede): $($b.Comentario))" }
+    }
     Write-Host ("  zona:          " + $(if ($zona) { $zona.Valor } else { 'nenhuma' }))
     Write-Host ("  rede interna:  " + $(if ($int) { "sim ($($int.Rede))" } else { 'nao' }))
     Write-Host '  acesso aos sistemas:'
@@ -276,11 +329,21 @@ function Show-Consulta([string]$ip) {
         $txt = [IO.File]::ReadAllText($f.FullName, $utf8)
         $dom = $(if ($txt -match 'server_name ([^_;][^;]*);') { $Matches[1] } else { $f.BaseName })
         $z = $(if ($txt -match '(?m)^# ar-zonas: (\S+)') { $Matches[1] } else { 'livre' })
+        $sc = $(if ($txt -match '(?m)^# ar-cliente: (\S+)') { $Matches[1] } else { '-' }); if ($sc -eq '-') { $sc = '' }
+        $int2 = $int   # rede interna do cliente do sistema (somada a geral)
+        if ($sc -and -not $int2) {
+            $ci = Join-Path $cfg "clientes\$($sc.ToLower())-ips.conf"
+            if (Test-Path $ci) { $int2 = @(Get-Entradas $ci | Where-Object { Test-Contem $_.Rede $ip }) | Select-Object -First 1 }
+        }
+        $zv = $(if ($zona) { [string]$zona.Valor } else { '' })
         if ($bloq) { $ok = 'NEGADO (bloqueado)' }
+        elseif ($sc -and $sc -in $bcl) { $ok = "NEGADO (bloqueado no cliente $sc)" }
         elseif ($z -eq 'livre') { $ok = 'PERMITIDO (acesso livre)' }
-        elseif ($int) { $ok = 'PERMITIDO (rede interna)' }
-        elseif ($zona -and ($z -eq 'TODAS' -or (",$z," -like "*,$($zona.Valor),*"))) { $ok = "PERMITIDO (zona $($zona.Valor))" }
-        else { $ok = "NEGADO (fora das zonas $z)" }
+        elseif ($int2) { $ok = 'PERMITIDO (rede interna' + $(if ($sc) { " do cliente $sc" } else { '' }) + ')' }
+        elseif ($zv -and $sc -and $z -eq 'TODAS' -and $zv.StartsWith("${sc}__")) { $ok = "PERMITIDO (zona $zv)" }
+        elseif ($zv -and -not $sc -and $z -eq 'TODAS' -and -not $zv.Contains('__')) { $ok = "PERMITIDO (zona $zv)" }
+        elseif ($zv -and $z -ne 'TODAS' -and (",$z," -like "*,$zv,*")) { $ok = "PERMITIDO (zona $zv)" }
+        else { $ok = "NEGADO (fora das zonas $z" + $(if ($sc) { " do cliente $sc" } else { '' }) + ')' }
         Write-Host ('    {0,-40} {1}' -f $dom, $ok)
     }
 }
@@ -343,11 +406,12 @@ function Invoke-ComTravaAgentes([scriptblock]$bloco, [string]$tipo = 'agentes') 
 }
 function Get-Dominio { foreach ($f in Get-ChildItem (Join-Path $cfg 'sistemas\*.conf')) { $t = [IO.File]::ReadAllText($f.FullName, $utf8); if ($t -match 'server_name ([^_;][^;]*);') { return $Matches[1] } }; return 'seu-dominio' }
 function Invoke-Agente([string]$sub, [string]$un) {
-    if (-not (Test-Path $AGT)) { Write-Host "Lista de agentes nao encontrada ($AGT). OUVINTE=1 esta ativo?"; return }
+    if (-not (Test-Path $AGT)) { Write-Host "Lista de agentes nao encontrada ($AGT). OUVINTE=1 esta ativo?"; $script:rc = 1; return }
     $un = $un.ToUpper()
+    if ($un -and $sub -in 'novo', 'revogar', 'desvincular') { $un = Get-ZonaDoCliente $un; if ($null -eq $un) { $script:rc = 1; return } }
     switch ($sub) {
         'novo' {
-            if ($un -cnotmatch '^[A-Z][A-Z0-9_]{1,30}$') { Write-Host "ERRO: nome de unidade invalido: '$un' (ex.: UBS_CENTRO)"; return }
+            if ($un -cnotmatch '^[A-Z][A-Z0-9_]{1,30}$') { Write-Host "ERRO: nome de unidade invalido: '$un' (ex.: UBS_CENTRO)"; $script:rc = 1; return }
             $resNovo = Invoke-ComTravaAgentes {
                 $linhas = @([IO.File]::ReadAllLines($AGT, $utf8))
                 if (@($linhas | Where-Object { $_ -match "^\s*$un\s" }).Count -gt 0) {
@@ -361,7 +425,7 @@ function Invoke-Agente([string]$sub, [string]$un) {
                 Add-Content -Path $LOG -Encoding UTF8 -Value ("{0}`t{1}`tagente-novo`t{2}`t" -f (Get-Date -Format 'dd/MM/yyyy HH:mm:ss'), $quem, $un)
                 return @{ tok = $tok }
             }
-            if ($resNovo.erro) { Write-Host $resNovo.erro; return }
+            if ($resNovo.erro) { Write-Host $resNovo.erro; $script:rc = 1; return }
             $tok = $resNovo.tok
             $d = Get-Dominio
             # proxy fechada no firewall: o sinal vai pela porta dos agentes (a 443 esta fechada para a UBS ate o 1o sinal)
@@ -442,7 +506,7 @@ function Invoke-Agente([string]$sub, [string]$un) {
                 Add-Content -Path $LOGA -Encoding UTF8 -Value ("{0}`tREVOGADO`t{1}`tpor {2}" -f (Get-Date -Format 'dd/MM/yyyy HH:mm:ss'), $un, $quem)
                 return @{ msg = "OK: agente $un revogado; o IP dele saiu da lista e o nginx foi recarregado." }
             }
-            if ($resRev.erro) { Write-Host $resRev.erro; return }
+            if ($resRev.erro) { Write-Host $resRev.erro; $script:rc = 1; return }
             Write-Host $resRev.msg
         }
         default { Write-Host 'use: agente novo <UNIDADE> | agente listar | agente revogar <UNIDADE> | agente desvincular <UNIDADE>' }
@@ -550,15 +614,15 @@ function Show-Menu {
 switch ($Acao) {
     ''          { Show-Menu }
     'consultar' { Show-Consulta $Ip }
-    'liberar'   { Invoke-ComTravaListas { Invoke-Liberar $Ip $Arg3 ($Resto -join ' ') } }
+    'liberar'   { Invoke-ComTravaListas { Invoke-Liberar $Ip $Arg3 ($Resto -join ' ') }; exit $script:rc }
     'bloquear'  { $m = ((@($Arg3) + $Resto) -join ' ').Trim(); Invoke-ComTravaListas { Invoke-Bloquear $Ip $m }; exit $script:rc }
-    'remover'   { Invoke-ComTravaListas { Invoke-Remover $Ip } }
+    'remover'   { Invoke-ComTravaListas { Invoke-Remover $Ip }; exit $script:rc }
     'desbloquear' { Invoke-ComTravaListas { Invoke-Desbloquear $Ip }; exit $script:rc }
     'expirar'   { Invoke-ComTravaListas { Invoke-Expirar }; exit $script:rc }
     'bloqueios' { Show-Bloqueios }
     'falso-positivo' { Invoke-ComTravaListas { Invoke-FalsoPositivo $(if ($Ip) { $Ip } else { 'listar' }) $Arg3 }; exit $script:rc }
     'listar'    { Show-Lista }
-    'agente'    { Invoke-Agente $(if ($Ip) { $Ip } else { 'listar' }) $Arg3 }
+    'agente'    { Invoke-Agente $(if ($Ip) { $Ip } else { 'listar' }) $Arg3; exit $script:rc }
     'agentes'   { Invoke-Agente 'listar' '' }
     'diagnostico' { try { Invoke-ComTravaListas { Invoke-Expirar } | Out-Null } catch { }; Show-Diagnostico }
     default     { Write-Host "Acao desconhecida: $Acao (use: consultar | liberar | bloquear | desbloquear | bloqueios | remover | listar | agente | diagnostico)"; exit 1 }

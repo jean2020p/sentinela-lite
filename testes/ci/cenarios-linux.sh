@@ -463,6 +463,26 @@ c="$(cod 127.0.0.10 /)"; confere "lista de bloqueio do cliente vale" 404 "$c"
 sed -i '/^127\.0\.0\.10 /d' "$LC/bloqueados-MUNA.conf"; printf '127.0.0.10             1;   # CI\n' >> "$LC/bloqueados.conf"; recarrega
 c="$(cod 127.0.0.10 /)"; confere "lista GERAL vale também no cliente" 404 "$c"
 sed -i '/^127\.0\.0\.10 /d' "$LC/bloqueados.conf" "$LC/zonas.conf"; recarrega
+# a ferramenta com --cliente
+acesso-restrito liberar 127.0.0.11 UBS_B "zona do cliente" --cliente MUNA >/dev/null 2>&1; confere "liberar --cliente" 0 $?
+confere "zona gravada como MUNA__UBS_B" sim "$(grep -qE '^127\.0\.0\.11 +MUNA__UBS_B;' "$LC/zonas.conf" && echo sim || echo nao)"
+c="$(cod 127.0.0.11 /)"; confere "unidade liberada pela ferramenta entra" 200 "$c"
+s="$(acesso-restrito bloquear 127.0.0.11 "robô" --cliente MUNA </dev/null 2>&1)"; r=$?
+confere "bloquear --cliente IP de zona pede confirmação" "1 sim" "$r $(grep -q 'MUNA__UBS_B' <<<"$s" && echo sim || echo nao)"
+acesso-restrito bloquear 127.0.0.11 "robô" --cliente MUNA --confirmar >/dev/null 2>&1; confere "bloquear --cliente --confirmar" 0 $?
+confere "foi para a lista do cliente (e não para a geral)" "sim nao" "$(grep -q '^127\.0\.0\.11 ' "$LC/bloqueados-MUNA.conf" && echo sim || echo nao) $(grep -q '^127\.0\.0\.11 ' "$LC/bloqueados.conf" && echo sim || echo nao)"
+c="$(cod 127.0.0.11 /)"; confere "bloqueado no cliente" 404 "$c"
+s="$(acesso-restrito bloqueios 2>&1)"; confere "bloqueios mostra a lista do cliente" sim "$(grep -q 'SÓ NO CLIENTE MUNA' <<<"$s" && grep -q '127.0.0.11' <<<"$s" && echo sim || echo nao)"
+s="$(acesso-restrito consultar 127.0.0.11 2>&1)"; confere "consultar mostra o bloqueio do cliente" sim "$(grep -q 'SIM no cliente MUNA' <<<"$s" && grep -q 'bloqueado no cliente MUNA' <<<"$s" && echo sim || echo nao)"
+acesso-restrito desbloquear 127.0.0.11 --cliente MUNA >/dev/null 2>&1; confere "desbloquear --cliente" 0 $?
+c="$(cod 127.0.0.11 /)"; confere "desbloqueado no cliente: entra de novo" 200 "$c"
+acesso-restrito bloquear 127.0.0.12 "teste" --cliente MUNA --expira 1s >/dev/null 2>&1; sleep 2; acesso-restrito expirar >/dev/null 2>&1
+confere "validade vence também na lista do cliente" nao "$(grep -q '^127\.0\.0\.12 ' "$LC/bloqueados-MUNA.conf" && echo sim || echo nao)"
+s="$(acesso-restrito liberar 127.0.0.13 X --cliente NADA 2>&1)"; r=$?; confere "cliente inexistente recusado" "1 sim" "$r $(grep -q 'não existe' <<<"$s" && echo sim || echo nao)"
+s="$(acesso-restrito liberar 127.0.0.13 NADA__X 2>&1)"; r=$?; confere "zona de cliente inexistente recusada" "1 sim" "$r $(grep -q 'não existe' <<<"$s" && echo sim || echo nao)"
+s="$(acesso-restrito agente novo UBS_C --cliente MUNA 2>&1)"; confere "agente novo --cliente: unidade MUNA__UBS_C" sim "$(grep -q 'UNIDADE=MUNA__UBS_C' <<<"$s" && echo sim || echo nao)"
+acesso-restrito agente revogar UBS_C --cliente MUNA >/dev/null 2>&1; confere "agente revogar --cliente" 0 $?
+acesso-restrito remover 127.0.0.11 >/dev/null 2>&1
 # porta alta: o sistema sai da 443 e vai para a 9443
 env_set ESUS_PORTA 9443; instala; confere "reinstalar com ESUS_PORTA=9443" 0 $?
 c="$(curl -sk -m 15 -o /dev/null -w '%{http_code}' --resolve "$DOM:9443:127.0.0.1" "https://$DOM:9443/" 2>/dev/null || true)"

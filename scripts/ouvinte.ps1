@@ -117,7 +117,12 @@ function Update-Ferramenta {   # confere os bloqueios automaticos em andamento
 function Invoke-ExpirarBloqueios {   # bloqueios com validade vencida saem (a ferramenta confere e recarrega)
     if (-not (Test-Path $BLQ) -or @($autoProcs | Where-Object { $_.info.tipo -eq 'expirar' }).Count) { return }
     $agora = Get-Unix
-    foreach ($m in [regex]::Matches([IO.File]::ReadAllText($BLQ, $utf8), 'exp=(\d{1,12})\]')) {
+    # lista geral e a de cada cliente (listas\bloqueados-<C>.conf)
+    $texto = ''
+    foreach ($arq in @($BLQ) + @(Get-ChildItem $L -Filter 'bloqueados-*.conf' -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })) {
+        try { $texto += [IO.File]::ReadAllText($arq, $utf8) } catch { }
+    }
+    foreach ($m in [regex]::Matches($texto, 'exp=(\d{1,12})\]')) {
         if ([int64]$m.Groups[1].Value -le $agora) { Start-Ferramenta @('expirar') @{ tipo = 'expirar' }; return }
     }
 }

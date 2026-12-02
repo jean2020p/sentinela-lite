@@ -139,6 +139,8 @@ Funciona em Ubuntu, Debian e AlmaLinux.
 
 O instalador faz o resto: instala o que faltar, prepara o e-SUS com backup, instala a proteção, emite o certificado e mostra no fim o resultado da conferência.
 
+**Não apague a pasta descompactada:** a configuração (`.env`) fica nela, e é nela que você muda a configuração depois ([2.3](#23-mudar-a-configuração-ips-domínio-e-mail)).
+
 ### 1.4 O que acontece com o e-SUS na instalação
 
 Para a proteção funcionar, o e-SUS precisa ficar "atrás" dela. Se ele estiver no mesmo servidor, o instalador faz **sozinho, com backup**:
@@ -188,7 +190,7 @@ Se algo der errado, a configuração anterior volta sozinha e nada muda.
 **Linux**
 
 ```bash
-cd sentinela-lite
+cd sentinela-lite-<versão>      # a pasta de onde você instalou
 nano .env                       # mude o valor e salve (Ctrl+O, Enter, Ctrl+X)
 sudo ./instalar-linux.sh        # responda "S" para usar a configuração existente
 ```

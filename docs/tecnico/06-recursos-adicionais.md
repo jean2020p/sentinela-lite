@@ -105,7 +105,9 @@ Muitas unidades têm IP público **dinâmico**, que o provedor troca sem aviso. 
 # Windows: instalador gráfico (pede servidor, unidade e token) ou silencioso
 sentinela-lite-agente_setup_v1.0.0_Windows.exe /VERYSILENT /SERVIDOR=https://esus.seumunicipio.uf.gov.br /UNIDADE=UBS_CENTRO /TOKEN=<token>
 # Linux
-sudo ./agente-ubs/instalar-agente.sh https://esus.seumunicipio.uf.gov.br UBS_CENTRO <token>
+tar -xzf sentinela-lite-agente_v1.0.0_Linux.tar.gz && cd sentinela-lite-agente-1.0.0   # pacote da página Releases
+sudo ./instalar-agente.sh https://esus.seumunicipio.uf.gov.br UBS_CENTRO <token>
+# remover: sudo ./instalar-agente.sh --remover
 ```
 
 Com a [proxy fechada no firewall](#4-proxy-fechada-no-firewall-o-sistema-só-existe-para-as-redes-confiáveis-e-as-ubs-com-agente) ligada, o servidor leva a porta dos agentes: `https://esus.seumunicipio.uf.gov.br:8443`.

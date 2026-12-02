@@ -4,11 +4,15 @@ Ubuntu, Debian e AlmaLinux: o instalador guiado, o passo a passo manual e o que 
 
 ## Instalador guiado e passo a passo manual
 
-**Um comando**, na pasta do projeto. Ele pergunta o que precisa, cria o `.env`, gera e instala:
+Baixe o `sentinela-lite_v<versão>_Linux.tar.gz` na página **Releases** (ou clone o repositório) e rode **um comando** na pasta descompactada. Ele pergunta o que precisa, cria o `.env`, gera e instala:
 
 ```bash
+tar -xzf sentinela-lite_v<versão>_Linux.tar.gz
+cd sentinela-lite-<versão>
 sudo ./instalar-linux.sh
 ```
+
+Guarde essa pasta: o `.env` fica nela e é usado para mudar a configuração depois.
 
 O `instalar.sh`, chamado por ele, instala sozinho o que faltar (`python3`, `curl`, `openssl`, `nftables`, `certbot`). Se o nginx não existir, ou se o da distribuição tiver vulnerabilidades, ele instala o **nginx oficial** do nginx.org, com backup (para não trocar: `NGINX_OFICIAL=0`). No fim, emite o certificado Let's Encrypt.
 

@@ -221,17 +221,20 @@ sinal() { python3 "$RAIZ/testes/ci/sinal_agente.py" "https://$DOM" "$1" "$2" "$3
 # Botão "Testar" do agente (/__ar/teste): confere o token SEM alterar nada no servidor
 confere "/__ar/ip anuncia o recurso de teste (sem número de versão)" sim "$(curl -sk -m 10 -D - -o /dev/null --interface $FORA --resolve "$DOM:443:127.0.0.1" "https://$DOM/__ar/ip" | grep -qi '^x-ar-recursos: *teste' && echo sim || echo nao)"
 estado_listas() { cat $L/agentes-estado.json $L/agentes-maquinas.json $L/zonas-dinamicas.conf 2>/dev/null | sha256sum; }
+# o teste sai de outro IP (127.0.0.4): o limite de taxa do nginx (30/min por IP) não pode
+# atrapalhar os sinais da unidade, que saem de $FORA
+sinal_t() { python3 "$RAIZ/testes/ci/sinal_agente.py" "https://$DOM" "$1" "$2" "$3" 127.0.0.4; }
 antes="$(estado_listas)"; pid_ng="$(cat /run/nginx.pid 2>/dev/null)"; filhos_ng="$(pgrep -P "$pid_ng" 2>/dev/null | sort | paste -sd,)"
-sleep 1; confere "teste com token certo: aceito, máquina já vinculada" "200 este" "$(sinal UBS_CI "$tok" teste)"
-sleep 1; confere "teste de outra máquina: aceito e avisa o vínculo" "200 outro" "$(sinal UBS_CI "$tok" teste-outra-maquina)"
+sleep 1; confere "teste com token certo: aceito, máquina já vinculada" "200 este" "$(sinal_t UBS_CI "$tok" teste)"
+sleep 1; confere "teste de outra máquina: aceito e avisa o vínculo" "200 outro" "$(sinal_t UBS_CI "$tok" teste-outra-maquina)"
 for caso in teste-token-errado teste-com-sinal; do
-  sleep 1; confere "teste com $caso é recusado" "404 -" "$(sinal UBS_CI "$tok" "$caso")"
+  sleep 1; confere "teste com $caso é recusado" "404 -" "$(sinal_t UBS_CI "$tok" "$caso")"
 done
-confere "teste com unidade inexistente é recusado" "404 -" "$(sinal UBS_NAO_EXISTE "$tok" teste)"
+confere "teste com unidade inexistente é recusado" "404 -" "$(sinal_t UBS_NAO_EXISTE "$tok" teste)"
 confere "teste não alterou estado, vínculo nem lista dinâmica" "$antes" "$(estado_listas)"
 confere "teste não recarregou o nginx" "$filhos_ng" "$(pgrep -P "$pid_ng" 2>/dev/null | sort | paste -sd,)"
 confere "teste não gerou alerta de outra máquina" nao "$(grep -q 'ALERTA.*UBS_CI' $L/agentes.log && echo sim || echo nao)"
-sleep 1; confere "sinal com a versão do agente é aceito" 200 "$(sinal UBS_CI "$tok" valido-versao)"
+sleep 5; confere "sinal com a versão do agente é aceito" 200 "$(sinal UBS_CI "$tok" valido-versao)"
 confere "estado guarda a versão do agente" 1.2.0 "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["UBS_CI"].get("versao",""))' $L/agentes-estado.json 2>/dev/null)"
 confere "agentes: UBS_CI conectado, com a versão do agente" sim "$(acesso-restrito agentes 2>&1 | grep -qE '^ +UBS_CI +Conectado .* 1\.2\.0 ' && echo sim || echo nao)"
 # eventos da rota dos agentes (agentes-eventos.jsonl)
@@ -243,10 +246,10 @@ confere "eventos: todas as linhas são JSON válido" sim "$(python3 -c 'import j
 confere "eventos sem leitura para outros usuários" 0 "$(stat -c %a $E | cut -c3)"
 # robô: 200 pedidos iguais viram poucas linhas (contador), o arquivo não cresce por pedido
 n0="$(wc -l < $E)"
-for _ in $(seq 200); do curl -sk -m 5 -o /dev/null --interface $FORA --resolve "$DOM:443:127.0.0.1" -X POST -H 'X-AR-Unidade: ROBO_X' -H 'X-AR-Ts: 1' -H "X-AR-Assinatura: $(printf '0%.0s' $(seq 64))" -d '{}' "https://$DOM/__ar/sinal"; done
+for _ in $(seq 200); do curl -sk -m 5 -o /dev/null --interface 127.0.0.5 --resolve "$DOM:443:127.0.0.1" -X POST -H 'X-AR-Unidade: ROBO_X' -H 'X-AR-Ts: 1' -H "X-AR-Assinatura: $(printf '0%.0s' $(seq 64))" -d '{}' "https://$DOM/__ar/sinal"; done
 confere "robô (200 pedidos): no máximo 2 linhas novas" sim "$([ $(( $(wc -l < $E) - n0 )) -le 2 ] && echo sim || echo nao)"
 # texto malicioso na unidade não quebra o JSON
-curl -sk -m 5 -o /dev/null --interface $FORA --resolve "$DOM:443:127.0.0.1" -X POST -H 'X-AR-Unidade: A"}{"x ' -d '{}' "https://$DOM/__ar/sinal"
+curl -sk -m 5 -o /dev/null --interface 127.0.0.6 --resolve "$DOM:443:127.0.0.1" -X POST -H 'X-AR-Unidade: A"}{"x ' -d '{}' "https://$DOM/__ar/sinal"
 confere "eventos continuam JSON válido depois de texto malicioso" sim "$(python3 -c 'import json,sys; [json.loads(l) for l in open(sys.argv[1])]' $E 2>/dev/null && echo sim || echo nao)"
 sleep 1; confere "token copiado para outra máquina é recusado" 404 "$(sinal UBS_CI "$tok" outra-maquina)"
 confere "token copiado: alerta no log" sim "$(grep -q 'ALERTA.*UBS_CI' $L/agentes.log && echo sim || echo nao)"

@@ -1,0 +1,16 @@
+Código de terceiros incluído no painel
+=====================================
+
+segno 1.6.6 (gerador de QR Code em Python puro)
+  Autor: Lars Heuer. Licença: BSD 3-Clause (texto em segno/LICENSE).
+  Projeto: https://github.com/heuer/segno
+  Origem: pacote oficial do PyPI, segno-1.6.6-py3-none-any.whl
+    SHA-256 do pacote (conferido com o publicado no PyPI):
+      28c7d081ed0cf935e0411293a465efd4d500704072cdb039778a2ab8736190c7
+  Arquivos copiados SEM alteração (SHA-256):
+      d764280726708dbf894865e6b63f4404732fcf0037528bbdae054b6a38f97af8  segno/encoder.py
+      561440243f8e44634edf3b443ad468783d2de733cb15a1b7ec34d8d5a310a738  segno/consts.py
+      de6c85fccf5d52902aa13dfe2dc6d2a2a106fc3419ed438f3460f0d4b76a6935  segno/LICENSE
+  segno/__init__.py é do Sentinela Lite (vazio): os gravadores de imagem do pacote
+  original não são usados; o SVG do QR é montado em sentinela/qr.py.
+  Os testes (painel/testes) conferem estes hashes: uma alteração acidental é acusada.

@@ -30,6 +30,10 @@ else echo "  (pwsh não instalado: pulado)"; fi
 echo "== Python: sintaxe de todos os .py"
 while IFS= read -r f; do python3 -c "import ast,sys; ast.parse(open(sys.argv[1],encoding='utf-8').read())" "$f" 2>/tmp/e || erro "$f: $(tail -1 /tmp/e)"; done < <(git ls-files '*.py')
 
+echo "== Painel: testes de unidade e do servidor (login, 2FA, CSRF, XSS, auditoria...)"
+python3 -W ignore::ResourceWarning -m unittest discover -s painel/testes 2>&1 | tail -15 | sed 's/^/  /'
+[ "${PIPESTATUS[0]}" = 0 ] || erro "testes do painel falharam"
+
 echo "== links internos da documentação"
 python3 testes/ci/links_docs.py || falhou=$((falhou+1))
 

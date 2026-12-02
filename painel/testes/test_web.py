@@ -1,0 +1,200 @@
+"""Testes do servidor do painel (HTTP de verdade, numa porta livre)."""
+import http.client
+import os
+import re
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.parse
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from sentinela import contas, totp, web  # noqa: E402
+
+SENHA = "cavalo-bateria-grampo-9"
+
+
+class Cliente:
+    """Navegador mínimo: guarda cookies, manda Origin certo, segue nada sozinho."""
+
+    def __init__(self, porta, fora=None):
+        self.porta, self.cookies, self.fora = porta, {}, fora
+
+    def req(self, metodo, caminho, dados=None, origem="auto", cab=None):
+        c = http.client.HTTPConnection("127.0.0.1", self.porta, timeout=20)
+        h = {"Host": f"127.0.0.1:{self.porta}"}
+        if self.fora:   # simula o nginx: pedido de fora da rede interna
+            h.update({"X-Real-IP": self.fora, "X-AR-Interna": "0", "Host": "painel.exemplo"})
+        if self.cookies:
+            h["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.cookies.items())
+        corpo = None
+        if dados is not None:
+            corpo = urllib.parse.urlencode(dados)
+            h["Content-Type"] = "application/x-www-form-urlencoded"
+            if origem == "auto":
+                h["Origin"] = ("https://painel.exemplo" if self.fora else f"http://127.0.0.1:{self.porta}")
+            elif origem:
+                h["Origin"] = origem
+        h.update(cab or {})
+        c.request(metodo, caminho, body=corpo, headers=h)
+        r = c.getresponse()
+        texto = r.read().decode("utf-8", "replace")
+        for v in r.headers.get_all("Set-Cookie") or []:
+            nome, valor = v.split(";", 1)[0].split("=", 1)
+            if "Max-Age=0" in v:
+                self.cookies.pop(nome, None)
+            else:
+                self.cookies[nome] = valor
+        r.texto = texto
+        c.close()
+        return r
+
+    def csrf(self, html):
+        m = re.search(r'name="csrf" value="([0-9a-f]+)"', html)
+        return m.group(1) if m else ""
+
+    def entrar(self, login="admin", senha=SENHA):
+        r = self.req("GET", "/login")
+        pre = re.search(r'name="pre" value="([0-9a-f]+)"', r.texto).group(1)
+        return self.req("POST", "/login", {"pre": pre, "login": login, "senha": senha})
+
+
+class Web(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cfg = web.Config({"PAINEL_DADOS": cls.dir.name, "PAINEL_PORTA": "0"})
+        pronto = threading.Event()
+
+        def guardar(srv):
+            cls.srv = srv
+            pronto.set()
+        threading.Thread(target=web.servir, args=(cfg, guardar), daemon=True).start()
+        pronto.wait(10)
+        cls.porta = cls.srv.server_address[1]
+        cls.b = web.Handler.painel.banco
+        contas.criar_admin(cls.b, "admin", SENHA, "teste")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        cls.dir.cleanup()
+
+    def setUp(self):
+        contas.desbloquear(self.b, "teste")
+
+    def test_cabecalhos_de_seguranca(self):
+        r = Cliente(self.porta).req("GET", "/login")
+        self.assertEqual(r.status, 200)
+        csp = r.headers["Content-Security-Policy"]
+        self.assertIn("script-src 'self'", csp)
+        self.assertNotIn("unsafe-inline", csp)
+        self.assertIn("frame-ancestors 'none'", csp)
+        self.assertEqual(r.headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(r.headers["Cache-Control"], "no-store")
+        self.assertEqual(r.headers["Referrer-Policy"], "no-referrer")
+        self.assertNotRegex(r.texto, r"<script(?![^>]*\bsrc=)")      # nenhum script inline
+        self.assertNotRegex(r.texto, r"\son[a-z]+=")                 # nenhum atributo de evento
+
+    def test_login_e_cookie(self):
+        cl = Cliente(self.porta)
+        r = cl.entrar()
+        self.assertEqual((r.status, r.headers["Location"]), (303, "/"))
+        sc = [v for v in r.headers.get_all("Set-Cookie") if v.startswith("__Host-sentinela=")][0]
+        for atributo in ("Secure", "HttpOnly", "SameSite=Strict", "Path=/"):
+            self.assertIn(atributo, sc)
+        self.assertNotIn("Domain", sc)
+        self.assertEqual(cl.req("GET", "/").status, 200)
+        # sair encerra no servidor: o cookie antigo não volta a valer
+        velho = dict(cl.cookies)
+        r = cl.req("POST", "/sair", {"csrf": cl.csrf(cl.req("GET", "/").texto)})
+        self.assertEqual(r.status, 303)
+        cl.cookies = velho
+        self.assertEqual(cl.req("GET", "/").headers["Location"], "/login")
+
+    def test_sem_sessao_vai_para_login(self):
+        r = Cliente(self.porta).req("GET", "/auditoria")
+        self.assertEqual((r.status, r.headers["Location"]), (303, "/login"))
+
+    def test_csrf_e_origem(self):
+        cl = Cliente(self.porta)
+        cl.entrar()
+        cs = cl.csrf(cl.req("GET", "/conta").texto)
+        self.assertEqual(cl.req("POST", "/conta/sessoes", {"csrf": "0" * 64}).status, 403)             # token errado
+        self.assertEqual(cl.req("POST", "/conta/sessoes", {}).status, 403)                             # sem token
+        self.assertEqual(cl.req("POST", "/conta/sessoes", {"csrf": cs}, origem="https://mal.exemplo").status, 403)
+        self.assertEqual(cl.req("POST", "/conta/sessoes", {"csrf": cs}, origem=None).status, 403)      # sem Origin/Referer
+        self.assertEqual(cl.req("POST", "/conta/sessoes", {"csrf": cs}).status, 200)
+
+    def test_login_sem_pre_token(self):
+        cl = Cliente(self.porta)
+        r = cl.req("POST", "/login", {"login": "admin", "senha": SENHA})
+        self.assertEqual(r.status, 403)
+
+    def test_xss_escapado(self):
+        cl = Cliente(self.porta)
+        r = cl.entrar('"><script>alert(1)</script>', "x" * 12)
+        self.assertEqual(r.status, 401)
+        self.assertNotIn("<script>alert(1)", r.texto)
+        self.assertIn("&lt;script&gt;", r.texto)
+
+    def test_erro_generico_sem_detalhe(self):
+        r = Cliente(self.porta).req("GET", "/nao-existe")
+        self.assertEqual(r.status, 404)
+        self.assertIn("ID de rastreio", r.texto)
+        self.assertNotIn("Traceback", r.texto)
+
+    def test_estatico_sem_atravessar_pasta(self):
+        cl = Cliente(self.porta)
+        self.assertEqual(cl.req("GET", "/estatico/painel.css").status, 200)
+        self.assertEqual(cl.req("GET", "/estatico/../web.py").status, 404)
+        self.assertEqual(cl.req("GET", "/estatico/%2e%2e/web.py").status, 404)
+
+    def test_de_fora_sem_2fa_recusado(self):
+        r = Cliente(self.porta, fora="203.0.113.50").entrar()
+        self.assertEqual(r.status, 401)
+        self.assertIn("dois fatores", r.texto)
+
+    def test_ligar_2fa_e_entrar_de_fora(self):
+        cl = Cliente(self.porta)
+        cl.entrar()
+        r = cl.req("GET", "/conta/2fa")
+        self.assertIn("<svg", r.texto)
+        seg = re.search(r'class="chave">([A-Z2-7 ]+)<', r.texto).group(1).replace(" ", "")
+        cs = cl.csrf(r.texto)
+        r = cl.req("POST", "/conta/2fa", {"csrf": cs, "senha": "errada-errada-1", "codigo": totp.codigo(seg, totp.passo_atual())})
+        self.assertIn("senha atual", r.texto)
+        r = cl.req("POST", "/conta/2fa", {"csrf": cs, "senha": SENHA, "codigo": totp.codigo(seg, totp.passo_atual())})
+        self.assertIn("Códigos de recuperação", r.texto)
+        rec = re.findall(r"<li><code>([a-z0-9-]+)</code></li>", r.texto)
+        self.assertEqual(len(rec), 10)
+        # agora de fora: senha -> pede o código; código errado não entra; recuperação entra
+        fora = Cliente(self.porta, fora="203.0.113.51")
+        r = fora.entrar()
+        self.assertEqual(r.headers["Location"], "/2fa")
+        cs2 = fora.csrf(fora.req("GET", "/2fa").texto)
+        self.assertEqual(fora.req("POST", "/2fa", {"csrf": cs2, "codigo": "000000"}).status, 401)
+        self.assertEqual(fora.req("GET", "/").headers["Location"], "/login")   # etapa 2fa não abre o painel
+        r = fora.req("POST", "/2fa", {"csrf": cs2, "codigo": rec[0]})
+        self.assertEqual((r.status, r.headers["Location"]), (303, "/"))
+        self.assertEqual(fora.req("GET", "/").status, 200)
+        contas.redefinir_2fa(self.b, "teste")
+
+    def test_espera_depois_de_erros(self):
+        cl = Cliente(self.porta, fora="203.0.113.60")
+        for _ in range(contas.ESPERA_DEPOIS_DE):
+            cl.entrar("admin", "errada-errada-1")
+        r = cl.entrar("admin", SENHA)
+        self.assertIn("tente de novo", r.texto)
+        self.assertEqual(Cliente(self.porta).entrar().status, 303)   # de dentro segue entrando
+
+    def test_auditoria_registra_login(self):
+        cl = Cliente(self.porta)
+        cl.entrar()
+        r = cl.req("GET", "/auditoria")
+        self.assertIn("auditoria íntegra", r.texto)
+        self.assertIn(">login<", r.texto)
+
+
+if __name__ == "__main__":
+    unittest.main()

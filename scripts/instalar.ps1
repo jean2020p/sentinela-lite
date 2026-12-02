@@ -60,7 +60,7 @@ try {
         if (-not (Test-Path $dst)) { New-Item -ItemType Directory -Force (Split-Path $dst) | Out-Null; Copy-Item $f.FullName $dst }
     }
     # ferramentas
-    foreach ($f in 'recarregar-nginx.bat', 'letsencrypt.ps1', 'verificar-nginx.ps1', 'atualizar-nginx.ps1', 'assinatura-pgp.ps1', 'proteger-portas.ps1', 'reverter.ps1', 'acesso-restrito-backup.ps1', 'acesso-restrito.ps1', 'acesso-restrito.bat', 'ouvinte.ps1', 'redes-confiaveis.ps1', 'configurador.ps1') {
+    foreach ($f in 'recarregar-nginx.bat', 'letsencrypt.ps1', 'verificar-nginx.ps1', 'atualizar-nginx.ps1', 'assinatura-pgp.ps1', 'proteger-portas.ps1', 'reverter.ps1', 'acesso-restrito-backup.ps1', 'acesso-restrito.ps1', 'acesso-restrito.bat', 'ouvinte.ps1', 'redes-confiaveis.ps1', 'configurador.ps1', 'geo-paises.ps1') {
         Copy-Item (Join-Path $Origem $f) (Join-Path $Pasta $f) -Force
     }
     if (-not (Update-ArNginx $Pasta)) { throw 'nginx -t falhou' }

@@ -363,6 +363,23 @@ printf '# Sentinela Lite: versão instalada (gravado pelo instalador; não edite
   "$VERSAO_NOVA" "$VERSAO_ANT" "$TIPO_INSTALACAO" "$agora" > "$VERSAO_ARQ"
 ar_historico "$TIPO_INSTALACAO" "$VERSAO_ANT" "$VERSAO_NOVA"
 
+# ---- Configuração pelo painel: guarda o gerador e o .env neste servidor ---------------
+# O painel administrativo reaplica a configuração (painel.env) sem precisar da pasta do
+# pacote: gerador em /usr/local/lib/sentinela-lite/pacote, .env em /etc/sentinela-lite.
+SL=/etc/sentinela-lite; PAC=/usr/local/lib/sentinela-lite/pacote
+RAIZ_PACOTE="$(cd ../.. 2>/dev/null && pwd || true)"
+if [ -f "$RAIZ_PACOTE/gerar.sh" ] && [ -d "$RAIZ_PACOTE/templates" ]; then
+  { mkdir -p "$SL" && chmod 750 "$SL"
+    if [ "$RAIZ_PACOTE" != "$PAC" ]; then
+      rm -rf "$PAC.novo" && mkdir -p "$PAC.novo" &&
+      cp -r "$RAIZ_PACOTE/gerar.sh" "$RAIZ_PACOTE/templates" "$RAIZ_PACOTE/scripts" "$RAIZ_PACOTE/VERSION" "$RAIZ_PACOTE/versoes-seguras.conf" "$PAC.novo/" &&
+      rm -rf "$PAC" && mv "$PAC.novo" "$PAC"
+    fi
+    eo="${ENV_ORIGEM:-$RAIZ_PACOTE/.env}"
+    if [ -f "$eo" ] && [ "$(readlink -f "$eo")" != "$SL/sentinela.env" ]; then install -m 600 "$eo" "$SL/sentinela.env"; fi
+  } || echo "AVISO: não consegui guardar o gerador em $PAC (a configuração pelo painel não vai funcionar)."
+fi
+
 # ---- Certificado Let's Encrypt: emite sozinho enquanto o atual for o PROVISÓRIO ----
 . acesso-restrito/letsencrypt.conf 2>/dev/null || true
 provisorio=0

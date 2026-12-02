@@ -20,6 +20,7 @@
 #   acesso-restrito agentes                          último sinal, IP, versão do agente e máquina
 #   acesso-restrito agente revogar <UNIDADE>         corta o acesso da unidade na hora
 #   acesso-restrito agente desvincular <UNIDADE>     a UBS trocou de computador (vincula o próximo)
+#   acesso-restrito config mostrar|situacao|aplicar <arq>|confirmar <id>|reverter <id>   (usado pelo painel)
 #   --cliente <C>  (com CLIENTES no .env): liberar, bloquear, desbloquear, remover e agente
 #                  agem no cliente C: zona C__<ZONA>, lista de bloqueio do cliente, unidade C__<UNIDADE>
 #
@@ -492,6 +493,123 @@ PY
   esac
 }
 
+# ---- configuração pelo painel administrativo (painel.env) ---------------------------
+# O painel grava hosts, clientes, rede interna e os recursos de ligar/desligar no
+# painel.env, que vale por cima do .env. Aplicar = validar numa cópia, guardar a anterior
+# e reinstalar pelo caminho de sempre (backup e reversão automática). Mudança que pode
+# cortar o acesso do administrador volta sozinha se não for confirmada a tempo.
+SL=/etc/sentinela-lite; PAC=/usr/local/lib/sentinela-lite/pacote; PENV="$SL/painel.env"
+# chaves que o painel pode configurar (o resto, como pastas e portas internas, fica no .env)
+RX_CHAVE='^(SISTEMAS|CLIENTES|IPS_LIBERADOS|USAR_CLOUDFLARE|LETSENCRYPT_EMAIL|TITULO|SUBTITULO|ORG_NOME|ORG_SETOR|RESPONSAVEL|APENAS_DOMINIO|HTTP2|TLS_SESSION_TICKETS|TLS_EARLY_DATA|LIMITE_REQ_POR_SEGUNDO|LIMITE_REQ_RAJADA|LIMITE_CONEXOES_POR_IP|TEMPO_LIMITE_CLIENTE|OCULTAR_ERROS_DO_SISTEMA|OUVINTE|AGENTE_EXPIRA|AUTOBLOQUEIO|AUTOBLOQUEIO_LIMITE|AUTOBLOQUEIO_HORAS|FIREWALL_RESTRITO|IPS_GESTAO|PORTAS_PUBLICAS|FIREWALL_PROXY_RESTRITA|PORTA_AGENTES|[A-Z][A-Z0-9_]{0,30}_(ATIVO|NOME|DOMINIO|UPSTREAM|SSL|SSL_CERT|SSL_KEY|ROTAS_RESTRITAS|PROTEGER_GRAPHQL_RESET|ZONAS|PORTA|CLIENTE|IPS_LIBERADOS))$'
+FORA_DO_PAINEL='^(OUVINTE_PORTA|INSPECAO_PORTA|PAINEL.*)$'
+com_trava_config() { ( flock -w 5 7 || { echo "ERRO: outra aplicação de configuração está em andamento; aguarde." >&2; exit 1; }; "$@" ) 7>"$SL/.trava-config"; }
+_config_instalar() { # gera e instala com o .env + painel.env atuais (a instalação tem backup e reversão própria)
+  (cd "$PAC" && ./gerar.sh "$SL/sentinela.env" >"$SL/ultima-geracao.log" 2>&1) || return 1
+  (cd "$PAC/saida/linux" && ENV_ORIGEM="$SL/sentinela.env" ./instalar.sh >"$SL/ultima-instalacao.log" 2>&1)
+}
+cmd_config() {
+  local sub="${1:-situacao}" arg="${2:-}"
+  case "$sub" in
+    mostrar)   # valores efetivos (.env + painel.env) das chaves que o painel configura
+      python3 - "$SL/sentinela.env" "$PENV" "$RX_CHAVE" "$FORA_DO_PAINEL" <<'PY'
+import re, sys
+v, origem = {}, {}
+for arq, de in ((sys.argv[1], "env"), (sys.argv[2], "painel")):
+    try:
+        for l in open(arq, encoding="utf-8"):
+            m = re.match(r"^\s*([A-Z_][A-Z0-9_]*)\s*=(.*)$", l.rstrip("\r\n"))
+            if m:
+                v[m.group(1)] = m.group(2).strip().strip('"'); origem[m.group(1)] = de
+    except OSError:
+        pass
+rx, fora = re.compile(sys.argv[3]), re.compile(sys.argv[4])
+for k in sorted(v):
+    if rx.match(k) and not fora.match(k):
+        print(f"{k}={v[k]}")
+PY
+      ;;
+    situacao)
+      if [ -f "$SL/pendente" ]; then sed -n 's/^ID=/PENDENTE /p; s/^ATE=/ATE /p' "$SL/pendente"
+      else echo "NADA PENDENTE"; fi
+      [ -x "$PAC/gerar.sh" ] && echo "GERADOR $PAC" || echo "GERADOR AUSENTE"
+      ;;
+    aplicar)
+      [ -f "$SL/sentinela.env" ] && [ -x "$PAC/gerar.sh" ] || { erro "o gerador não está guardado neste servidor ($PAC); reinstale a versão 1.2.0 ou mais nova"; return 1; }
+      [ -f "$arg" ] || { erro "arquivo da configuração não encontrado: $arg"; return 1; }
+      [ ! -f "$SL/pendente" ] || { erro "há uma configuração esperando confirmação; confirme ou reverta antes"; return 1; }
+      local t tst id seg="${CONFIRMAR_EM:-0}"
+      t="$(mktemp)"
+      printf '# Configuração feita pelo painel administrativo (vale por cima do .env). Gerado: não edite à mão.\n# %s por %s\n' \
+        "$(date '+%d/%m/%Y %H:%M:%S')" "$QUEM" > "$t"
+      if ! python3 - "$arg" "$RX_CHAVE" "$FORA_DO_PAINEL" >> "$t" <<'PY'
+import re, sys
+rx, fora = re.compile(sys.argv[2]), re.compile(sys.argv[3])
+ok, vistos = True, set()
+for n, l in enumerate(open(sys.argv[1], encoding="utf-8"), 1):
+    l = l.rstrip("\r\n")
+    if not l.strip() or l.lstrip().startswith("#"):
+        continue
+    m = re.match(r"^([A-Z_][A-Z0-9_]*)=(.*)$", l)
+    if not m:
+        print(f"ERRO: linha {n} inválida", file=sys.stderr); ok = False; continue
+    k, v = m.groups()
+    if not rx.match(k) or fora.match(k):
+        print(f"ERRO: {k} não pode ser configurada pelo painel (fica no .env)", file=sys.stderr); ok = False; continue
+    if re.search(r'[\x00-\x1f\x7f"`$\\]', v) or len(v) > 2000:
+        print(f"ERRO: valor inválido em {k}", file=sys.stderr); ok = False; continue
+    if k in vistos:
+        print(f"ERRO: {k} repetida", file=sys.stderr); ok = False; continue
+    vistos.add(k); print(f"{k}={v}")
+sys.exit(0 if ok else 1)
+PY
+      then rm -f "$t"; erro "configuração recusada (veja acima); nada foi alterado"; return 1; fi
+      # 1) valida numa cópia do gerador: se não passar, nada muda
+      tst="$(mktemp -d)"; cp -r "$PAC"/. "$tst/"; rm -rf "$tst/saida"
+      if ! (cd "$tst" && AR_PAINEL_ENV="$t" ./gerar.sh "$SL/sentinela.env" >"$tst/gerar.log" 2>&1); then
+        erro "a configuração não passou na validação: $(grep -m1 '^ERRO' "$tst/gerar.log" | sed 's/^ERRO: //')"
+        rm -rf "$tst" "$t"; return 1
+      fi
+      rm -rf "$tst"
+      # 2) guarda a anterior e aplica pelo caminho da instalação
+      id="$(date +%Y%m%d%H%M%S)"; mkdir -p "$SL/historico"
+      if [ -f "$PENV" ]; then cp -a "$PENV" "$SL/historico/painel-$id.env"; else : > "$SL/historico/painel-$id.env"; fi
+      install -m 640 "$t" "$PENV"; rm -f "$t"
+      if ! _config_instalar; then
+        if [ -s "$SL/historico/painel-$id.env" ]; then cp -a "$SL/historico/painel-$id.env" "$PENV"; else rm -f "$PENV"; fi
+        erro "a instalação recusou a configuração nova (nginx); a anterior continua valendo. Detalhe: $(grep -m1 -E 'ERRO|recus' "$SL/ultima-instalacao.log" 2>/dev/null)"
+        return 1
+      fi
+      ls -1 "$SL"/historico/painel-*.env 2>/dev/null | sort | head -n -30 | xargs -r rm -f   # guarda as 30 últimas
+      printf '%s\t%s\t%s\t%s\t%s\n' "$(date '+%d/%m/%Y %H:%M:%S')" "$QUEM" "config-aplicada" "$id" "" >> "$LOG"
+      if [[ "$seg" =~ ^[0-9]+$ ]] && [ "$seg" -gt 0 ]; then
+        # mudança que pode cortar o acesso: volta sozinha se não for confirmada a tempo
+        printf 'ID=%s\nATE=%s\n' "$id" "$(( $(date +%s) + seg ))" > "$SL/pendente"
+        systemd-run --unit="sentinela-config-$id" --on-active="${seg}s" /usr/local/sbin/acesso-restrito config reverter "$id" >/dev/null 2>&1 \
+          || echo "AVISO: não consegui agendar a reversão automática (systemd-run)."
+        echo "PENDENTE $id $(( $(date +%s) + seg ))"
+      fi
+      echo "OK: configuração aplicada ($id)."
+      ;;
+    confirmar)
+      [ -f "$SL/pendente" ] || { erro "nenhuma configuração esperando confirmação"; return 1; }
+      local pid; pid="$(sed -n 's/^ID=//p' "$SL/pendente")"
+      [ "$arg" = "$pid" ] || { erro "a configuração esperando confirmação é a $pid"; return 1; }
+      systemctl stop "sentinela-config-$pid.timer" "sentinela-config-$pid.service" >/dev/null 2>&1
+      rm -f "$SL/pendente"
+      printf '%s\t%s\t%s\t%s\t%s\n' "$(date '+%d/%m/%Y %H:%M:%S')" "$QUEM" "config-confirmada" "$pid" "" >> "$LOG"
+      echo "OK: configuração $pid mantida." ;;
+    reverter)
+      [[ "$arg" =~ ^[0-9]{14}$ ]] && [ -f "$SL/historico/painel-$arg.env" ] || { erro "versão $arg não encontrada no histórico"; return 1; }
+      if [ -s "$SL/historico/painel-$arg.env" ]; then install -m 640 "$SL/historico/painel-$arg.env" "$PENV"; else rm -f "$PENV"; fi
+      _config_instalar || { erro "não consegui reinstalar a configuração anterior; veja $SL/ultima-instalacao.log"; return 1; }
+      if [ -f "$SL/pendente" ] && grep -qx "ID=$arg" "$SL/pendente"; then rm -f "$SL/pendente"; fi
+      systemctl stop "sentinela-config-$arg.timer" >/dev/null 2>&1
+      printf '%s\t%s\t%s\t%s\t%s\n' "$(date '+%d/%m/%Y %H:%M:%S')" "$QUEM" "config-revertida" "$arg" "" >> "$LOG"
+      echo "OK: configuração anterior à $arg restaurada." ;;
+    *) erro "use: config mostrar | config situacao | config aplicar <arquivo> [--confirmar-em <segundos>] | config confirmar <id> | config reverter <id>" ;;
+  esac
+}
+
 # ---- autodiagnóstico da máquina principal ------------------------------------------
 # Confere se tudo o que foi instalado consegue rodar. --registrar: grava em
 # /var/log/nginx-acesso-restrito-diagnostico.log e avisa no journal (logger) se houver problema.
@@ -592,10 +710,11 @@ menu() {
 
 # Opções (em qualquer posição): --confirmar (bloqueio de IP de agente/zona/rede interna
 # sem perguntar), --expira <30m|24h|7d>, --falso-positivo, --automatico (uso do ouvinte)
-CONFIRMAR=0; FALSO_POSITIVO=0; AUTOMATICO=0; EXPIRA=""; CLIENTE=""; args=(); prox=""
+CONFIRMAR=0; FALSO_POSITIVO=0; AUTOMATICO=0; EXPIRA=""; CLIENTE=""; CONFIRMAR_EM=0; args=(); prox=""
 for a in "$@"; do
   if [ "$prox" = expira ]; then EXPIRA="$a"; prox=""; continue; fi
   if [ "$prox" = cliente ]; then CLIENTE="$a"; prox=""; continue; fi
+  if [ "$prox" = confirmar_em ]; then CONFIRMAR_EM="$a"; prox=""; continue; fi
   case "$a" in
     --confirmar) CONFIRMAR=1 ;;
     --falso-positivo) FALSO_POSITIVO=1 ;;
@@ -603,6 +722,7 @@ for a in "$@"; do
     --expira) prox=expira ;;
     --expira=*) EXPIRA="${a#--expira=}" ;;
     --cliente) prox=cliente ;;
+    --confirmar-em) prox=confirmar_em ;;
     --cliente=*) CLIENTE="${a#--cliente=}" ;;
     *) args+=("$a") ;;
   esac
@@ -632,6 +752,7 @@ case "${1:-}" in
   diagnostico) com_trava cmd_expirar >/dev/null 2>&1; cmd_diagnostico "${2:-}" ;;
   agente)    cmd_agente "${2:-listar}" "${3:-}" ;;
   agentes)   cmd_agente listar "" ;;
-  -h|--help|ajuda) sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//' ;;
+  config)    mkdir -p "$SL" 2>/dev/null; com_trava_config cmd_config "${2:-situacao}" "${3:-}" ;;
+  -h|--help|ajuda) sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) echo "Ação desconhecida: $1 (use: consultar | liberar | bloquear | desbloquear | bloqueios | remover | listar)"; exit 1 ;;
 esac

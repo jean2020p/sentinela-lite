@@ -46,7 +46,7 @@ PY
 }
 instala() { # gera e instala com o .env de teste; devolve o código do instalar.sh
   (cd "$TRAB/repo" && ./gerar.sh "$TRAB/.env" >"$TRAB/gerar.log" 2>&1) || { tail -5 "$TRAB/gerar.log"; return 99; }
-  (cd "$TRAB/repo/saida/linux" && ./instalar.sh >"$TRAB/instalar.log" 2>&1); local r=$?
+  (cd "$TRAB/repo/saida/linux" && ENV_ORIGEM="$TRAB/.env" ./instalar.sh >"$TRAB/instalar.log" 2>&1); local r=$?
   sleep 2; return $r
 }
 simulador() { # liga|desliga
@@ -497,6 +497,48 @@ env_set ESUS_PORTA 443; env_set ESUS_CLIENTE ""; env_set CLIENTES ""; env_set ES
 instala; confere "volta sem cliente e na 443" 0 $?
 confere "pasta de clientes removida" nao "$([ -d /etc/nginx/acesso-restrito/clientes ] && echo sim || echo nao)"
 c="$(cod 127.0.0.1 /)"; confere "sistema de volta na 443" 200 "$c"
+
+secao "9d. Configuração pelo painel (painel.env por cima do .env)"
+SLD=/etc/sentinela-lite
+porta9443() { curl -sk -m 15 -o /dev/null -w '%{http_code}' --resolve "$DOM:9443:127.0.0.1" "https://$DOM:9443/" 2>/dev/null || true; }
+proposta() { # chave=valor... -> proposta = configuração atual com essas chaves trocadas
+  acesso-restrito config mostrar > "$TRAB/cfg-atual.env"
+  python3 - "$TRAB/cfg-atual.env" "$@" > "$TRAB/proposta.env" <<'PY'
+import sys
+v = dict(l.rstrip("\n").split("=", 1) for l in open(sys.argv[1]) if "=" in l)
+for kv in sys.argv[2:]:
+    k, x = kv.split("=", 1); v[k] = x
+print("\n".join(f"{k}={x}" for k, x in v.items()))
+PY
+}
+confere "instalação guardou o gerador e o .env" sim "$([ -x /usr/local/lib/sentinela-lite/pacote/gerar.sh ] && [ -f $SLD/sentinela.env ] && echo sim || echo nao)"
+acesso-restrito config mostrar > "$TRAB/cfg.env"
+confere "config mostrar traz a configuração atual" sim "$(grep -qx "ESUS_DOMINIO=$DOM" "$TRAB/cfg.env" && ! grep -q '^INSPECAO_PORTA=' "$TRAB/cfg.env" && echo sim || echo nao)"
+proposta ESUS_PORTA=9443; acesso-restrito config aplicar "$TRAB/proposta.env" >"$TRAB/cfg.log" 2>&1; r=$?
+confere "aplicar pelo painel: ESUS_PORTA=9443" 0 "$r"; [ "$r" = 0 ] || anota error "config aplicar" "$(tail -5 "$TRAB/cfg.log"; tail -5 $SLD/ultima-instalacao.log 2>/dev/null)"
+confere "sistema na 9443 (configurado pelo painel)" 200 "$(porta9443)"
+confere "painel.env gravado" sim "$(grep -qx 'ESUS_PORTA=9443' $SLD/painel.env 2>/dev/null && echo sim || echo nao)"
+proposta ESUS_PORTA=80; s="$(acesso-restrito config aplicar "$TRAB/proposta.env" 2>&1)"; r=$?
+confere "configuração inválida recusada, nada muda" "1 sim 200" "$r $(grep -q 'não passou na validação' <<<"$s" && echo sim || echo nao) $(porta9443)"
+printf 'INSPECAO_PORTA=1\n' > "$TRAB/proibida.env"; s="$(acesso-restrito config aplicar "$TRAB/proibida.env" 2>&1)"; r=$?
+confere "chave que fica só no .env é recusada" "1 sim" "$r $(grep -q 'fica no .env' <<<"$s" && echo sim || echo nao)"
+# reinstalar pelo pacote (o .env do pacote diz 443) mantém o que o painel configurou
+instala; confere "reinstalar pelo pacote" 0 $?
+confere "reinstalar mantém a configuração do painel" 200 "$(porta9443)"
+# mudança arriscada sem confirmação: volta sozinha
+proposta ESUS_PORTA=443; s="$(acesso-restrito config aplicar "$TRAB/proposta.env" --confirmar-em 5 2>&1)"; r=$?
+id="$(sed -n 's/^PENDENTE \([0-9]\{14\}\) .*/\1/p' <<<"$s")"
+confere "aplicar com confirmação fica pendente" "0 sim" "$r $([ -n "$id" ] && [ -f $SLD/pendente ] && echo sim || echo nao)"
+c="$(cod 127.0.0.1 /)"; confere "pendente: a mudança já vale (443)" 200 "$c"
+for _ in $(seq 120); do [ -f $SLD/pendente ] || break; sleep 1; done
+confere "sem confirmar: voltou sozinho para a 9443" "nao 200" "$([ -f $SLD/pendente ] && echo sim || echo nao) $(porta9443)"
+[ "$(porta9443)" = 200 ] || anota error "reversão automática" "$(journalctl -u "sentinela-config-$id" --no-pager 2>&1 | tail -8)"
+proposta ESUS_PORTA=443; s="$(acesso-restrito config aplicar "$TRAB/proposta.env" --confirmar-em 300 2>&1)"
+id="$(sed -n 's/^PENDENTE \([0-9]\{14\}\) .*/\1/p' <<<"$s")"
+acesso-restrito config confirmar "$id" >/dev/null 2>&1; confere "confirmar mantém a mudança" "0 nao" "$? $([ -f $SLD/pendente ] && echo sim || echo nao)"
+c="$(cod 127.0.0.1 /)"; confere "confirmado: sistema na 443" 200 "$c"
+confere "histórico registrado" sim "$(grep -q 'config-confirmada' /etc/nginx/acesso-restrito/listas/alteracoes.log && echo sim || echo nao)"
+rm -f $SLD/painel.env; instala; confere "sem o painel.env: volta só ao .env" 0 $?
 
 secao "10. Reversão (backup e rollback)"
 antes="$(hash_nginx)"

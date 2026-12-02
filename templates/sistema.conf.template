@@ -63,6 +63,11 @@ server {
     # página genérica e redirecionamentos saem sem corpo: nada revela o nginx.
     include {{CONF_DIR}}/erro-paginas.conf;
 
+    # Bloqueia travessia com parâmetro de matriz (/x/..;/...), que o backend Java normaliza
+    if ($uri ~* "/\.\.;") {
+        return 404;
+    }
+
 {{ROTAS_RESTRITAS}}
 {{GRAPHQL_GUARDA}}
 {{OUVINTE_LOC}}

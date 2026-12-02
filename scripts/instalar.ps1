@@ -42,7 +42,7 @@ try {
         $soAdmArq = @('*S-1-5-32-544:F', '*S-1-5-18:F')
         & icacls $listasDir /inheritance:r /grant:r @soAdm '*S-1-5-19:RX' | Out-Null
         # o nginx (LocalService) le as listas; inclui a lista de bloqueio de cada cliente
-        $nginxLe = @('zonas.conf', 'bloqueados.conf', 'zonas-dinamicas.conf') + @(Get-ChildItem $listasDir -Filter 'bloqueados-*.conf' -File | ForEach-Object { $_.Name })
+        $nginxLe = @('zonas.conf', 'bloqueados.conf', 'zonas-dinamicas.conf', 'paises-permitidos.conf') + @(Get-ChildItem $listasDir -Filter 'bloqueados-*.conf' -File | ForEach-Object { $_.Name })
         foreach ($arqNginx in $nginxLe) {
             $fp = Join-Path $listasDir $arqNginx
             if (Test-Path $fp) { & icacls $fp /inheritance:r /grant:r @soAdmArq '*S-1-5-19:R' | Out-Null }

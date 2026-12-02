@@ -23,6 +23,8 @@ Ordem de prioridade: **variável de ambiente** › `.env` › padrão.
 | `<S>_PROTEGER_GRAPHQL_RESET` | `1` (e-SUS) | Inspeção do GraphQL do fluxo de reset |
 | `<S>_PORTA` | `443` | Porta externa do HTTPS: `443` ou uma porta alta (1024 a 65535). A 80 redireciona para ela; o firewall abre a porta sozinho |
 | `<S>_CLIENTE` | vazio | Cliente dono do sistema (vários municípios no mesmo servidor; veja `CLIENTES`) |
+| `GEOBLOQUEIO` | `0` | `1` = só os países de `GEO_PAISES` chegam aos sistemas (listas oficiais por país, atualizadas todo dia; rede interna, zonas e agentes passam sempre) |
+| `GEO_PAISES` | `BR` | Países permitidos, códigos de 2 letras (ex.: `BR,PT`) |
 | `CLIENTES` | vazio | Códigos dos clientes isolados (ex.: `ITABUNA,ILHEUS`). Cada um tem `<C>_NOME`, `<C>_IPS_LIBERADOS` (rede interna própria, somada à geral), zonas `<C>__<ZONA>` e lista de bloqueio própria (`listas/bloqueados-<C>.conf`), somada à geral, que vale sempre |
 | `TITULO`, `SUBTITULO`, `ORG_NOME`, `ORG_SETOR`, `RESPONSAVEL` | genéricos | Textos da página de bloqueio. Cada município preenche os seus |
 | `LIBERAR_REDE_LOCAL` | `1` (instalador) | Inclui sozinho a faixa local do servidor em `IPS_LIBERADOS` |

@@ -19,7 +19,7 @@ import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import auditoria, cifra, contas, executor, identidade, paginas, qr, servidor, telas, telas_config, totp
+from . import auditoria, cifra, contas, executor, identidade, origem, paginas, qr, servidor, telas, telas_config, totp
 from .banco import Banco
 from .paginas import e
 
@@ -46,6 +46,12 @@ class Config:
             os.path.join(self.dados, "demonstracao") if self.executor == "simulado" else servidor.conf_dir_padrao())
         self.ferramenta = env.get("PAINEL_FERRAMENTA") or None
         self.agente_expira = int(env.get("AGENTE_EXPIRA") or 1800)
+        # registro de acessos do nginx (origem dos acessos) e token opcional do ipinfo.io (cidade/provedor)
+        padrao_log = (os.path.join(self.conf_dir, "acesso-restrito-access.log") if self.executor == "simulado"
+                      else os.path.join(servidor.PASTA_WINDOWS, "logs", "acesso-restrito-access.log") if os.name == "nt"
+                      else "/var/log/nginx/acesso-restrito-access.log")
+        self.log_acesso = env.get("PAINEL_LOG_ACESSO") or padrao_log
+        self.ipinfo_token = env.get("PAINEL_IPINFO_TOKEN") or ""
 
 
 class Painel:
@@ -55,10 +61,13 @@ class Painel:
         self.banco = Banco(os.path.join(cfg.dados, "painel.db"))
         self.mestra = cifra.carregar_chave(os.path.join(cfg.dados, "chave-2fa"))
         self.servidor = servidor.Servidor(cfg.conf_dir, cfg.agente_expira)
+        self.paises = origem.Paises(os.path.join(cfg.conf_dir, "listas", "paises.db"))
         if cfg.executor == "simulado":
             if not self.servidor.instalado():
                 executor.criar_demonstracao(cfg.conf_dir)
             executor.garantir_env_demonstracao(cfg.conf_dir)
+            if not os.path.isfile(os.path.join(cfg.conf_dir, "acesso-restrito-access.log")):
+                origem.criar_demonstracao(cfg.conf_dir)
             self.executor = executor.Simulado(cfg.conf_dir)
             paginas.DEMO = True
         else:

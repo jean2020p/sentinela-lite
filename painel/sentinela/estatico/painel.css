@@ -312,6 +312,18 @@ details.recolhido { margin-top: 6px; }
 details.recolhido summary { cursor: pointer; color: var(--primaria); font-size: 13.5px; font-weight: 600; }
 .lista-chaves { margin: 8px 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 4px 8px; }
 .lista-chaves li { font-size: 12px; background: var(--neutro-suave); border-radius: 6px; padding: 1px 7px; }
+/* barras de quantidade (origem dos acessos) */
+progress { -webkit-appearance: none; appearance: none; height: 8px; border: 0; border-radius: 999px; background: var(--neutro-suave); overflow: hidden; }
+progress::-webkit-progress-bar { background: var(--neutro-suave); border-radius: 999px; }
+progress::-webkit-progress-value { background: var(--primaria); border-radius: 999px; }
+progress::-moz-progress-bar { background: var(--primaria); border-radius: 999px; }
+.barra-num { display: flex; align-items: center; gap: 10px; min-width: 160px; }
+.barra-num progress { flex: 1; }
+.barra-num span { min-width: 44px; text-align: right; font-weight: 600; }
+.lista-barras { list-style: none; margin: 0; padding: 0; }
+.lista-barras li { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 2fr) auto; align-items: center; gap: 12px; padding: 8px 0; }
+.lista-barras progress { width: 100%; }
+.lista-barras .sub { display: inline; margin-left: 4px; }
 hr { border: 0; border-top: 1px solid var(--borda); margin: 18px 0; }
 
 /* ---- tabelas que se adaptam: se a tabela não cabe na largura (o script mede), cada linha vira um

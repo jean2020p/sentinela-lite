@@ -92,7 +92,7 @@ if (-not $Agente -and (Test-Comando 'Get-NetTCPConnection')) {
         Falta "porta $porta ocupada por: $($desc -join ', '). Libere a porta (ex.: no IIS, pare o site padrao ou mude a porta dele) e rode de novo"
     }
     # portas internas (127.0.0.1): livres ou ja da propria proxy
-    $ev = @{}; if ($Pasta) { $ea = Join-Path $Pasta 'proxy\.env'; if (Test-Path $ea) { foreach ($l in [IO.File]::ReadAllLines($ea)) { if ($l -match '^\s*([A-Z_]+)=(.*)$') { $ev[$Matches[1]] = $Matches[2].Trim().Trim('"') } } } }
+    $ev = @{}; if ($Pasta) { foreach ($ea in @((Join-Path $Pasta 'proxy\.env'), (Join-Path $Pasta 'proxy\painel.env'))) { if (Test-Path $ea) { foreach ($l in [IO.File]::ReadAllLines($ea)) { if ($l -match '^\s*([A-Z_]+)=(.*)$') { $ev[$Matches[1]] = $Matches[2].Trim().Trim('"') } } } } }
     $internas = @(@{ P = $(if ($ev['INSPECAO_PORTA']) { $ev['INSPECAO_PORTA'] } else { '18089' }); D = 'inspecao do GraphQL'; E = 'nginx' })
     if ($ev['OUVINTE'] -eq '1') { $internas += @{ P = $(if ($ev['OUVINTE_PORTA']) { $ev['OUVINTE_PORTA'] } else { '18090' }); D = 'ouvinte dos agentes'; E = 'powershell' } }
     foreach ($i in $internas) {

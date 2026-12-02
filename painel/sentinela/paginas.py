@@ -185,7 +185,8 @@ MENU = [
     ("Configuração", [("/config/hosts", "Hosts", "sistema"), ("/config/rede", "Rede e acesso", "rede"),
                       ("/config/recursos", "Recursos", "ajustes"), ("/config/pagina", "Página de bloqueio", "pagina"),
                       ("/config/aplicar", "Aplicar alterações", "enviar")]),
-    ("Monitoramento", [("/registros", "Registros", "registro"), ("/diagnostico", "Diagnóstico", "diagnostico")]),
+    ("Monitoramento", [("/origem", "Origem dos acessos", "rede"), ("/registros", "Registros", "registro"),
+                       ("/diagnostico", "Diagnóstico", "diagnostico")]),
     ("Administração", [("/auditoria", "Auditoria", "auditoria"), ("/conta", "Minha conta", "conta")]),
 ]
 

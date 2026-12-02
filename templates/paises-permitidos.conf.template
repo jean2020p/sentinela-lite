@@ -1,0 +1,8 @@
+# =====================================================================
+#  PAÍSES PERMITIDOS - faixas de IP dos países de GEO_PAISES (bloqueio por país,
+#  GEOBLOQUEIO=1). Atualizado todo dia pelo geo-paises (listas oficiais dos registros
+#  regionais da internet). Enquanto a primeira atualização não roda, NINGUÉM é
+#  bloqueado por país (falha aberta).
+# =====================================================================
+0.0.0.0/0 1;
+::/0 1;

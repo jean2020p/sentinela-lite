@@ -143,6 +143,10 @@ while read -r C; do
   while read -r ip; do exige "${C}_IPS_LIBERADOS" "$ip" "$RX_IP"; done < <(lista "$(val "${C}_IPS_LIBERADOS")")
 done < <(lista "$CLIENTES_L")
 
+# ---- bloqueio por país (GEOBLOQUEIO=1): só os países de GEO_PAISES chegam aos sistemas --
+GEOBLOQUEIO="$(val GEOBLOQUEIO 0)"; exige GEOBLOQUEIO "$GEOBLOQUEIO" '^[01]$'
+GEO_PAISES="$(val GEO_PAISES BR | tr 'a-z' 'A-Z' | tr -d ' ')"; exige GEO_PAISES "$GEO_PAISES" '^[A-Z]{2}(,[A-Z]{2})*$'
+
 real_ip="# Cloudflare desativada (USAR_CLOUDFLARE=0)"
 if [ "$(val USAR_CLOUDFLARE 0)" = "1" ]; then
   real_ip="real_ip_header CF-Connecting-IP;"
@@ -238,6 +242,16 @@ include $conf_dir/sistemas/*.conf;"
     c="$(troca "$c" "${k%%:*}" "${k#*:}")"
   done
   c="$(troca "$c" CLIENTES "$cli_bloco")"
+  if [ "$GEOBLOQUEIO" = 1 ]; then
+    c="$(troca "$c" GEO "# --- Bloqueio por país (GEOBLOQUEIO=1): permitidos $GEO_PAISES; o resto não chega aos sistemas
+geo \$ar_pais_ok {
+    default 0;
+    include $conf_dir/listas/paises-permitidos.conf;   # atualizada todo dia (geo-paises)
+}")"
+  else
+    c="$(troca "$c" GEO "# bloqueio por país desligado (GEOBLOQUEIO=0)
+geo \$ar_pais_ok { default 1; }")"
+  fi
   c="$(troca "$c" LIMITES_ZONAS "$zonas")"; c="$(troca "$c" OUVINTE_ZONA "$ouv_zona")"
   grava "$cfg_out/comum.conf" "$c"
   grava "$cfg_out/erro-paginas.conf" "$erro_paginas"
@@ -246,6 +260,7 @@ include $conf_dir/sistemas/*.conf;"
   grava "$cfg_out/listas/bloqueados.conf" "$(<"$T/bloqueados.conf.template")"
   grava "$cfg_out/listas/zonas-dinamicas.conf" "$(<"$T/zonas-dinamicas.conf.template")"
   grava "$cfg_out/listas/agentes.conf" "$(<"$T/agentes.conf.template")"
+  grava "$cfg_out/listas/paises-permitidos.conf" "$(<"$T/paises-permitidos.conf.template")"
   grava "$cfg_out/proxy-comum.conf" "$(<"$T/proxy-comum.conf.template")"
   grava "$cfg_out/ips-liberados.conf" "$geo"
   grava "$cfg_out/real-ip.conf" "$real_ip"
@@ -401,11 +416,13 @@ FIREWALL_RESTRITO=\"\${FIREWALL_RESTRITO:-$(val FIREWALL_RESTRITO 0)}\"
 IPS_GESTAO=\"\${IPS_GESTAO:-$(val IPS_GESTAO)}\"
 PORTAS_PUBLICAS=\"\${PORTAS_PUBLICAS:-$(val PORTAS_PUBLICAS "80,$(printf '%s' "$portas_sis" | paste -sd, -)")}\"
 PORTAS_SISTEMAS=$(printf '%s' "$portas_sis" | paste -sd, -)
+GEOBLOQUEIO=$GEOBLOQUEIO
+GEO_PAISES=$GEO_PAISES
 FIREWALL_PROXY_RESTRITA=\"\${FIREWALL_PROXY_RESTRITA:-$PROXY_RESTRITA}\"
 PORTA_AGENTES=\"\${PORTA_AGENTES:-$PORTA_AGENTES}\"
 INSPECAO_PORTA=$INSPECAO_PORTA"
     install -m 755 "$DIR/scripts/esus-preparar.sh" "$base/esus-preparar.sh"
-    install -m 755 "$DIR/scripts/ouvinte.py" "$DIR/scripts/redes-confiaveis.sh" "$cfg_out/"
+    install -m 755 "$DIR/scripts/ouvinte.py" "$DIR/scripts/redes-confiaveis.sh" "$DIR/scripts/geo-paises.py" "$cfg_out/"
     install -m 755 "$DIR/scripts/pos-atualizacao.sh" "$cfg_out/pos-atualizacao.sh"
     cp "$DIR/scripts/nginx-confinamento.conf" "$cfg_out/nginx-confinamento.conf"
     install -m 755 "$DIR/scripts/instalar.sh" "$base/instalar.sh"
@@ -435,7 +452,7 @@ INSPECAO_PORTA=$INSPECAO_PORTA"
     cp "$DIR/scripts/acesso-restrito-firewall.service" "$cfg_out/acesso-restrito-firewall.service"
   else
     cp "$DIR/scripts/proteger-portas.ps1" "$base/proteger-portas.ps1"
-    for f in instalar.ps1 reverter.ps1 acesso-restrito-backup.ps1 acesso-restrito.ps1 ouvinte.ps1 redes-confiaveis.ps1 configurador.ps1; do cp "$DIR/scripts/$f" "$base/$f"; done
+    for f in instalar.ps1 reverter.ps1 acesso-restrito-backup.ps1 acesso-restrito.ps1 ouvinte.ps1 redes-confiaveis.ps1 configurador.ps1 geo-paises.ps1; do cp "$DIR/scripts/$f" "$base/$f"; done
   fi
 }
 

@@ -30,7 +30,10 @@ $cfg = Join-Path $Pasta 'conf\acesso-restrito'
 $prefixo = 'nginx-acesso-restrito-ip: redes nao confiaveis'
 $env_ = @{}
 $envArq = Join-Path $Pasta 'proxy\.env'
-if (Test-Path $envArq) { foreach ($l in Get-Content $envArq -Encoding UTF8) { if ($l -match '^\s*([A-Z_][A-Z0-9_]*)\s*=(.*)$') { $env_[$Matches[1]] = $Matches[2].Trim().Trim('"') } } }
+# .env e, por cima, o painel.env (configuracao feita pelo painel)
+foreach ($a in @($envArq, (Join-Path $Pasta 'proxy\painel.env'))) {
+    if (Test-Path $a) { foreach ($l in Get-Content $a -Encoding UTF8) { if ($l -match '^\s*([A-Z_][A-Z0-9_]*)\s*=(.*)$') { $env_[$Matches[1]] = $Matches[2].Trim().Trim('"') } } }
+}
 $ligado = $env_['FIREWALL_RESTRITO'] -eq '1'
 $publicas = @(($(if ($env_['PORTAS_PUBLICAS']) { $env_['PORTAS_PUBLICAS'] } else { '80,443' })) -split '[,\s]+' | Where-Object { $_ -match '^\d+$' } | ForEach-Object { [int]$_ } | Sort-Object -Unique)
 $restrita = $env_['FIREWALL_PROXY_RESTRITA'] -eq '1'

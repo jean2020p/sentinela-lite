@@ -143,6 +143,10 @@ foreach ($C in $clientes) {
     foreach ($ip in Get-Lista (Get-Valor "${C}_IPS_LIBERADOS")) { Assert-Formato "${C}_IPS_LIBERADOS" $ip $RX_IP }
 }
 
+# ---- bloqueio por pais (GEOBLOQUEIO=1): so os paises de GEO_PAISES chegam aos sistemas --
+$geoBloqueio = Get-Valor 'GEOBLOQUEIO' '0'; Assert-Formato 'GEOBLOQUEIO' $geoBloqueio '^[01]$'
+$geoPaises = (Get-Valor 'GEO_PAISES' 'BR').ToUpper().Replace(' ', ''); Assert-Formato 'GEO_PAISES' $geoPaises '^[A-Z]{2}(,[A-Z]{2})*\z'
+
 $realIp = '# Cloudflare desativada (USAR_CLOUDFLARE=0)'
 if ((Get-Valor 'USAR_CLOUDFLARE' '0') -eq '1') {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -276,13 +280,19 @@ function New-Alvo([string]$alvo) {
         $cliBloco += $cb
     }
     if (-not $cliBloco) { $cliBloco = '# sem clientes (CLIENTES vazio): a rede interna e os bloqueios valem para todos os sistemas' }
-    Write-Saida "$cfgOut\comum.conf" ((Read-Modelo 'comum.conf.template').Replace('{{CONF_DIR}}', $confDir).Replace('{{INSPECAO_PORTA}}', $porta).Replace('{{CLIENTES}}', $cliBloco).Replace('{{LIMITES_ZONAS}}', $zonas).Replace('{{OUVINTE_ZONA}}', $ouvZona))
+    if ($geoBloqueio -eq '1') {
+        $geoBloco = "# --- Bloqueio por pa" + [char]0xED + "s (GEOBLOQUEIO=1): permitidos $geoPaises; o resto n" + [char]0xE3 + "o chega aos sistemas`ngeo `$ar_pais_ok {`n    default 0;`n    include $confDir/listas/paises-permitidos.conf;   # atualizada todo dia (geo-paises)`n}"
+    } else {
+        $geoBloco = "# bloqueio por pa" + [char]0xED + "s desligado (GEOBLOQUEIO=0)`ngeo `$ar_pais_ok { default 1; }"
+    }
+    Write-Saida "$cfgOut\comum.conf" ((Read-Modelo 'comum.conf.template').Replace('{{CONF_DIR}}', $confDir).Replace('{{INSPECAO_PORTA}}', $porta).Replace('{{CLIENTES}}', $cliBloco).Replace('{{GEO}}', $geoBloco).Replace('{{LIMITES_ZONAS}}', $zonas).Replace('{{OUVINTE_ZONA}}', $ouvZona))
     Write-Saida "$cfgOut\erro-paginas.conf" $erroPaginas
     # listas iniciais (vazias): o instalador so copia se ainda nao existirem
     Write-Saida "$cfgOut\listas\zonas.conf" (Read-Modelo 'zonas.conf.template')
     Write-Saida "$cfgOut\listas\bloqueados.conf" (Read-Modelo 'bloqueados.conf.template')
     Write-Saida "$cfgOut\listas\zonas-dinamicas.conf" (Read-Modelo 'zonas-dinamicas.conf.template')
     Write-Saida "$cfgOut\listas\agentes.conf" (Read-Modelo 'agentes.conf.template')
+    Write-Saida "$cfgOut\listas\paises-permitidos.conf" (Read-Modelo 'paises-permitidos.conf.template')
     Write-Saida "$cfgOut\proxy-comum.conf" (Read-Modelo 'proxy-comum.conf.template')
     Write-Saida "$cfgOut\ips-liberados.conf" $geo
     Write-Saida "$cfgOut\real-ip.conf" $realIp
@@ -427,9 +437,10 @@ function New-Alvo([string]$alvo) {
         $ie += "`nIPS_GESTAO=`"`${IPS_GESTAO:-$(Get-Valor 'IPS_GESTAO')}`""
         $ie += "`nPORTAS_PUBLICAS=`"`${PORTAS_PUBLICAS:-$(Get-Valor 'PORTAS_PUBLICAS' ('80,' + ($portasSis -join ',')))}`""
         $ie += "`nPORTAS_SISTEMAS=$($portasSis -join ',')"
+        $ie += "`nGEOBLOQUEIO=$geoBloqueio`nGEO_PAISES=$geoPaises"
         $ie += "`nFIREWALL_PROXY_RESTRITA=`"`${FIREWALL_PROXY_RESTRITA:-$proxyRestrita}`"`nPORTA_AGENTES=`"`${PORTA_AGENTES:-$portaAgentes}`"`nINSPECAO_PORTA=$porta"
         Copy-Item (Join-Path $PSScriptRoot 'scripts\esus-preparar.sh') "$base\esus-preparar.sh" -Force
-        foreach ($f in 'ouvinte.py', 'redes-confiaveis.sh') { Copy-Item (Join-Path $PSScriptRoot "scripts\$f") "$cfgOut\$f" -Force }
+        foreach ($f in 'ouvinte.py', 'redes-confiaveis.sh', 'geo-paises.py') { Copy-Item (Join-Path $PSScriptRoot "scripts\$f") "$cfgOut\$f" -Force }
         Write-Saida "$base\instalar.env" $ie
         Copy-Item (Join-Path $PSScriptRoot 'scripts\pos-atualizacao.sh') "$cfgOut\pos-atualizacao.sh" -Force
         Copy-Item (Join-Path $PSScriptRoot 'scripts\nginx-confinamento.conf') "$cfgOut\nginx-confinamento.conf" -Force
@@ -458,7 +469,7 @@ function New-Alvo([string]$alvo) {
         Copy-Item (Join-Path $PSScriptRoot 'scripts\acesso-restrito-firewall.service') "$cfgOut\acesso-restrito-firewall.service" -Force
     } else {
         Copy-Item (Join-Path $PSScriptRoot 'scripts\proteger-portas.ps1') "$base\proteger-portas.ps1" -Force
-        foreach ($f in 'instalar.ps1', 'reverter.ps1', 'acesso-restrito-backup.ps1', 'acesso-restrito.ps1', 'ouvinte.ps1', 'redes-confiaveis.ps1', 'configurador.ps1') { Copy-Item (Join-Path $PSScriptRoot "scripts\$f") "$base\$f" -Force }
+        foreach ($f in 'instalar.ps1', 'reverter.ps1', 'acesso-restrito-backup.ps1', 'acesso-restrito.ps1', 'ouvinte.ps1', 'redes-confiaveis.ps1', 'configurador.ps1', 'geo-paises.ps1') { Copy-Item (Join-Path $PSScriptRoot "scripts\$f") "$base\$f" -Force }
     }
 }
 

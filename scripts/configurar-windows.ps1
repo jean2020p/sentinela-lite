@@ -134,7 +134,9 @@ try {
     #     assumir as portas, desliga o SSL proprio e tira o e-SUS da 80/443, COM BACKUP
     #     em ProgramData (o primeiro e o "original"). Reverter so o e-SUS:
     #     powershell -ExecutionPolicy Bypass -File proxy\scripts\esus-preparar.ps1 reverter
-    $envTxt = [IO.File]::ReadAllLines($envArq, $utf8)
+    # painel.env (configuracao feita pelo painel) vale por cima do .env: vem primeiro
+    $pnlArq = Join-Path $proxy 'painel.env'
+    $envTxt = @($(if (Test-Path $pnlArq) { [IO.File]::ReadAllLines($pnlArq, $utf8) } else { @() })) + @([IO.File]::ReadAllLines($envArq, $utf8))
     function Get-EnvVal([string]$k, [string]$p) { foreach ($l in $envTxt) { if ($l -match "^\s*$k\s*=(.*)$") { $v = $Matches[1].Trim().Trim('"'); if ($v) { return $v } } }; return $p }
     $prep = Get-EnvVal 'ESUS_PREPARAR' 'auto'
     if ($prep -ne '0') {
@@ -260,6 +262,16 @@ try {
     # 7) tarefas: verificacao diaria de CVEs e atualizacao automatica do nginx (a assinatura
     #    e conferida pelo proprio .NET, sem programas extras)
     $acao = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$Pasta\verificar-nginx.ps1`" -EventLog"
+    # faixas de IP por pais (bloqueio por pais e origem dos acessos): todo dia; a 1a carga ja agora
+    $listasGeo = Join-Path $Pasta 'conf\acesso-restrito\listas'; $paisesGeo = Get-EnvVal 'GEO_PAISES' 'BR'
+    $argGeo = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$Pasta\geo-paises.ps1`" -Listas `"$listasGeo`" -Paises $paisesGeo"
+    if ($env:GEO_FONTE) { $argGeo += " -Fonte `"$($env:GEO_FONTE)`"" }   # testes: listas locais em vez da internet
+    Register-ScheduledTask -TaskName 'nginx-acesso-restrito-geo' -Action (New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $argGeo) `
+        -Trigger (New-ScheduledTaskTrigger -Daily -At 6am) -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
+    $permGeo = Join-Path $listasGeo 'paises-permitidos.conf'
+    $geoAtual = $(if ((Test-Path $permGeo) -and ([IO.File]::ReadAllText($permGeo, $utf8) -match '(?m)^# Paises permitidos: ([A-Z, ]+) \(')) { $Matches[1].Replace(' ', '') } else { '' })
+    if (-not (Test-Path (Join-Path $listasGeo 'paises.db')) -or $geoAtual -ne $paisesGeo.ToUpper()) { Start-ScheduledTask -TaskName 'nginx-acesso-restrito-geo' }
+    if ((Get-EnvVal 'GEOBLOQUEIO' '0') -eq '1') { Write-Passo "Bloqueio por pais LIGADO: so $paisesGeo chega aos sistemas (rede interna, zonas e agentes sempre passam)." }
     Register-ScheduledTask -TaskName 'nginx-acesso-restrito-verificar' -Action $acao -Trigger (New-ScheduledTaskTrigger -Daily -At 7am) -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
     $c = Invoke-Ps (Join-Path $Pasta 'atualizar-nginx.ps1') @('-Agendar', '-Pasta', $Pasta, '-Servico', $Servico)
     if ($c -eq 0) { Write-Passo 'Atualizacao automatica do nginx agendada (todo dia, 04:00).' } else { Write-Passo 'AVISO: nao consegui agendar a atualizacao automatica do nginx (veja o log).' }

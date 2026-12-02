@@ -33,6 +33,7 @@ ROTULOS = {
     "AUTOBLOQUEIO_LIMITE": "Bloqueio automático: tentativas", "AUTOBLOQUEIO_HORAS": "Bloqueio automático: horas",
     "FIREWALL_RESTRITO": "Firewall restrito", "IPS_GESTAO": "IPs da equipe de TI (gestão)", "PORTAS_PUBLICAS": "Portas públicas",
     "FIREWALL_PROXY_RESTRITA": "Proxy fechada no firewall", "PORTA_AGENTES": "Porta dos agentes", "SISTEMAS": "Hosts (lista)",
+    "GEOBLOQUEIO": "Bloqueio por país", "GEO_PAISES": "Países permitidos",
     "CLIENTES": "Clientes (lista)", "TITULO": "Página de bloqueio: título", "SUBTITULO": "Página de bloqueio: subtítulo",
     "ORG_NOME": "Página de bloqueio: órgão", "ORG_SETOR": "Página de bloqueio: setor", "RESPONSAVEL": "Página de bloqueio: responsável",
 }
@@ -42,7 +43,7 @@ ROTULOS_HOST = {"ATIVO": "ligado", "NOME": "nome", "DOMINIO": "domínio", "UPSTR
                 "CLIENTE": "cliente", "IPS_LIBERADOS": "rede interna", "NOME_CLIENTE": "nome"}
 # mudanças que podem cortar o acesso do administrador: ficam só com confirmação
 RISCO_GERAL = {"IPS_LIBERADOS", "IPS_GESTAO", "FIREWALL_RESTRITO", "FIREWALL_PROXY_RESTRITA", "PORTAS_PUBLICAS",
-               "PORTA_AGENTES", "USAR_CLOUDFLARE", "APENAS_DOMINIO", "SISTEMAS"}
+               "PORTA_AGENTES", "USAR_CLOUDFLARE", "APENAS_DOMINIO", "SISTEMAS", "GEOBLOQUEIO", "GEO_PAISES"}
 RISCO_HOST = {"ATIVO", "DOMINIO", "PORTA", "UPSTREAM", "SSL", "SSL_CERT", "SSL_KEY", "CLIENTE"}
 SEGUNDOS_CONFIRMAR = 120
 
@@ -229,7 +230,7 @@ GERAIS = {   # chave -> (tipo, validação)
     "IPS_LIBERADOS": "ips_obrigatorio", "IPS_GESTAO": "ips", "LETSENCRYPT_EMAIL": "email",
     "USAR_CLOUDFLARE": "liga", "APENAS_DOMINIO": "liga", "HTTP2": "liga", "TLS_SESSION_TICKETS": "liga", "TLS_EARLY_DATA": "liga",
     "OCULTAR_ERROS_DO_SISTEMA": "liga", "OUVINTE": "liga", "AUTOBLOQUEIO": "liga", "FIREWALL_RESTRITO": "liga",
-    "FIREWALL_PROXY_RESTRITA": "liga",
+    "FIREWALL_PROXY_RESTRITA": "liga", "GEOBLOQUEIO": "liga", "GEO_PAISES": "paises",
     "LIMITE_REQ_POR_SEGUNDO": "num:0:99999", "LIMITE_REQ_RAJADA": "num:0:99999", "LIMITE_CONEXOES_POR_IP": "num:0:99999",
     "TEMPO_LIMITE_CLIENTE": "num:0:99999", "AGENTE_EXPIRA": "num:60:999999", "AUTOBLOQUEIO_LIMITE": "num:5:1000",
     "AUTOBLOQUEIO_HORAS": "num:0:8760", "PORTA_AGENTES": "num:1:65535", "PORTAS_PUBLICAS": "portas",
@@ -259,6 +260,11 @@ def gerais_do_formulario(f, cfg, chaves):
             if not re.fullmatch(r"[0-9]{1,6}", v.strip()) or not int(a) <= int(v) <= int(b):
                 raise ErroConfig(f"{ROTULOS[k]}: use um número de {a} a {b}")
             novo[k] = str(int(v))
+        elif t == "paises":
+            pp = [x.upper() for x in lista(v)]
+            if not pp or any(not re.fullmatch(r"[A-Z]{2}", x) for x in pp):
+                raise ErroConfig("Países permitidos: códigos de 2 letras separados por vírgula (ex.: BR ou BR, PT)")
+            novo[k] = ",".join(sorted(set(pp), key=pp.index))
         elif t == "portas":
             pp = lista(v)
             for x in pp:
@@ -290,7 +296,7 @@ PADROES = {"USAR_CLOUDFLARE": "0", "APENAS_DOMINIO": "1", "HTTP2": "0", "TLS_SES
            "OCULTAR_ERROS_DO_SISTEMA": "1", "LIMITE_REQ_POR_SEGUNDO": "50", "LIMITE_REQ_RAJADA": "500", "LIMITE_CONEXOES_POR_IP": "300",
            "TEMPO_LIMITE_CLIENTE": "15", "OUVINTE": "0", "AGENTE_EXPIRA": "1800", "AUTOBLOQUEIO": "1", "AUTOBLOQUEIO_LIMITE": "20",
            "AUTOBLOQUEIO_HORAS": "24", "FIREWALL_RESTRITO": "0", "PORTAS_PUBLICAS": "", "FIREWALL_PROXY_RESTRITA": "0",
-           "PORTA_AGENTES": "8443", "SISTEMAS": "ESUS,SAIS"}
+           "PORTA_AGENTES": "8443", "SISTEMAS": "ESUS,SAIS", "GEOBLOQUEIO": "0", "GEO_PAISES": "BR"}
 PADROES_HOST = {"ATIVO": "0", "SSL": "letsencrypt", "PROTEGER_GRAPHQL_RESET": "0", "PORTA": "443"}
 
 

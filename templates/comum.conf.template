@@ -4,7 +4,7 @@
 # =====================================================================
 
 log_format ar_auditoria '$remote_addr [$time_local] "$host" "$request" $status '
-                        'id=$request_id interna=$rede_interna zona=$ar_zona bloq=$ar_bloqueado up=$upstream_status '
+                        'id=$request_id interna=$rede_interna zona=$ar_zona bloq=$ar_bloqueado pais=$ar_pais_ok up=$upstream_status '
                         'rt=$request_time "$http_user_agent"';
 
 include {{CONF_DIR}}/real-ip.conf;     # vazio, ou faixas da Cloudflare
@@ -27,6 +27,7 @@ geo $ar_bloqueado {
     default 0;
     include {{CONF_DIR}}/listas/bloqueados.conf;
 }
+{{GEO}}
 {{CLIENTES}}
 
 {{LIMITES_ZONAS}}

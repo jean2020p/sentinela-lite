@@ -432,8 +432,10 @@ function Invoke-Agente([string]$sub, [string]$un) {
             $tok = $resNovo.tok
             $d = Get-Dominio
             # proxy fechada no firewall: o sinal vai pela porta dos agentes (a 443 esta fechada para a UBS ate o 1o sinal)
-            $ea = Join-Path $Pasta 'proxy\.env'; $ev = @{}
-            if (Test-Path $ea) { foreach ($l in [IO.File]::ReadAllLines($ea, $utf8)) { if ($l -match '^\s*(FIREWALL_PROXY_RESTRITA|PORTA_AGENTES)\s*=(.*)$') { $ev[$Matches[1]] = $Matches[2].Trim().Trim('"') } } }
+            $ev = @{}   # .env e, por cima, o painel.env
+            foreach ($ea in @((Join-Path $Pasta 'proxy\.env'), (Join-Path $Pasta 'proxy\painel.env'))) {
+                if (Test-Path $ea) { foreach ($l in [IO.File]::ReadAllLines($ea, $utf8)) { if ($l -match '^\s*(FIREWALL_PROXY_RESTRITA|PORTA_AGENTES)\s*=(.*)$') { $ev[$Matches[1]] = $Matches[2].Trim().Trim('"') } } }
+            }
             if ($ev['FIREWALL_PROXY_RESTRITA'] -eq '1') { $d += ':' + $(if ($ev['PORTA_AGENTES'] -match '^\d{2,5}$') { $ev['PORTA_AGENTES'] } else { '8443' }) }
             Write-Host "Agente criado para a unidade $un. Guarde o token (so aparece agora):"; Write-Host ''; Write-Host "  $tok"; Write-Host ''
             Write-Host 'Instalar na maquina da UBS:'
@@ -523,7 +525,7 @@ function Invoke-Agente([string]$sub, [string]$un) {
 # o acesso do administrador volta sozinha (tarefa agendada) se nao for confirmada a tempo.
 $PROXY = Join-Path $Pasta 'proxy'; $PENV = Join-Path $PROXY 'painel.env'; $PHIST = Join-Path $PROXY 'painel-historico'
 $PPEND = Join-Path $PROXY 'painel-pendente.env'
-$RX_CHAVE = '^(SISTEMAS|CLIENTES|IPS_LIBERADOS|USAR_CLOUDFLARE|LETSENCRYPT_EMAIL|TITULO|SUBTITULO|ORG_NOME|ORG_SETOR|RESPONSAVEL|APENAS_DOMINIO|HTTP2|TLS_SESSION_TICKETS|TLS_EARLY_DATA|LIMITE_REQ_POR_SEGUNDO|LIMITE_REQ_RAJADA|LIMITE_CONEXOES_POR_IP|TEMPO_LIMITE_CLIENTE|OCULTAR_ERROS_DO_SISTEMA|OUVINTE|AGENTE_EXPIRA|AUTOBLOQUEIO|AUTOBLOQUEIO_LIMITE|AUTOBLOQUEIO_HORAS|FIREWALL_RESTRITO|IPS_GESTAO|PORTAS_PUBLICAS|FIREWALL_PROXY_RESTRITA|PORTA_AGENTES|[A-Z][A-Z0-9_]{0,30}_(ATIVO|NOME|DOMINIO|UPSTREAM|SSL|SSL_CERT|SSL_KEY|ROTAS_RESTRITAS|PROTEGER_GRAPHQL_RESET|ZONAS|PORTA|CLIENTE|IPS_LIBERADOS))$'
+$RX_CHAVE = '^(SISTEMAS|CLIENTES|IPS_LIBERADOS|USAR_CLOUDFLARE|LETSENCRYPT_EMAIL|TITULO|SUBTITULO|ORG_NOME|ORG_SETOR|RESPONSAVEL|APENAS_DOMINIO|HTTP2|TLS_SESSION_TICKETS|TLS_EARLY_DATA|LIMITE_REQ_POR_SEGUNDO|LIMITE_REQ_RAJADA|LIMITE_CONEXOES_POR_IP|TEMPO_LIMITE_CLIENTE|OCULTAR_ERROS_DO_SISTEMA|OUVINTE|AGENTE_EXPIRA|AUTOBLOQUEIO|AUTOBLOQUEIO_LIMITE|AUTOBLOQUEIO_HORAS|FIREWALL_RESTRITO|IPS_GESTAO|PORTAS_PUBLICAS|FIREWALL_PROXY_RESTRITA|PORTA_AGENTES|GEOBLOQUEIO|GEO_PAISES|[A-Z][A-Z0-9_]{0,30}_(ATIVO|NOME|DOMINIO|UPSTREAM|SSL|SSL_CERT|SSL_KEY|ROTAS_RESTRITAS|PROTEGER_GRAPHQL_RESET|ZONAS|PORTA|CLIENTE|IPS_LIBERADOS))$'
 $RX_FORA = '^(OUVINTE_PORTA|INSPECAO_PORTA|PAINEL.*)$'
 function Read-EnvArq([string]$a) {
     $h = [ordered]@{}
@@ -641,8 +643,10 @@ function Invoke-Config([string]$sub, [string]$arg) {
 function Show-Diagnostico([switch]$SemSair) {
     $res = New-Object System.Collections.Generic.List[string]; $script:dErros = 0; $script:dAvisos = 0
     function Add-Resultado([string]$n, [string]$m) { $res.Add("[$n] $m"); Write-Host "[$n] $m"; if ($n -eq 'ERRO') { $script:dErros++ }; if ($n -eq 'AVISO') { $script:dAvisos++ } }
-    $env_ = @{}; $ea = Join-Path $Pasta 'proxy\.env'
-    if (Test-Path $ea) { foreach ($l in [IO.File]::ReadAllLines($ea, $utf8)) { if ($l -match '^\s*([A-Z_][A-Z0-9_]*)\s*=(.*)$') { $env_[$Matches[1]] = $Matches[2].Trim().Trim('"') } } }
+    $env_ = @{}   # .env e, por cima, o painel.env
+    foreach ($ea in @((Join-Path $Pasta 'proxy\.env'), (Join-Path $Pasta 'proxy\painel.env'))) {
+        if (Test-Path $ea) { foreach ($l in [IO.File]::ReadAllLines($ea, $utf8)) { if ($l -match '^\s*([A-Z_][A-Z0-9_]*)\s*=(.*)$') { $env_[$Matches[1]] = $Matches[2].Trim().Trim('"') } } }
+    }
     Write-Host "== Diagnostico da maquina principal ($(Get-Date -Format 'dd/MM/yyyy HH:mm:ss')) =="
     $va = Join-Path $Pasta 'versao.env'
     if (Test-Path $va) {

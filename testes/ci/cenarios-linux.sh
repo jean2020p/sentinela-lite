@@ -540,6 +540,30 @@ c="$(cod 127.0.0.1 /)"; confere "confirmado: sistema na 443" 200 "$c"
 confere "histórico registrado" sim "$(grep -q 'config-confirmada' /etc/nginx/acesso-restrito/listas/alteracoes.log && echo sim || echo nao)"
 rm -f $SLD/painel.env; instala; confere "sem o painel.env: volta só ao .env" 0 $?
 
+secao "9e. Bloqueio por país (GEOBLOQUEIO)"
+# lista de teste no formato dos registros regionais: 127.0.0.20-23 = Brasil, 127.0.0.24-31 = Argentina
+GEOD="$TRAB/geo-fonte"; mkdir -p "$GEOD"
+printf 'lacnic|BR|ipv4|127.0.0.20|4|20200101|allocated|1\nlacnic|AR|ipv4|127.0.0.24|8|20200101|allocated|1\n' > "$GEOD/lacnic"
+export GEO_FONTE="$GEOD"
+env_set GEOBLOQUEIO 1; env_set GEO_PAISES BR; instala; confere "reinstalar com bloqueio por país" 0 $?
+for _ in $(seq 90); do grep -q '^127\.0\.0\.20/30 1;' "$LC/paises-permitidos.conf" 2>/dev/null && break; sleep 1; done
+confere "lista dos países permitidos gerada (1ª carga)" sim "$(grep -q '^127\.0\.0\.20/30 1;' "$LC/paises-permitidos.conf" && echo sim || echo nao)"
+[ -f "$LC/paises.db" ] || anota error "geo-paises" "$(journalctl -u acesso-restrito-geo --no-pager 2>&1 | tail -8)"
+confere "tabela de países para o painel" sim "$(grep -q ' AR$' "$LC/paises.db" 2>/dev/null && echo sim || echo nao)"
+confere "atualização diária agendada" sim "$(systemctl is-enabled acesso-restrito-geo.timer 2>/dev/null | grep -q enabled && echo sim || echo nao)"
+c="$(cod 127.0.0.21 /)"; confere "país permitido (BR) acessa" 200 "$c"
+c="$(cod 127.0.0.25 /)"; confere "outro país: bloqueado, página genérica" "404 sim" "$c $(generica)"
+c="$(cod 127.0.0.1 /)"; confere "rede interna passa" 200 "$c"
+acesso-restrito liberar 127.0.0.25 PARCEIRO "exceção de fora do país" >/dev/null 2>&1; sleep 2
+c="$(cod 127.0.0.25 /)"; confere "exceção (zona) passa mesmo de outro país" 200 "$c"
+acesso-restrito remover 127.0.0.25 >/dev/null 2>&1
+c="$(curl -s -m 10 -o /dev/null -w '%{http_code}' --interface 127.0.0.25 --resolve "$DOM:80:127.0.0.1" "http://$DOM/.well-known/acme-challenge/teste" 2>/dev/null || true)"
+confere "porta 80 (Let's Encrypt) não é bloqueada por país" 404 "$c"
+confere "registro de acesso marca o país (pais=0)" sim "$(grep -q '^127\.0\.0\.25 .*pais=0 ' /var/log/nginx/acesso-restrito-access.log && echo sim || echo nao)"
+env_set GEOBLOQUEIO 0; instala; confere "desligar o bloqueio por país" 0 $?
+c="$(cod 127.0.0.25 /)"; confere "desligado: outro país acessa" 200 "$c"
+unset GEO_FONTE
+
 secao "10. Reversão (backup e rollback)"
 antes="$(hash_nginx)"
 (cd "$TRAB/repo" && ./gerar.sh "$TRAB/.env" >/dev/null 2>&1)

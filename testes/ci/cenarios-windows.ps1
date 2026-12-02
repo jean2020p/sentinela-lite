@@ -487,6 +487,28 @@ Confere 'tarefa de reversao removida' '0' (@(Get-ScheduledTask -TaskName "Sentin
 Remove-Item "$N\proxy\painel.env" -Force -ErrorAction SilentlyContinue
 $r = Invoke-Reaplicar; Confere 'sem o painel.env: volta so ao .env' 'True' ($r -in 0, 2)
 
+Secao '9e. Bloqueio por pais (GEOBLOQUEIO)'
+# lista de teste no formato dos registros regionais: 127.0.0.20-23 = Brasil, 127.0.0.24-31 = Argentina
+$geoD = Join-Path $Trab 'geo-fonte'; New-Item -ItemType Directory -Force $geoD | Out-Null
+[IO.File]::WriteAllText((Join-Path $geoD 'lacnic'), "lacnic|BR|ipv4|127.0.0.20|4|20200101|allocated|1`nlacnic|AR|ipv4|127.0.0.24|8|20200101|allocated|1`n", $utf8)
+$env:GEO_FONTE = $geoD
+Set-EnvVal 'GEOBLOQUEIO' '1'; Set-EnvVal 'GEO_PAISES' 'BR'; $r = Invoke-Reaplicar; Confere 'reaplicar com bloqueio por pais' 'True' ($r -in 0, 2)
+$permGeo = "$L\paises-permitidos.conf"
+for ($i = 0; $i -lt 120 -and -not (Select-String -Path $permGeo -Pattern '^127\.0\.0\.20/30 1;' -Quiet -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+Confere 'lista dos paises permitidos gerada (1a carga)' 'True' ([bool](Select-String -Path $permGeo -Pattern '^127\.0\.0\.20/30 1;' -Quiet -ErrorAction SilentlyContinue))
+Confere 'tabela de paises para o painel' 'True' ([bool](Select-String -Path "$L\paises.db" -Pattern ' AR$' -Quiet -ErrorAction SilentlyContinue))
+Confere 'atualizacao diaria agendada' 'True' ([bool](Get-ScheduledTask -TaskName 'nginx-acesso-restrito-geo' -ErrorAction SilentlyContinue))
+Start-Sleep 3
+Confere 'pais permitido (BR) acessa' '200' (Get-Cod '127.0.0.21' '/')
+Confere 'outro pais: bloqueado, pagina generica' '404 sim' "$(Get-Cod '127.0.0.25' '/') $(Test-Generica)"
+Confere 'rede interna passa' '200' (Get-Cod '127.0.0.1' '/')
+Invoke-Ferramenta @('liberar', '127.0.0.25', 'PARCEIRO', 'excecao de fora do pais') | Out-Null; Start-Sleep 2
+Confere 'excecao (zona) passa mesmo de outro pais' '200' (Get-Cod '127.0.0.25' '/')
+Invoke-Ferramenta @('remover', '127.0.0.25') | Out-Null
+Set-EnvVal 'GEOBLOQUEIO' '0'; $r = Invoke-Reaplicar; Confere 'desligar o bloqueio por pais' 'True' ($r -in 0, 2)
+Confere 'desligado: outro pais acessa' '200' (Get-Cod '127.0.0.25' '/')
+Remove-Item Env:\GEO_FONTE
+
 Secao '10. Assinatura do nginx sem gpg'
 if ($CacheNginx -and (Test-Path "$CacheNginx.asc")) {
     . "$N\assinatura-pgp.ps1"

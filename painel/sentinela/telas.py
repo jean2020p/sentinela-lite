@@ -6,7 +6,7 @@ import re
 import time
 import urllib.parse
 
-from . import auditoria, executor, servidor
+from . import auditoria, executor, origem, servidor
 from .paginas import (POR_PAGINA, abas, campo, cartao, copiavel, e, escolha, form, icone, layout, numero, oculto, pagina_de,
                       paginacao, selo, tabela, url)
 
@@ -204,10 +204,76 @@ def visao_geral(h):
                       acoes='<a class="botao discreto" href="/registros">Ver todos</a>')
              + '</div><div>'
              + cartao("Consulta rápida", consulta, descricao="Bloqueado? Em qual zona? Acessa quais sistemas?")
+             + _cartao_origem(h)
              + cartao("Acessos ao painel", tent,
                       acoes='<a class="botao discreto" href="/auditoria">Auditoria</a>')
              + '</div></div>')
     _pagina(h, "Visão geral", corpo, "/", subtitulo="Situação da proxy, dos agentes e dos bloqueios")
+
+
+def _cartao_origem(h):
+    """Visão geral: os países com mais acessos nas últimas 24 h."""
+    res = origem.resumo(h.painel.cfg.log_acesso, h.painel.paises, 24)
+    if not res["total"]:
+        return ""
+    lis = "".join(f'<li><span>{e(p["nome"])} <span class="sub">{e(p["cc"])}</span></span>'
+                  f'<progress value="{p["acessos"]}" max="{res["paises"][0]["acessos"]}"></progress>'
+                  f'<strong>{p["acessos"]}</strong></li>' for p in res["paises"][:6])
+    return cartao("De onde vêm os acessos (24 h)", f'<ul class="lista-barras">{lis}</ul>',
+                  acoes='<a class="botao discreto" href="/origem">Ver tudo</a>')
+
+
+# ======================================================================== origem dos acessos
+PERIODOS = {"24h": (24, "24 horas"), "7d": (24 * 7, "7 dias"), "30d": (24 * 30, "30 dias")}
+
+
+def origem_get(h):
+    s = _srv(h)
+    q = _q(h)
+    per = q.get("periodo", "24h") if q.get("periodo") in PERIODOS else "24h"
+    horas, rot = PERIODOS[per]
+    res = origem.resumo(h.painel.cfg.log_acesso, h.painel.paises, horas)
+    ab = abas([(k, v[1], url("/origem", periodo=k if k != "24h" else "")) for k, v in PERIODOS.items()], per)
+    aviso = ""
+    if not h.painel.paises.disponivel():
+        aviso = (f'<div class="msg msg-aviso">{icone("alerta")}<p>A tabela de países ainda não foi baixada: ela roda sozinha '
+                 f'todo dia (listas oficiais dos registros regionais). Até lá, o país aparece como "Desconhecido".</p></div>')
+    geo = sum(p["geo"] for p in res["paises"])
+    nums = ('<div class="numeros">'
+            + numero(res["total"], "Acessos", rot, "", "", "registro")
+            + numero(len([p for p in res["paises"] if p["cc"] not in ("--", "LO")]), "Países", "de origem", "", "", "rede")
+            + numero(len(res["ips"]), "IPs diferentes", "", "", "", "busca")
+            + numero(geo, "Barrados por país", "bloqueio por país", "t-perigo" if geo else "", "/config/recursos", "bloqueio")
+            + "</div>")
+    maior = res["paises"][0]["acessos"] if res["paises"] else 1
+    lp = [f'<tr><td><strong>{e(p["nome"])}</strong><span class="sub">{e(p["cc"])}</span></td>'
+          f'<td><div class="barra-num"><progress value="{p["acessos"]}" max="{maior}"></progress><span>{p["acessos"]}</span></div></td>'
+          f'<td>{p["ips"]}</td><td>{selo(str(p["geo"]), "perigo") if p["geo"] else "0"}</td>'
+          f'<td>{selo(str(p["lista"]), "aviso") if p["lista"] else "0"}</td></tr>' for p in res["paises"][:40]]
+    bloq = [b["ip"] for b in s.bloqueios(cliente="")]
+    li = []
+    for i in res["ips"][:30]:
+        if i["interna"]:
+            st = selo("rede interna", "ok")
+        elif i["zona"]:
+            st = selo("exceção", "info")
+        elif any(servidor.contem(r, i["ip"]) for r in bloq):
+            st = selo("bloqueado", "neutro")
+        else:
+            st = (f'<a class="botao perigo-leve" href="{e(url("/bloqueios", ip=i["ip"], motivo="muitos acessos de " + origem.nome_pais(i["cc"])))}">'
+                  f'Bloquear</a>')
+        li.append(f'<tr><td class="mono">{e(i["ip"])}</td><td>{e(origem.nome_pais(i["cc"]))}<span class="sub">{e(i["cc"])}</span></td>'
+                  f'<td>{i["acessos"]}{"<span class=sub>" + str(i["negados"]) + " negado(s)</span>" if i["negados"] else ""}</td>'
+                  f'<td class="mono">{e(i["host"])}</td>'
+                  f'<td class="data">{e(time.strftime("%d/%m %H:%M", time.localtime(i["ultimo"])))}</td><td class="acoes">{st}</td></tr>')
+    lh = [f'<tr><td class="mono">{e(x["host"])}</td><td>{x["acessos"]}</td><td>{x["negados"]}</td></tr>' for x in res["hosts"][:15]]
+    corpo = (aviso + ab + nums
+             + cartao("Países", tabela(["País", "Acessos", "IPs", "Barrados por país", "Bloqueados pela lista"], lp,
+                                       "Nenhum acesso no período."),
+                      descricao="O país vem da tabela local (listas oficiais), sem mandar o IP para fora.")
+             + cartao("IPs com mais acessos", tabela(["IP", "País", "Acessos", "Host mais acessado", "Último", ""], li, "Nenhum acesso."))
+             + cartao("Hosts mais acessados", tabela(["Host", "Acessos", "Negados"], lh, "Nenhum acesso.")))
+    _pagina(h, "Origem dos acessos", _nao_instalado(h) + corpo, "/origem", subtitulo="De onde vêm os acessos e quem mais acessa")
 
 
 # ======================================================================== consultar
@@ -231,6 +297,9 @@ def consultar(h):
                        selo("Não bloqueado" + (" na lista geral" if r["bloqueio_clientes"] else ""), "ok"))
             for c, b in sorted(r["bloqueio_clientes"].items()):
                 sel.append(selo(f'Bloqueado no cliente {c} ({b["ip"]})', "perigo"))
+            cc = h.painel.paises.pais(r["ip"])
+            if cc not in ("--", "LO"):
+                sel.append(selo(f"{origem.nome_pais(cc)} ({cc})", "neutro"))
             zc, zx = servidor.cliente_de(r["zona"])
             sel.append(selo(f'Zona {zx}' + (f' (cliente {zc})' if zc else ""), "info") if r["zona"] else selo("Sem zona", "neutro"))
             if r["interna"]:
@@ -257,6 +326,10 @@ def consultar(h):
                       f'<td>{selo("Permitido", "ok") if a["ok"] else selo("Negado", "perigo")}</td><td>{e(a["por"])}</td></tr>'
                       for a in r["acessos"]]
             det = ""
+            info = origem.ipinfo(r["ip"], h.painel.cfg.ipinfo_token)
+            if info:
+                lugar = ", ".join(x for x in (info["cidade"], info["regiao"], info["pais"]) if x)
+                det += f'<p class="miudo">{e(lugar)}{" · " + e(info["provedor"]) if info["provedor"] else ""} <span class="sub">(ipinfo.io)</span></p>'
             if r["bloqueio"]:
                 bl = r["bloqueio"]
                 det = (f'<p class="miudo">Bloqueado em {e(bl["quando"] or "-")} por {e(bl["quem"] or "-")}: '
@@ -680,6 +753,7 @@ ROTAS = {
     ("GET", "/registros"): (registros, "ok"),
     ("GET", "/sistemas"): (sistemas, "ok"),
     ("GET", "/clientes"): (clientes, "ok"),
+    ("GET", "/origem"): (origem_get, "ok"),
     ("GET", "/diagnostico"): (lambda h: diagnostico(h), "ok"),
     ("POST", "/diagnostico"): (diagnostico_post, "ok"),
 }

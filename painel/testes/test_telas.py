@@ -206,6 +206,8 @@ class Telas(unittest.TestCase):
                                 ("/registros?aba=eventos&cat=ALERTA", "NOTEBOOK-JOAO"), ("/sistemas", "Todas as zonas"),
                                 ("/diagnostico", "demonstração"), ("/auditoria", "Auditoria"), ("/conta", "Minha conta"),
                                 ("/clientes", "Prefeitura Municipal de Itabuna"), ("/sistemas", "9443"),
+                                ("/origem", "Rússia"), ("/origem?periodo=7d", "Barrados por país"),
+                                ("/consultar?ip=45.155.205.9", "Rússia (RU)"),
                                 ("/excecoes", "Vale para"), ("/agentes", "selo-info\">ITABUNA")]:
             self.assertIn(trecho, self.get(caminho), caminho)
         self.assertIn("Modo de demonstração", self.get("/"))

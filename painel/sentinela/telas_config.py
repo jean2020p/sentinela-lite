@@ -315,7 +315,8 @@ SECOES = {
     "recursos": ("Recursos", ["HTTP2", "TLS_SESSION_TICKETS", "TLS_EARLY_DATA", "OCULTAR_ERROS_DO_SISTEMA",
                               "LIMITE_REQ_POR_SEGUNDO", "LIMITE_REQ_RAJADA", "LIMITE_CONEXOES_POR_IP", "TEMPO_LIMITE_CLIENTE",
                               "OUVINTE", "AGENTE_EXPIRA", "AUTOBLOQUEIO", "AUTOBLOQUEIO_LIMITE", "AUTOBLOQUEIO_HORAS",
-                              "FIREWALL_RESTRITO", "IPS_GESTAO", "PORTAS_PUBLICAS", "FIREWALL_PROXY_RESTRITA", "PORTA_AGENTES"]),
+                              "FIREWALL_RESTRITO", "IPS_GESTAO", "PORTAS_PUBLICAS", "FIREWALL_PROXY_RESTRITA", "PORTA_AGENTES",
+                              "GEOBLOQUEIO", "GEO_PAISES"]),
     "pagina": ("Página de bloqueio", ["TITULO", "SUBTITULO", "ORG_NOME", "ORG_SETOR", "RESPONSAVEL"]),
 }
 def _val(cfg, k):
@@ -359,6 +360,13 @@ def geral(h, sec, erro="", valores=None):
                          + _num(cfg, "LIMITE_CONEXOES_POR_IP", "Conexões por IP", "Muitos usuários atrás do mesmo IP (UBS)? Aumente.", 0, 99999)
                          + _num(cfg, "TEMPO_LIMITE_CLIENTE", "Tempo limite (s)", "Corta conexões lentas. 0 = padrão do nginx.", 0, 99999)
                          + "</div>", "Valem para quem vem de fora da rede interna.")
+                 + secao("Bloqueio por país", interruptor("GEOBLOQUEIO", "Só os países permitidos chegam aos sistemas", lig("GEOBLOQUEIO"),
+                                                          "Bloqueia desde o primeiro acesso, pelas listas oficiais de faixas de IP por país "
+                                                          "(atualizadas todo dia). Rede interna, exceções, zonas e agentes passam sempre.")
+                         + '<div class="linha-form">'
+                         + cmp("GEO_PAISES", "Países permitidos", _val(cfg, "GEO_PAISES"), extra='maxlength=200 placeholder="BR"',
+                               ajuda="Códigos de 2 letras separados por vírgula (ex.: BR ou BR, PT, AR).")
+                         + "</div>", "Veja de onde vêm os acessos em Monitoramento → Origem dos acessos.")
                  + secao("Agentes das UBS", interruptor("OUVINTE", "Agentes das UBS ligados", lig("OUVINTE"),
                                                          "Unidades com IP dinâmico mantêm o IP liberado pelo agente instalado nelas.")
                          + '<div class="linha-form">'

@@ -1,6 +1,9 @@
-# Acesso a "{{NOME}}": LIVRE ({{P}}_ZONAS vazio); só os IPs bloqueados ficam de fora.
+# Acesso a "{{NOME}}": LIVRE ({{P}}_ZONAS vazio); ficam de fora os IPs bloqueados e, com o
+# bloqueio por país ligado (GEOBLOQUEIO=1), quem está fora dos países permitidos (a rede
+# interna e as zonas/exceções passam sempre).
 # ar-zonas: livre
-map {{BLOQ}} $ar_negar_{{SISTEMA}} {
+map "{{BLOQ}}|{{INTERNA}}|$ar_zona|$ar_pais_ok" $ar_negar_{{SISTEMA}} {
     default 0;
-    1       1;   # IP bloqueado
+    "~^1\|"          1;   # IP bloqueado
+    "~^0\|0\|\|0$"    1;   # fora dos países permitidos, sem rede interna nem zona
 }

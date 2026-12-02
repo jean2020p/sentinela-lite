@@ -297,6 +297,34 @@ else
   echo "Atualização automática desativada (ATUALIZACAO_AUTOMATICA=0): atualize o nginx manualmente."
 fi
 
+# ---- Faixas de IP por país (bloqueio por país e origem dos acessos no painel) -----------
+# Listas oficiais dos registros regionais, atualizadas todo dia (geo-paises.py). A primeira
+# carga roda em segundo plano (não atrasa a instalação); até lá ninguém é bloqueado por país.
+cat > /etc/systemd/system/acesso-restrito-geo.service <<EOF
+[Unit]
+Description=Faixas de IP por país (nginx-acesso-restrito-ip)
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 $CONF_DIR/geo-paises.py --listas $CONF_DIR/listas --paises ${GEO_PAISES:-BR}${GEO_FONTE:+ --fonte $GEO_FONTE}
+EOF
+cat > /etc/systemd/system/acesso-restrito-geo.timer <<EOF
+[Unit]
+Description=Atualização diária das faixas de IP por país (nginx-acesso-restrito-ip)
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=2h
+Persistent=true
+[Install]
+WantedBy=timers.target
+EOF
+systemctl daemon-reload; systemctl enable --now acesso-restrito-geo.timer >/dev/null 2>&1 || true
+geo_atual="$(sed -n 's/^# Países permitidos: \([A-Z, ]*\) (.*/\1/p' "$CONF_DIR/listas/paises-permitidos.conf" 2>/dev/null | tr -d ' ')"
+if [ ! -s "$CONF_DIR/listas/paises.db" ] || [ "$geo_atual" != "${GEO_PAISES:-BR}" ]; then
+  systemctl start --no-block acesso-restrito-geo.service >/dev/null 2>&1 || true
+fi
+[ "${GEOBLOQUEIO:-0}" = 1 ] && echo "Bloqueio por país LIGADO: só ${GEO_PAISES:-BR} chega aos sistemas (rede interna, zonas e agentes sempre passam)."
+
 # ---- Ouvinte dos agentes das UBS (OUVINTE=1) --------------------------------
 OUV=/etc/systemd/system/acesso-restrito-ouvinte.service
 if [ "${OUVINTE:-0}" = 1 ]; then

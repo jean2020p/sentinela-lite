@@ -266,6 +266,18 @@ td.texto { min-width: 200px; }
 .abas::-webkit-scrollbar { display: none; }
 .titulo-cel { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .linha-sub { margin-top: 4px; font-size: 13px; }
+/* ---- paginação ---- */
+.paginacao { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 16px;
+  padding-top: 14px; border-top: 1px solid var(--borda); }
+.pag-nav { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pag-nums { display: flex; align-items: center; gap: 4px; }
+.pag-num { display: inline-grid; place-items: center; min-width: 34px; height: 34px; padding: 0 8px; border-radius: var(--raio-p);
+  color: var(--texto-2); text-decoration: none; font-weight: 600; font-size: 13.5px; border: 1px solid transparent; }
+a.pag-num:hover { background: var(--neutro-suave); color: var(--texto); }
+.pag-num.atual { background: var(--primaria); color: var(--primaria-texto); }
+.pag-reticencias { color: var(--suave); padding: 0 2px; }
+.paginacao .botao { height: 34px; }
+.botao.desligado { opacity: .45; pointer-events: none; }
 hr { border: 0; border-top: 1px solid var(--borda); margin: 18px 0; }
 
 /* ---- tabelas que se adaptam: sem espaço para as colunas, cada linha vira um cartão com os

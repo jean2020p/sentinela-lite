@@ -356,7 +356,9 @@ def auditoria_get(h):
     if acao:
         sql += " WHERE acao = ?"
         args.append(acao)
-    rs = h.painel.banco.todos(sql + " ORDER BY id DESC LIMIT 300", *args)
+    total = h.painel.banco.um(sql.replace("SELECT *", "SELECT COUNT(*) n", 1), *args)["n"]
+    pag, _ = paginas.pagina_de(q, total)
+    rs = h.painel.banco.todos(sql + f" ORDER BY id DESC LIMIT {paginas.POR_PAGINA} OFFSET {(pag - 1) * paginas.POR_PAGINA}", *args)
     acoes = [r["acao"] for r in h.painel.banco.todos("SELECT DISTINCT acao FROM auditoria ORDER BY acao")]
     linhas = [f"<tr><td class='data'>{paginas.data(r['quando'])}</td><td>{e(r['usuario'] or '-')}</td><td class='mono'>{e(r['ip'])}</td>"
               f"<td>{e(r['acao'])}</td><td>{e(r['alvo'] or '-')}</td>"
@@ -368,7 +370,8 @@ def auditoria_get(h):
               + '<button type="submit" class="secundario">Filtrar</button></form>')
     corpo = (f'<div class="msg {"msg-ok" if ok else "msg-erro"}">{paginas.icone("ok" if ok else "alerta")}<p>{e(msg)}</p></div>'
              + paginas.cartao("Registros do painel", filtro + paginas.tabela(
-                 ["Quando", "Quem", "IP", "Ação", "Alvo", "Resultado", "Detalhes"], linhas, "Nenhum registro."),
+                 ["Quando", "Quem", "IP", "Ação", "Alvo", "Resultado", "Detalhes"], linhas, "Nenhum registro.")
+                 + paginas.paginacao("/auditoria", pag, total, acao=acao),
                  descricao="Tudo o que foi feito pelo painel: entradas, bloqueios, exceções, agentes. Só inserção, encadeado por hash."))
     h.html(paginas.layout("Auditoria", corpo, _usuario(h), h.sessao["csrf"], ativo="/auditoria",
                           subtitulo="Quem fez o quê no painel, e quando", volta=h.path))

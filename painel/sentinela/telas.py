@@ -7,7 +7,8 @@ import time
 import urllib.parse
 
 from . import auditoria, executor, servidor
-from .paginas import (abas, campo, cartao, copiavel, e, escolha, form, icone, layout, numero, oculto, selo, tabela, url)
+from .paginas import (POR_PAGINA, abas, campo, cartao, copiavel, e, escolha, form, icone, layout, numero, oculto, pagina_de,
+                      paginacao, selo, tabela, url)
 
 SIT_TIPO = {"Conectado": "ok", "Atrasado": "aviso", "Sem sinal": "neutro", "Nunca conectou": "info", "Problema": "perigo"}
 CAT_TIPO = {"AUTENTICADO": "ok", "TESTE": "info", "DESCONHECIDO": "perigo", "FALHA": "perigo", "REPETIDO": "perigo",
@@ -524,7 +525,9 @@ def registros(h):
         cat = q.get("cat", "") if q.get("cat", "") in servidor.CATEGORIAS else ""
         ip = re.sub(r"[^0-9A-Fa-f:.]", "", q.get("ip", ""))[:45]
         un = re.sub(r"[^A-Z0-9_]", "", q.get("unidade", "").upper())[:31]
-        evs = s.eventos(400, cat, ip, un)
+        todos_ev = s.eventos(5000, cat, ip, un)
+        pag, _ = pagina_de(q, len(todos_ev))
+        evs = todos_ev[(pag - 1) * POR_PAGINA:pag * POR_PAGINA]
         filtro = ('<form method="get" action="/registros" class="filtro">' + oculto("aba", "eventos")
                   + escolha("cat", "Categoria", [("", "todas")] + [(c, c) for c in servidor.CATEGORIAS], cat)
                   + campo("ip", "IP contém", valor=ip) + campo("unidade", "Unidade", valor=un)
@@ -543,18 +546,21 @@ def registros(h):
                           f'<td>{e(v["unidade"] or "-")}</td><td class="det">{e(v["det"])}{rep}</td>'
                           f'<td class="acoes">{acao}</td></tr>')
         corpo = cartao("", ab + filtro + tabela(["Quando", "Categoria", "IP", "Unidade", "Detalhe", ""], linhas,
-                                                "Nenhum evento com esses filtros."),
-                       descricao="")
+                                                "Nenhum evento com esses filtros.")
+                       + paginacao("/registros", pag, len(todos_ev), aba="eventos", cat=cat, ip=ip, unidade=un))
         corpo += cartao("", '<p class="miudo">DESCONHECIDO, FALHA e REPETIDO são típicos de robô e contam para o bloqueio '
                             'automático. ALERTA, IP_DIVERGENTE e FORA_DA_JANELA vêm de um agente de verdade com problema '
                             '(token em outra máquina, relógio errado) e não bloqueiam sozinhos.</p>')
     else:
-        alts = s.alteracoes(400)
+        todas_alt = s.alteracoes(5000)
+        pag, _ = pagina_de(q, len(todas_alt))
+        alts = todas_alt[(pag - 1) * POR_PAGINA:pag * POR_PAGINA]
         linhas = [f'<tr><td class="data">{e(a["quando"])}</td><td>{_quem_selo(a["quem"])}</td>'
                   f'<td>{e(ACAO_ROTULO.get(a["acao"], a["acao"]))}</td><td class="mono">{e(a["ip"])}</td>'
                   f'<td class="det">{e(a["motivo"])}</td></tr>' for a in alts]
         corpo = cartao("", ab + tabela(["Quando", "Quem", "O quê", "IP / unidade", "Detalhe"], linhas,
-                                       "Nenhuma alteração registrada."))
+                                       "Nenhuma alteração registrada.")
+                       + paginacao("/registros", pag, len(todas_alt)))
     _pagina(h, "Registros", _nao_instalado(h) + corpo, "/registros", subtitulo="Tudo o que mudou nas listas e tudo o que os agentes enviaram")
 
 

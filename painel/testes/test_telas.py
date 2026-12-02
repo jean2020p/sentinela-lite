@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from sentinela import contas, executor, paginas, servidor, web  # noqa: E402
+from sentinela import auditoria, contas, executor, paginas, servidor, web  # noqa: E402
 from test_web import SENHA, Cliente  # noqa: E402
 
 
@@ -252,6 +252,24 @@ class Telas(unittest.TestCase):
             self.assertEqual(self.cl.req("POST", caminho, {"csrf": "0" * 64, "ip": "1.2.3.4"}).status, 403, caminho)
         anon = Cliente(self.porta)
         self.assertEqual(anon.req("GET", "/bloqueios").headers["Location"], "/login")
+
+    def test_paginacao_auditoria(self):
+        b = web.Handler.painel.banco
+        for i in range(120):
+            auditoria.registrar(b, "teste-pag", "ok", usuario="t", ip="127.0.0.1", alvo=f"item-{i}")
+        t = self.get("/auditoria?acao=teste-pag")
+        self.assertIn("1–50 de 120", t)
+        self.assertIn("item-119", t)                                   # mais novo primeiro
+        self.assertNotIn("item-69<", t)
+        self.assertIn('href="/auditoria?pagina=2&amp;acao=teste-pag"', t)   # o filtro segue na página seguinte
+        t = self.get("/auditoria?acao=teste-pag&pagina=3")
+        self.assertIn("101–120 de 120", t)
+        self.assertIn("item-0<", t)
+        self.assertIn("101–120 de 120", self.get("/auditoria?acao=teste-pag&pagina=99"))   # além do fim: última
+        self.assertIn("1–50 de 120", self.get("/auditoria?acao=teste-pag&pagina=abc"))
+        self.assertEqual(paginas.paginacao("/x", 1, 10), '<div class="paginacao"><span class="miudo">10 registro(s)</span></div>')
+        nav = paginas.paginacao("/x", 6, 1000)
+        self.assertEqual(nav.count("…"), 2)                             # 1 … 4 5 6 7 8 … 20
 
     def test_tema(self):
         anon = Cliente(self.porta)

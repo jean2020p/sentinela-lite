@@ -92,6 +92,42 @@ def _rotular(linha, rotulos):
     return re.sub(r"<td(?=[\s>])", um, linha)
 
 
+POR_PAGINA = 50
+
+
+def pagina_de(q, total, por_pagina=POR_PAGINA):
+    """Número da página pedida (?pagina=N), dentro do limite."""
+    ultima = max(1, -(-total // por_pagina))
+    try:
+        n = int(q.get("pagina", "1"))
+    except ValueError:
+        n = 1
+    return min(max(1, n), ultima), ultima
+
+
+def paginacao(caminho, pagina, total, por_pagina=POR_PAGINA, **filtros):
+    """Rodapé: "51-100 de 340" e Anterior / 1 … 4 5 6 … 9 / Próxima (mantém os filtros)."""
+    ultima = max(1, -(-total // por_pagina))
+    if total <= por_pagina:
+        return f'<div class="paginacao"><span class="miudo">{total} registro(s)</span></div>' if total else ""
+    ini, fim = (pagina - 1) * por_pagina + 1, min(pagina * por_pagina, total)
+    ir = lambda n: url(caminho, pagina=n if n > 1 else "", **filtros)   # noqa: E731
+    nums = sorted({1, ultima} | {n for n in range(pagina - 2, pagina + 3) if 1 <= n <= ultima})
+    itens, ant = [], 0
+    for n in nums:
+        if n - ant > 1:
+            itens.append('<span class="pag-reticencias">…</span>')
+        itens.append(f'<span class="pag-num atual" aria-current="page">{n}</span>' if n == pagina
+                     else f'<a class="pag-num" href="{e(ir(n))}">{n}</a>')
+        ant = n
+    anterior = (f'<a class="botao discreto" href="{e(ir(pagina - 1))}">‹ Anterior</a>' if pagina > 1
+                else '<span class="botao discreto desligado">‹ Anterior</span>')
+    proxima = (f'<a class="botao discreto" href="{e(ir(pagina + 1))}">Próxima ›</a>' if pagina < ultima
+               else '<span class="botao discreto desligado">Próxima ›</span>')
+    return (f'<nav class="paginacao" aria-label="Páginas"><span class="miudo">{ini}–{fim} de {total}</span>'
+            f'<div class="pag-nav">{anterior}<div class="pag-nums">{"".join(itens)}</div>{proxima}</div></nav>')
+
+
 def numero(valor, rotulo, detalhe="", tipo="", href="", ic="inicio"):
     inner = (f'<span class="num-ic">{icone(ic)}</span><div><span class="num-rot">{e(rotulo)}</span>'
              f'<strong class="num-val">{e(valor)}</strong><span class="num-det">{detalhe}</span></div>')

@@ -89,7 +89,14 @@ function Add-Suspeito([string]$cat, [string]$ip) {
 function Update-Ferramenta {   # confere os bloqueios automaticos em andamento
     foreach ($x in @($autoProcs)) {
         if (-not $x.p.HasExited) { continue }
-        $autoProcs.Remove($x); $cod = $x.p.ExitCode
+        $autoProcs.Remove($x)
+        # o PowerShell 5.1 as vezes devolve ExitCode vazio no processo do Start-Process:
+        # WaitForExit() acerta; se ainda vier vazio, confere na propria lista
+        try { $x.p.WaitForExit() } catch { }
+        $cod = $x.p.ExitCode
+        if ($null -eq $cod -and $x.info.tipo -eq 'bloquear') {
+            $cod = $(if ((Test-Path $BLQ) -and ([IO.File]::ReadAllText($BLQ, $utf8) -match ('(?m)^' + [regex]::Escape($x.info.ip) + '\s.*automatico'))) { 0 } else { 1 })
+        }
         $txt = ((Get-Content $x.out -Raw -ErrorAction SilentlyContinue) + ' ' + (Get-Content $x.err -Raw -ErrorAction SilentlyContinue)) -replace 'ERRO:', ''
         $txt = ($txt -split '\s+' | Where-Object { $_ }) -join ' '; if ($txt.Length -gt 200) { $txt = $txt.Substring(0, 200) }
         Remove-Item $x.out, $x.err -Force -ErrorAction SilentlyContinue

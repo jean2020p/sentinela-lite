@@ -201,6 +201,9 @@ acesso-restrito remover $FORA >/dev/null 2>&1; sleep 2
 secao "8. Agentes das UBS (ouvinte)"
 # limite baixo de propósito: o limite de taxa do nginx (30/min) deixa passar poucos pedidos do robô
 env_set OUVINTE 1; env_set AUTOBLOQUEIO_LIMITE 8; instala; confere "reinstalar com o ouvinte" 0 $?
+# $FORA manda sinais errados DE PROPÓSITO (e fica sem zona quando a unidade é revogada):
+# na lista de falsos positivos, o bloqueio automático não o pega
+printf '%s   # CI: origem dos testes de sinal errado\n' "$FORA" >> /etc/nginx/acesso-restrito/listas/autobloqueio-ignorar.conf
 confere "serviço do ouvinte ativo" active "$(systemctl is-active acesso-restrito-ouvinte 2>/dev/null)"
 tok="$(acesso-restrito agente novo UBS_CI 2>&1 | grep -oE '\b[0-9a-f]{64}\b' | head -1)"
 confere "token criado (64 hex)" 64 "${#tok}"
@@ -258,10 +261,13 @@ sleep 2; c="$(curl -sk -m 5 -o /dev/null -w '%{http_code}' --interface 127.0.0.5
 confere "robô bloqueado não chega mais à rota dos agentes" 404 "$c"
 s="$(acesso-restrito bloqueios 2>&1)"
 confere "bloqueios: lista o automático com validade e como reverter" sim "$(grep -qE '^ +127\.0\.0\.5 .* automático +até ' <<<"$s" && grep -q 'falso-positivo' <<<"$s" && echo sim || echo nao)"
-confere "listar também mostra o bloqueio automático" sim "$(acesso-restrito listar 2>&1 | grep -qE '^ +127\.0\.0\.5 .* automático' && echo sim || echo nao)"
+s="$(acesso-restrito listar 2>&1)"   # numa variável: com pipefail, o grep -q fecharia a saída cedo
+confere "listar também mostra o bloqueio automático" sim "$(grep -qE '^ +127\.0\.0\.5 .* automático' <<<"$s" && echo sim || echo nao)"
 # o automático NUNCA confirma: IP de zona/agente fica de fora, mesmo com --confirmar
-s="$(acesso-restrito bloquear $FORA "robô?" --automatico --confirmar </dev/null 2>&1)"; r=$?
-confere "automático não bloqueia IP de zona/agente (nem com --confirmar)" "2 nao" "$r $(grep -q "^$FORA " $BL && echo sim || echo nao)"
+acesso-restrito liberar 127.0.0.7 UBS_AUTO "zona de teste" >/dev/null 2>&1
+s="$(acesso-restrito bloquear 127.0.0.7 "robô?" --automatico --confirmar </dev/null 2>&1)"; r=$?
+confere "automático não bloqueia IP de zona (nem com --confirmar)" "2 sim nao" "$r $(grep -q 'zona UBS_AUTO' <<<"$s" && echo sim || echo nao) $(grep -q '^127\.0\.0\.7 ' $BL && echo sim || echo nao)"
+acesso-restrito remover 127.0.0.7 >/dev/null 2>&1
 # falso positivo: desbloqueia e o automático não pega mais esse IP
 acesso-restrito desbloquear 127.0.0.5 --falso-positivo >/dev/null 2>&1; r=$?; sleep 2
 confere "desbloquear --falso-positivo" "0 nao" "$r $(grep -q '^127\.0\.0\.5 ' $BL && echo sim || echo nao)"

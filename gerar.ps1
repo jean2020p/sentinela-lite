@@ -6,13 +6,19 @@ $ErrorActionPreference = 'Stop'
 $T = Join-Path $PSScriptRoot 'templates'
 $Saida = Join-Path $PSScriptRoot 'saida'
 
-# ---- leitura: variavel de ambiente > .env > padrao ------------------------
+# ---- leitura: variavel de ambiente > painel.env > .env > padrao -----------
+# painel.env: a configuracao feita pelo painel administrativo (ao lado do .env). Vale por
+# cima do .env e continua valendo com o painel desligado (PAINEL=0).
 $arquivo = @{}
-if (Test-Path $EnvFile) {
-    foreach ($linha in Get-Content $EnvFile -Encoding UTF8) {
+$painelEnv = $env:AR_PAINEL_ENV
+if (-not $painelEnv) { $painelEnv = Join-Path (Split-Path -Parent ([IO.Path]::GetFullPath($EnvFile))) 'painel.env' }
+foreach ($arqEnv in @($EnvFile, $painelEnv)) {
+    if (-not (Test-Path $arqEnv)) { continue }
+    foreach ($linha in Get-Content $arqEnv -Encoding UTF8) {
         if ($linha -match '^\s*([A-Z_][A-Z0-9_]*)\s*=(.*)$') { $arquivo[$Matches[1]] = $Matches[2].Trim().Trim('"') }
     }
 }
+if (Test-Path $painelEnv) { Write-Host "Configuracao do painel: $painelEnv (vale por cima do .env)" }
 function Get-Valor([string]$nome, [string]$padrao = '') {
     $v = [Environment]::GetEnvironmentVariable($nome)
     if ([string]::IsNullOrEmpty($v)) { $v = $arquivo[$nome] }

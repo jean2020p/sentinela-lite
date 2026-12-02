@@ -26,6 +26,8 @@ function Invoke-Geradores([string]$nome, [string]$fixture) {
     $sh = Join-Path $Trab "$nome-sh"; $ps = Join-Path $Trab "$nome-ps"
     New-Copia $sh; New-Copia $ps
     New-Env $fixture (Join-Path $sh '.env'); New-Env $fixture (Join-Path $ps '.env')
+    $pnl = [IO.Path]::ChangeExtension($fixture, '.painel')   # configuracao feita pelo painel (vale por cima do .env)
+    if (Test-Path $pnl) { foreach ($d in $sh, $ps) { Copy-Item $pnl (Join-Path $d 'painel.env') } }
     Push-Location $sh; & $bash -c './gerar.sh .env' *> (Join-Path $sh 'log.txt'); $rsh = $LASTEXITCODE; Pop-Location
     Push-Location $ps; & powershell -NoProfile -ExecutionPolicy Bypass -File gerar.ps1 .env *> (Join-Path $ps 'log.txt'); $rps = $LASTEXITCODE; Pop-Location
     return @($rsh, $rps, $sh, $ps)

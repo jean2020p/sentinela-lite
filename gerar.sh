@@ -9,17 +9,30 @@ SAIDA="$DIR/saida"
 # versão do Sentinela Lite (o instalador grava, e reconhece atualização e downgrade)
 SENTINELA_VERSAO="$(head -1 "$DIR/VERSION" 2>/dev/null | tr -d '\r ' || true)"
 
-# ---- leitura: variável de ambiente > .env > padrão -----------------------
-if [ -f "$ENV_FILE" ]; then
-  declare -A _ARQ=()   # no .env, se a variável se repete, vale a última linha
+# ---- leitura: variável de ambiente > painel.env > .env > padrão ----------
+# painel.env: a configuração feita pelo painel administrativo (ao lado do .env; no Linux
+# instalado, /etc/sentinela-lite/painel.env). Vale por cima do .env e continua valendo
+# com o painel desligado (PAINEL=0).
+PAINEL_ENV="${AR_PAINEL_ENV:-}"
+if [ -z "$PAINEL_ENV" ]; then
+  if [ -f "$(dirname "$ENV_FILE")/painel.env" ]; then PAINEL_ENV="$(dirname "$ENV_FILE")/painel.env"
+  elif [ -f /etc/sentinela-lite/painel.env ]; then PAINEL_ENV=/etc/sentinela-lite/painel.env; fi
+fi
+declare -A _ARQ=()   # num arquivo, se a variável se repete, vale a última linha
+ler_env() {
+  [ -f "$1" ] || return 0
+  local linha
   while IFS= read -r linha || [ -n "$linha" ]; do
     linha="${linha%$'\r'}"
     if [[ "$linha" =~ ^[[:space:]]*([A-Z_][A-Z0-9_]*)[[:space:]]*=(.*)$ ]]; then
       _ARQ["${BASH_REMATCH[1]}"]="$(printf '%s' "${BASH_REMATCH[2]}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; s/^"*//; s/"*$//')"
     fi
-  done < "$ENV_FILE"
-  for k in "${!_ARQ[@]}"; do [ -n "${!k:-}" ] || export "$k=${_ARQ[$k]}"; done
-fi
+  done < "$1"
+}
+ler_env "$ENV_FILE"
+[ -z "$PAINEL_ENV" ] || ler_env "$PAINEL_ENV"
+for k in "${!_ARQ[@]}"; do [ -n "${!k:-}" ] || export "$k=${_ARQ[$k]}"; done
+[ -z "$PAINEL_ENV" ] || [ ! -f "$PAINEL_ENV" ] || echo "Configuração do painel: $PAINEL_ENV (vale por cima do .env)"
 val() { local n="$1" p="${2:-}"; local v="${!n:-}"; printf '%s' "${v:-$p}"; }
 
 falha() { echo "ERRO: $*" >&2; exit 1; }

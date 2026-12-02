@@ -152,6 +152,45 @@ function Show-Lista {
 $AGT = Join-Path $L 'agentes.conf'; $ESTA = Join-Path $L 'agentes-estado.json'; $VINC = Join-Path $L 'agentes-maquinas.json'
 $DINA = Join-Path $L 'zonas-dinamicas.conf'; $LOGA = Join-Path $L 'agentes.log'
 function Get-JsonHash([string]$arq) { $h = @{}; if (Test-Path $arq) { try { $o = [IO.File]::ReadAllText($arq, $utf8) | ConvertFrom-Json; foreach ($p in $o.PSObject.Properties) { $h[$p.Name] = $p.Value } } catch { } }; return $h }
+function Write-TextoAtomico([string]$caminho, [string]$conteudo) {
+    $dir = Split-Path $caminho -Parent
+    if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Force $dir | Out-Null }
+    $tmp = "$caminho.tmp.$PID.$([Guid]::NewGuid().ToString('N'))"
+    try {
+        [IO.File]::WriteAllText($tmp, $conteudo, $utf8)
+        if (Test-Path $caminho) { [IO.File]::Replace($tmp, $caminho, [NullString]::Value, $true) }
+        else { [IO.File]::Move($tmp, $caminho) }
+    } finally {
+        if (Test-Path $tmp) { Remove-Item $tmp -Force -ErrorAction SilentlyContinue }
+    }
+}
+function Invoke-ComTravaAgentes([scriptblock]$bloco) {
+    $norm = [IO.Path]::GetFullPath($L).TrimEnd('\').ToLowerInvariant()
+    $bytes = [Security.Cryptography.SHA256]::Create().ComputeHash($utf8.GetBytes($norm))
+    $hex = -join ($bytes | ForEach-Object { $_.ToString('x2') })
+    $nome = 'Global\nginx-acesso-restrito-agentes-' + $hex.Substring(0, 16)
+    $criado = $false
+    $sec = New-Object Security.AccessControl.MutexSecurity
+    foreach ($sid in 'S-1-5-18', 'S-1-5-32-544') {
+        $regra = New-Object Security.AccessControl.MutexAccessRule((New-Object Security.Principal.SecurityIdentifier($sid)), 'FullControl', 'Allow')
+        $sec.AddAccessRule($regra)
+    }
+    $mtx = $null
+    try {
+        $mtx = New-Object Threading.Mutex($false, $nome, [ref]$criado, $sec)
+    } catch [Management.Automation.MethodException] {
+        $mtx = New-Object Threading.Mutex($false, $nome)
+    }
+    $preso = $false
+    try {
+        try { $preso = $mtx.WaitOne(60000) } catch [Threading.AbandonedMutexException] { $preso = $true }
+        if (-not $preso) { throw "tempo esgotado aguardando trava dos agentes ($nome)" }
+        return (& $bloco)
+    } finally {
+        if ($preso) { try { $mtx.ReleaseMutex() } catch { } }
+        $mtx.Dispose()
+    }
+}
 function Get-Dominio { foreach ($f in Get-ChildItem (Join-Path $cfg 'sistemas\*.conf')) { $t = [IO.File]::ReadAllText($f.FullName, $utf8); if ($t -match 'server_name ([^_;][^;]*);') { return $Matches[1] } }; return 'seu-dominio' }
 function Invoke-Agente([string]$sub, [string]$un) {
     if (-not (Test-Path $AGT)) { Write-Host "Lista de agentes nao encontrada ($AGT). OUVINTE=1 esta ativo?"; return }
@@ -159,11 +198,21 @@ function Invoke-Agente([string]$sub, [string]$un) {
     switch ($sub) {
         'novo' {
             if ($un -cnotmatch '^[A-Z][A-Z0-9_]{1,30}$') { Write-Host "ERRO: nome de unidade invalido: '$un' (ex.: UBS_CENTRO)"; return }
-            if (Select-String -Path $AGT -Pattern "^\s*$un\s" -Quiet) { Write-Host "ERRO: a unidade $un ja tem token (revogue antes)"; return }
-            $b = New-Object byte[] 32; (New-Object Security.Cryptography.RNGCryptoServiceProvider).GetBytes($b); $tok = -join ($b | ForEach-Object { $_.ToString('x2') })
-            [IO.File]::AppendAllText($AGT, ('{0,-14} {1}   # criado em {2} por {3}' -f $un, $tok, (Get-Date -Format 'dd/MM/yyyy HH:mm'), $quem) + "`n", $utf8)
-            & icacls $AGT /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' | Out-Null   # token e segredo
-            Add-Content -Path $LOG -Encoding UTF8 -Value ("{0}`t{1}`tagente-novo`t{2}`t" -f (Get-Date -Format 'dd/MM/yyyy HH:mm:ss'), $quem, $un)
+            $resNovo = Invoke-ComTravaAgentes {
+                $linhas = @([IO.File]::ReadAllLines($AGT, $utf8))
+                if (@($linhas | Where-Object { $_ -match "^\s*$un\s" }).Count -gt 0) {
+                    return @{ erro = "ERRO: a unidade $un ja tem token (revogue antes)" }
+                }
+                $b = New-Object byte[] 32; (New-Object Security.Cryptography.RNGCryptoServiceProvider).GetBytes($b); $tok = -join ($b | ForEach-Object { $_.ToString('x2') })
+                $novaLinha = '{0,-14} {1}   # criado em {2} por {3}' -f $un, $tok, (Get-Date -Format 'dd/MM/yyyy HH:mm'), $quem
+                $novoTexto = ((@($linhas) + @($novaLinha)) -join "`n") + "`n"
+                Write-TextoAtomico $AGT $novoTexto
+                & icacls $AGT /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' | Out-Null   # token e segredo
+                Add-Content -Path $LOG -Encoding UTF8 -Value ("{0}`t{1}`tagente-novo`t{2}`t" -f (Get-Date -Format 'dd/MM/yyyy HH:mm:ss'), $quem, $un)
+                return @{ tok = $tok }
+            }
+            if ($resNovo.erro) { Write-Host $resNovo.erro; return }
+            $tok = $resNovo.tok
             $d = Get-Dominio
             # proxy fechada no firewall: o sinal vai pela porta dos agentes (a 443 esta fechada para a UBS ate o 1o sinal)
             $ea = Join-Path $Pasta 'proxy\.env'; $ev = @{}
@@ -186,19 +235,34 @@ function Invoke-Agente([string]$sub, [string]$un) {
             }
         }
         { $_ -in 'revogar', 'desvincular' } {
-            if (-not (Select-String -Path $AGT -Pattern "^\s*$un\s" -Quiet)) { Write-Host "ERRO: unidade $un nao cadastrada"; return }
-            $v = Get-JsonHash $VINC; $v.Remove($un); [IO.File]::WriteAllText($VINC, (ConvertTo-Json $v -Compress -Depth 3), $utf8)
-            if ($sub -eq 'desvincular') {
-                Add-Content -Path $LOGA -Encoding UTF8 -Value ("{0}`tDESVINCULADO`t{1}`tpor {2}" -f (Get-Date -Format 'dd/MM/yyyy HH:mm:ss'), $un, $quem)
-                Write-Host "OK: $un desvinculada; o proximo sinal valido vincula a maquina nova."; return
+            $resRev = Invoke-ComTravaAgentes {
+                $linhasAgt = @([IO.File]::ReadAllLines($AGT, $utf8))
+                if (@($linhasAgt | Where-Object { $_ -match "^\s*$un\s" }).Count -eq 0) {
+                    return @{ erro = "ERRO: unidade $un nao cadastrada" }
+                }
+                if ($sub -eq 'desvincular') {
+                    $v = Get-JsonHash $VINC; $v.Remove($un); Write-TextoAtomico $VINC (ConvertTo-Json $v -Compress -Depth 3)
+                    Add-Content -Path $LOGA -Encoding UTF8 -Value ("{0}`tDESVINCULADO`t{1}`tpor {2}" -f (Get-Date -Format 'dd/MM/yyyy HH:mm:ss'), $un, $quem)
+                    return @{ msg = "OK: $un desvinculada; o proximo sinal valido vincula a maquina nova." }
+                }
+                $novasAgt = @($linhasAgt | Where-Object { $_ -notmatch "^\s*$un\s" })
+                $txtAgt = $(if ($novasAgt.Count) { ($novasAgt -join "`n") + "`n" } else { '' })
+                Write-TextoAtomico $AGT $txtAgt
+                & icacls $AGT /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' | Out-Null
+                $v = Get-JsonHash $VINC; $v.Remove($un); Write-TextoAtomico $VINC (ConvertTo-Json $v -Compress -Depth 3)
+                $e = Get-JsonHash $ESTA; $e.Remove($un); Write-TextoAtomico $ESTA (ConvertTo-Json $e -Compress -Depth 3)
+                if (Test-Path $DINA) {
+                    $linhasDin = @([IO.File]::ReadAllLines($DINA, $utf8) | Where-Object { $_ -notmatch "\s$un;" })
+                    $txtDin = $(if ($linhasDin.Count) { ($linhasDin -join "`n") + "`n" } else { '' })
+                    Write-TextoAtomico $DINA $txtDin
+                }
+                Update-ArNginx $Pasta | Out-Null
+                $rc = Join-Path $Pasta 'redes-confiaveis.ps1'; if (Test-Path $rc) { & powershell -NoProfile -ExecutionPolicy Bypass -File $rc aplicar -Automatico | Out-Null }
+                Add-Content -Path $LOGA -Encoding UTF8 -Value ("{0}`tREVOGADO`t{1}`tpor {2}" -f (Get-Date -Format 'dd/MM/yyyy HH:mm:ss'), $un, $quem)
+                return @{ msg = "OK: agente $un revogado; o IP dele saiu da lista e o nginx foi recarregado." }
             }
-            [IO.File]::WriteAllLines($AGT, @([IO.File]::ReadAllLines($AGT, $utf8) | Where-Object { $_ -notmatch "^\s*$un\s" }), $utf8)
-            $e = Get-JsonHash $ESTA; $e.Remove($un); [IO.File]::WriteAllText($ESTA, (ConvertTo-Json $e -Compress -Depth 3), $utf8)
-            if (Test-Path $DINA) { [IO.File]::WriteAllLines($DINA, @([IO.File]::ReadAllLines($DINA, $utf8) | Where-Object { $_ -notmatch "\s$un;" }), $utf8) }
-            Update-ArNginx $Pasta | Out-Null
-            $rc = Join-Path $Pasta 'redes-confiaveis.ps1'; if (Test-Path $rc) { & powershell -NoProfile -ExecutionPolicy Bypass -File $rc aplicar -Automatico | Out-Null }
-            Add-Content -Path $LOGA -Encoding UTF8 -Value ("{0}`tREVOGADO`t{1}`tpor {2}" -f (Get-Date -Format 'dd/MM/yyyy HH:mm:ss'), $un, $quem)
-            Write-Host "OK: agente $un revogado; o IP dele saiu da lista e o nginx foi recarregado."
+            if ($resRev.erro) { Write-Host $resRev.erro; return }
+            Write-Host $resRev.msg
         }
         default { Write-Host 'use: agente novo <UNIDADE> | agente listar | agente revogar <UNIDADE> | agente desvincular <UNIDADE>' }
     }

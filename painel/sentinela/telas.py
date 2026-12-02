@@ -15,7 +15,8 @@ CAT_TIPO = {"AUTENTICADO": "ok", "TESTE": "info", "DESCONHECIDO": "perigo", "FAL
             "ALERTA": "aviso", "IP_DIVERGENTE": "aviso", "FORA_DA_JANELA": "aviso"}
 ACAO_ROTULO = {"liberar": "Exceção criada", "bloquear": "Bloqueio", "remover": "Removido", "desbloquear": "Desbloqueio",
                "expirou": "Bloqueio venceu", "agente-novo": "Agente criado", "agente-revogado": "Agente revogado",
-               "falso-positivo-removido": "Falso positivo removido"}
+               "falso-positivo-removido": "Falso positivo removido", "config-aplicada": "Configuração aplicada",
+               "config-confirmada": "Configuração mantida", "config-revertida": "Configuração desfeita"}
 
 
 def _q(h):
@@ -187,9 +188,12 @@ def visao_geral(h):
     linhas = [f'<tr><td>{e(a["quando"][:16])}</td><td>{_quem_selo(a["quem"])}</td>'
               f'<td>{e(ACAO_ROTULO.get(a["acao"], a["acao"]))}</td><td class="mono">{e(a["ip"])}</td></tr>' for a in alt]
     ult = b.todos("SELECT ip, quando, ok, motivo FROM tentativas_login ORDER BY quando DESC LIMIT 6")
-    tent = [f'<tr><td>{e(time.strftime("%d/%m %H:%M", time.localtime(r["quando"])))}</td><td class="mono">{e(r["ip"])}</td>'
-            f'<td>{selo("entrou", "ok") if r["ok"] else selo("recusado", "perigo")}'
-            f'{"" if r["ok"] else "<span class=sub>" + e(r["motivo"] or "") + "</span>"}</td></tr>' for r in ult]
+    # lista compacta: uma linha por acesso (data, IP, resultado)
+    tent = "".join(
+        f'<li><span class="data">{e(time.strftime("%d/%m %H:%M", time.localtime(r["quando"])))}</span>'
+        f'<span class="mono">{e(r["ip"])}</span>{selo("entrou", "ok") if r["ok"] else selo("recusado", "perigo")}'
+        f'{"" if r["ok"] else "<span class=motivo>" + e(r["motivo"] or "") + "</span>"}</li>' for r in ult)
+    tent = f'<ul class="lista-compacta">{tent}</ul>' if tent else '<p class="miudo">Nenhum acesso ainda.</p>'
     consulta = ('<form method="get" action="/consultar" class="filtro">'
                 + campo("ip", "Consultar um IP", extra='required placeholder="ex.: 200.10.20.30"')
                 + f'<button type="submit">{icone("busca")}Consultar</button></form>')
@@ -200,7 +204,7 @@ def visao_geral(h):
                       acoes='<a class="botao discreto" href="/registros">Ver todos</a>')
              + '</div><div>'
              + cartao("Consulta rápida", consulta, descricao="Bloqueado? Em qual zona? Acessa quais sistemas?")
-             + cartao("Acessos ao painel", tabela(["Quando", "IP", "Resultado"], tent, "Nenhum acesso ainda."),
+             + cartao("Acessos ao painel", tent,
                       acoes='<a class="botao discreto" href="/auditoria">Auditoria</a>')
              + '</div></div>')
     _pagina(h, "Visão geral", corpo, "/", subtitulo="Situação da proxy, dos agentes e dos bloqueios")
@@ -637,10 +641,10 @@ def diagnostico(h, saida=None, ok=True):
     cs = h.sessao["csrf"]
     ex = h.painel.executor
     modo = "demonstração (arquivos de teste)" if ex.nome == "simulado" else f"ferramenta ({getattr(ex, 'caminho', '')})"
-    info = tabela(["Item", "Valor"], [
-        f'<tr><td>Pasta das listas</td><td class="mono">{e(_srv(h).conf)}</td></tr>',
-        f'<tr><td>Executor das ações</td><td>{e(modo)}</td></tr>',
-        f'<tr><td>Listas encontradas</td><td>{selo("sim", "ok") if _srv(h).instalado() else selo("não", "perigo")}</td></tr>'])
+    info = ('<dl class="info">'
+            f'<dt>Pasta das listas</dt><dd class="mono">{e(_srv(h).conf)}</dd>'
+            f'<dt>Executor das ações</dt><dd>{e(modo)}</dd>'
+            f'<dt>Listas encontradas</dt><dd>{selo("sim", "ok") if _srv(h).instalado() else selo("não", "perigo")}</dd></dl>')
     res = ""
     if saida is not None:
         res = cartao("Resultado", f'<pre class="saida">{e(saida)}</pre>',

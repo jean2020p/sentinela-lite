@@ -32,3 +32,17 @@ document.addEventListener("click", function (ev) {
   }
   tic();
 })();
+// tabelas: se não cabem na largura, viram cartões (sem barra de rolagem lateral)
+(function () {
+  function ajustar() {
+    var ts = document.querySelectorAll(".tabela");
+    for (var i = 0; i < ts.length; i++) {
+      var t = ts[i];
+      t.classList.remove("modo-cartao");
+      if (t.scrollWidth > t.clientWidth + 2) { t.classList.add("modo-cartao"); }
+    }
+  }
+  var espera = null;
+  window.addEventListener("resize", function () { clearTimeout(espera); espera = setTimeout(ajustar, 120); });
+  if (document.readyState === "loading") { document.addEventListener("DOMContentLoaded", ajustar); } else { ajustar(); }
+})();

@@ -92,7 +92,7 @@ class Web(unittest.TestCase):
         self.assertIn("frame-ancestors 'none'", csp)
         self.assertEqual(r.headers["X-Content-Type-Options"], "nosniff")
         self.assertEqual(r.headers["Cache-Control"], "no-store")
-        self.assertEqual(r.headers["Referrer-Policy"], "no-referrer")
+        self.assertEqual(r.headers["Referrer-Policy"], "same-origin")
         self.assertNotRegex(r.texto, r"<script(?![^>]*\bsrc=)")      # nenhum script inline
         self.assertNotRegex(r.texto, r"\son[a-z]+=")                 # nenhum atributo de evento
 

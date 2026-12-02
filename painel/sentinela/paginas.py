@@ -43,7 +43,7 @@ def layout(titulo, corpo, usuario=None, csrf="", aviso="", erro="", ativo=""):
     return f"""<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="referrer" content="no-referrer">
+<meta name="referrer" content="same-origin">
 <title>{e(titulo)} - Sentinela Lite</title>
 <link rel="stylesheet" href="/estatico/painel.css">
 <script src="/estatico/painel.js" defer></script>

@@ -166,7 +166,7 @@ def entrar(banco, login_texto, senha, ip, interna, exige_2fa_cfg=False):
     if not tem_2fa and not interna:
         # 2FA não cadastrado: só de dentro (ninguém de fora cadastra o próprio celular)
         _tentativa(banco, ip, chave, False, "fora sem 2FA")
-        auditoria.registrar(banco, "login", "negado", usuario=identidade.mascarar(alvo["login_tipo"], alvo["login"]), ip=ip,
+        auditoria.registrar(banco, "login", "negado", usuario=_rotulo_conta(alvo), ip=ip,
                             detalhes={"motivo": "acesso de fora sem 2FA cadastrado"})
         raise ErroConta("acesso de fora da rede interna só com a verificação em dois fatores cadastrada. "
                         "Entre pela rede interna e ligue o 2FA em Minha conta.")
@@ -177,11 +177,16 @@ def entrar(banco, login_texto, senha, ip, interna, exige_2fa_cfg=False):
     return "ok", alvo
 
 
+def _rotulo_conta(u):
+    """Quem, na auditoria: o nome como é; CPF e e-mail mascarados (LGPD)."""
+    return u["login"] if u["login_tipo"] == "nome" else identidade.mascarar(u["login_tipo"], u["login"])
+
+
 def concluir_login(banco, alvo, ip, chave_espera):
     _acertou(banco, chave_espera, ip)
     banco.exec("UPDATE usuarios SET ultimo_login = ?, ultimo_ip = ? WHERE id = ?", _agora(), ip, alvo["id"])
     _tentativa(banco, ip, alvo["login"], True, "ok")
-    auditoria.registrar(banco, "login", "ok", usuario=identidade.mascarar(alvo["login_tipo"], alvo["login"]), ip=ip)
+    auditoria.registrar(banco, "login", "ok", usuario=_rotulo_conta(alvo), ip=ip)
 
 
 def conferir_segundo_fator(banco, mestra, usuario_id, codigo, ip):
@@ -235,7 +240,7 @@ def cadastrar_2fa(banco, mestra, usuario_id, segredo, codigo, ip):
             c.execute("ROLLBACK")
             raise
     a = banco.um("SELECT * FROM usuarios WHERE id = ?", usuario_id)
-    auditoria.registrar(banco, "2fa-cadastrado", "ok", usuario=identidade.mascarar(a["login_tipo"], a["login"]), ip=ip)
+    auditoria.registrar(banco, "2fa-cadastrado", "ok", usuario=_rotulo_conta(a), ip=ip)
     return codigos
 
 

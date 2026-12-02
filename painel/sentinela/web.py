@@ -8,6 +8,7 @@ cache, sem moldura (frame). Todo POST confere a origem (Origin/Referer) e o toke
 sessão (no login, um token "pre" de cookie + formulário). Cookie __Host-, Secure,
 HttpOnly, SameSite=Strict."""
 import hmac
+import json
 import http.cookies
 import ipaddress
 import os
@@ -350,6 +351,64 @@ def tema(h):
     h.ir(volta)
 
 
+ROTULO_ACAO = {
+    "login": "Entrada no painel", "sair": "Saída do painel", "criar-admin": "Administrador criado",
+    "redefinir-senha": "Senha redefinida (no servidor)", "redefinir-2fa": "2FA apagado (no servidor)",
+    "desbloquear-login": "Esperas de login zeradas", "trocar-login": "Login trocado", "trocar-senha": "Senha trocada",
+    "2fa-cadastrado": "2FA ligado", "codigo-recuperacao-usado": "Código de recuperação usado",
+    "codigos-recuperacao-novos": "Novos códigos de recuperação", "confirmar-identidade": "Identidade confirmada",
+    "encerrar-sessoes": "Outras sessões encerradas",
+    "liberar": "Exceção criada", "bloquear": "Bloqueio", "remover": "Exceção removida", "desbloquear": "Desbloqueio",
+    "falso-positivo-remover": "Falso positivo removido", "agente-novo": "Agente criado", "agente-revogar": "Agente revogado",
+    "agente-desvincular": "Agente trocou de PC", "diagnostico": "Diagnóstico",
+    "config-rascunho": "Configuração: rascunho salvo", "config-rascunho-descartado": "Configuração: rascunho descartado",
+    "config-aplicar": "Configuração aplicada", "config-confirmar": "Configuração mantida", "config-reverter": "Configuração desfeita",
+}
+_ROTULO_RESULTADO = {"ok": ("ok", "ok"), "falha": ("falhou", "perigo"), "negado": ("negado", "perigo"), "recusado": ("recusado", "perigo"),
+                     "erro": ("erro", "perigo"), "confirmar": ("pediu confirmação", "aviso")}
+_PAGINAS_CONFIG = {"/config/hosts": "Hosts", "/config/rede": "Rede e acesso", "/config/recursos": "Recursos",
+                   "/config/pagina": "Página de bloqueio", "/clientes": "Clientes"}
+
+
+def _alvo_auditoria(alvo):
+    if not alvo or alvo == "-":
+        return ""
+    return f'<span class="sub">{e(_PAGINAS_CONFIG.get(alvo, alvo))}</span>'
+
+
+def _resultado_auditoria(r):
+    t, tipo = _ROTULO_RESULTADO.get(r, (r, "neutro"))
+    return paginas.selo(t, tipo)
+
+
+def _detalhe_auditoria(txt):
+    """JSON dos detalhes -> texto curto; listas longas ficam recolhidas ("ver as N alterações")."""
+    if not txt or txt == "{}":
+        return '<span class="miudo">-</span>'
+    try:
+        d = json.loads(txt)
+    except ValueError:
+        return e(txt[:200])
+    if not isinstance(d, dict):
+        return e(str(d)[:200])
+    partes, extra = [], ""
+    for k in ("resumo", "motivo", "saida"):
+        v = d.get(k)
+        if v:
+            v = re.sub(r"PENDENTE ([0-9]{14}) ([0-9]{9,12})",
+                       lambda m: f"aguardando confirmação até {time.strftime('%H:%M', time.localtime(int(m.group(2))))}", str(v)).strip()
+            partes.append(e(v if len(v) <= 160 else v[:157] + "..."))
+    alts = d.get("alteracoes")
+    if isinstance(alts, list) and alts:
+        itens = "".join(f"<li class='mono'>{e(x)}</li>" for x in alts[:80])
+        extra = (f'<details class="recolhido"><summary>ver as {len(alts)} alteração(ões)</summary>'
+                 f'<ul class="lista-chaves">{itens}</ul></details>')
+    for k, v in d.items():
+        if k not in ("resumo", "motivo", "saida", "alteracoes", "codigo"):
+            partes.append(f'{e(k)}: {e(str(v)[:80])}')
+    return "<br>".join(partes) + extra or '<span class="miudo">-</span>'
+
+
 def auditoria_get(h):
     q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(h.path).query))
     acao = q.get("acao", "")[:40]
@@ -361,17 +420,18 @@ def auditoria_get(h):
     pag, _ = paginas.pagina_de(q, total)
     rs = h.painel.banco.todos(sql + f" ORDER BY id DESC LIMIT {paginas.POR_PAGINA} OFFSET {(pag - 1) * paginas.POR_PAGINA}", *args)
     acoes = [r["acao"] for r in h.painel.banco.todos("SELECT DISTINCT acao FROM auditoria ORDER BY acao")]
-    linhas = [f"<tr><td class='data'>{paginas.data(r['quando'])}</td><td>{e(r['usuario'] or '-')}</td><td class='mono'>{e(r['ip'])}</td>"
-              f"<td>{e(r['acao'])}</td><td>{e(r['alvo'] or '-')}</td>"
-              f"<td>{paginas.selo(r['resultado'], 'ok' if r['resultado'] == 'ok' else 'perigo' if r['resultado'] in ('erro', 'recusado') else 'aviso')}</td>"
-              f"<td class='det'>{e(r['detalhes'] if r['detalhes'] != '{}' else '')}</td></tr>" for r in rs]
+    linhas = [f"<tr><td class='data'>{paginas.data(r['quando'])}</td>"
+              f"<td>{e(r['usuario'] or '-')}<span class='sub mono'>{e(r['ip'] or '')}</span></td>"
+              f"<td><strong>{e(ROTULO_ACAO.get(r['acao'], r['acao']))}</strong>{_alvo_auditoria(r['alvo'])}</td>"
+              f"<td>{_resultado_auditoria(r['resultado'])}</td>"
+              f"<td class='texto'>{_detalhe_auditoria(r['detalhes'])}</td></tr>" for r in rs]
     ok, msg = auditoria.conferir(h.painel.banco)
     filtro = ('<form method="get" action="/auditoria" class="filtro">'
-              + paginas.escolha("acao", "Ação", [("", "todas")] + [(x, x) for x in acoes], acao)
+              + paginas.escolha("acao", "Ação", [("", "todas")] + sorted(((x, ROTULO_ACAO.get(x, x)) for x in acoes), key=lambda t: t[1]), acao)
               + '<button type="submit" class="secundario">Filtrar</button></form>')
     corpo = (f'<div class="msg {"msg-ok" if ok else "msg-erro"}">{paginas.icone("ok" if ok else "alerta")}<p>{e(msg)}</p></div>'
              + paginas.cartao("Registros do painel", filtro + paginas.tabela(
-                 ["Quando", "Quem", "IP", "Ação", "Alvo", "Resultado", "Detalhes"], linhas, "Nenhum registro.")
+                 ["Quando", "Quem", "Ação", "Resultado", "Detalhe"], linhas, "Nenhum registro.")
                  + paginas.paginacao("/auditoria", pag, total, acao=acao),
                  descricao="Tudo o que foi feito pelo painel: entradas, bloqueios, exceções, agentes. Só inserção, encadeado por hash."))
     h.html(paginas.layout("Auditoria", corpo, _usuario(h), h.sessao["csrf"], ativo="/auditoria",

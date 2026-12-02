@@ -193,7 +193,7 @@ class Web(unittest.TestCase):
         cl.entrar()
         r = cl.req("GET", "/auditoria")
         self.assertIn("auditoria íntegra", r.texto)
-        self.assertIn(">login<", r.texto)
+        self.assertIn(">Entrada no painel<", r.texto)
 
 
 if __name__ == "__main__":

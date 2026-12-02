@@ -264,51 +264,50 @@ td.texto { min-width: 200px; }
 .selos-col { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
 .abas { scrollbar-width: none; }
 .abas::-webkit-scrollbar { display: none; }
+.titulo-cel { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.linha-sub { margin-top: 4px; font-size: 13px; }
 hr { border: 0; border-top: 1px solid var(--borda); margin: 18px 0; }
 
-/* ---- tabelas que se adaptam: sem espaço para as colunas, cada linha vira um cartão com o
-   rótulo à esquerda (pela largura do cartão que contém a tabela, não da tela) ---- */
-@container (max-width: 1060px) {
+/* ---- tabelas que se adaptam: sem espaço para as colunas, cada linha vira um cartão com os
+   campos lado a lado (rótulo em cima), quantos couberem; ações no rodapé do cartão ---- */
+@container (max-width: 920px) {
   .t-largo thead { display: none; }
-  .t-largo table, .t-largo tbody, .t-largo tr { display: block; }
-  .t-largo tr { border: 1px solid var(--borda); border-radius: 12px; padding: 8px 14px; margin-bottom: 12px; background: var(--superficie-2); }
-  .t-largo td { display: block; position: relative; padding: 8px 0 8px 134px; border: 0; min-width: 0; min-height: 36px; white-space: normal; }
-  .t-largo td::before { content: attr(data-rotulo); position: absolute; left: 0; top: 10px; width: 120px; font-size: 11.5px; font-weight: 700;
-    letter-spacing: .5px; text-transform: uppercase; color: var(--suave);
-    font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; white-space: normal; }
-  .t-largo td[data-rotulo=""] { padding-left: 0; }
+  .t-largo table, .t-largo tbody { display: block; }
+  .t-largo tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px 22px; align-items: start;
+    border: 1px solid var(--borda); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; background: var(--superficie-2); }
+  .t-largo td { display: block; padding: 0; border: 0; min-width: 0; white-space: normal; }
+  .t-largo td::before { content: attr(data-rotulo); display: block; margin-bottom: 4px; font-size: 11px; font-weight: 700; letter-spacing: .5px;
+    text-transform: uppercase; color: var(--suave); font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
   .t-largo td[data-rotulo=""]::before { display: none; }
-  .t-largo td.acoes { border-top: 1px solid var(--borda); margin-top: 4px; padding-top: 12px; text-align: left; }
+  .t-largo td.acoes { grid-column: 1 / -1; border-top: 1px solid var(--borda); padding-top: 12px; text-align: left; }
   .t-largo td.acoes .acoes-linha { justify-content: flex-start; flex-wrap: wrap; }
   .t-largo tbody tr:hover td { background: transparent; }
   .t-largo td.texto, .t-largo td.det { min-width: 0; }
 }
-@container (max-width: 860px) {
+@container (max-width: 760px) {
   .t-medio thead { display: none; }
-  .t-medio table, .t-medio tbody, .t-medio tr { display: block; }
-  .t-medio tr { border: 1px solid var(--borda); border-radius: 12px; padding: 8px 14px; margin-bottom: 12px; background: var(--superficie-2); }
-  .t-medio td { display: block; position: relative; padding: 8px 0 8px 134px; border: 0; min-width: 0; min-height: 36px; white-space: normal; }
-  .t-medio td::before { content: attr(data-rotulo); position: absolute; left: 0; top: 10px; width: 120px; font-size: 11.5px; font-weight: 700;
-    letter-spacing: .5px; text-transform: uppercase; color: var(--suave);
-    font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; white-space: normal; }
-  .t-medio td[data-rotulo=""] { padding-left: 0; }
+  .t-medio table, .t-medio tbody { display: block; }
+  .t-medio tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px 22px; align-items: start;
+    border: 1px solid var(--borda); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; background: var(--superficie-2); }
+  .t-medio td { display: block; padding: 0; border: 0; min-width: 0; white-space: normal; }
+  .t-medio td::before { content: attr(data-rotulo); display: block; margin-bottom: 4px; font-size: 11px; font-weight: 700; letter-spacing: .5px;
+    text-transform: uppercase; color: var(--suave); font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
   .t-medio td[data-rotulo=""]::before { display: none; }
-  .t-medio td.acoes { border-top: 1px solid var(--borda); margin-top: 4px; padding-top: 12px; text-align: left; }
+  .t-medio td.acoes { grid-column: 1 / -1; border-top: 1px solid var(--borda); padding-top: 12px; text-align: left; }
   .t-medio td.acoes .acoes-linha { justify-content: flex-start; flex-wrap: wrap; }
   .t-medio tbody tr:hover td { background: transparent; }
   .t-medio td.texto, .t-medio td.det { min-width: 0; }
 }
-@container (max-width: 560px) {
+@container (max-width: 480px) {
   .t-curto thead { display: none; }
-  .t-curto table, .t-curto tbody, .t-curto tr { display: block; }
-  .t-curto tr { border: 1px solid var(--borda); border-radius: 12px; padding: 8px 14px; margin-bottom: 12px; background: var(--superficie-2); }
-  .t-curto td { display: block; position: relative; padding: 8px 0 8px 114px; border: 0; min-width: 0; min-height: 36px; white-space: normal; }
-  .t-curto td::before { content: attr(data-rotulo); position: absolute; left: 0; top: 10px; width: 100px; font-size: 11.5px; font-weight: 700;
-    letter-spacing: .5px; text-transform: uppercase; color: var(--suave);
-    font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; white-space: normal; }
-  .t-curto td[data-rotulo=""] { padding-left: 0; }
+  .t-curto table, .t-curto tbody { display: block; }
+  .t-curto tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px 22px; align-items: start;
+    border: 1px solid var(--borda); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; background: var(--superficie-2); }
+  .t-curto td { display: block; padding: 0; border: 0; min-width: 0; white-space: normal; }
+  .t-curto td::before { content: attr(data-rotulo); display: block; margin-bottom: 4px; font-size: 11px; font-weight: 700; letter-spacing: .5px;
+    text-transform: uppercase; color: var(--suave); font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
   .t-curto td[data-rotulo=""]::before { display: none; }
-  .t-curto td.acoes { border-top: 1px solid var(--borda); margin-top: 4px; padding-top: 12px; text-align: left; }
+  .t-curto td.acoes { grid-column: 1 / -1; border-top: 1px solid var(--borda); padding-top: 12px; text-align: left; }
   .t-curto td.acoes .acoes-linha { justify-content: flex-start; flex-wrap: wrap; }
   .t-curto tbody tr:hover td { background: transparent; }
   .t-curto td.texto, .t-curto td.det { min-width: 0; }

@@ -472,11 +472,12 @@ def agentes(h, criado=None):
                  + form("/agentes/revogar", cs, oculto("unidade", a["unidade"]), "Revogar", "",
                         f'Revogar o agente {a["unidade"]}? O token deixa de valer e o IP da unidade sai da lista na hora.', "perigo-leve"))
         cu, xu = servidor.cliente_de(a["unidade"])
-        linhas.append(f'<tr><td><strong>{e(xu)}</strong>'
-                      f'{"<span class=sub>criado em " + e(a["criado_em"][:10]) + "</span>" if a["criado_em"] else ""}</td>'
-                      f'<td>{_cli_selo(cu, "Sem cliente")}</td>'
-                      f'<td>{selo(a["situacao"], SIT_TIPO.get(a["situacao"], "neutro"))}{prob}</td><td>{sinal}</td>'
-                      f'<td><span class="mono">{e(a["ip"] or "-")}</span>{"<span class=sub>agente " + e(a["versao"]) + "</span>" if a["versao"] else ""}</td>'
+        ip = (f'<span class="mono">{e(a["ip"])}</span>' + (f' <span class="miudo">· agente {e(a["versao"])}</span>' if a["versao"] else "")
+              if a["ip"] else '<span class="miudo">sem IP liberado</span>')
+        criado = f'<span class="sub">criado em {e(a["criado_em"][:10])}</span>' if a["criado_em"] else ""
+        linhas.append(f'<tr><td><div class="titulo-cel"><strong>{e(xu)}</strong>{_cli_selo(cu, "Sem cliente") if cu else ""}</div>{criado}</td>'
+                      f'<td>{selo(a["situacao"], SIT_TIPO.get(a["situacao"], "neutro"))}{prob}</td>'
+                      f'<td>{sinal}<div class="linha-sub">{ip}</div></td>'
                       f'<td>{maq}</td>'
                       f'<td class="acoes"><div class="acoes-linha">{acoes}</div></td></tr>')
     leg = ('<div class="legenda">'
@@ -486,7 +487,7 @@ def agentes(h, criado=None):
            f'<div>{selo("Nunca conectou", "info")} token criado, agente não instalado</div>'
            f'<div>{selo("Problema", "perigo")} recusa recente: token errado, outra máquina, relógio</div></div>')
     corpo = (_nao_instalado(h) + topo + f'<div class="numeros">{nums}</div>'
-             + cartao("Agentes das unidades", tabela(["Unidade", "Cliente", "Situação", "Último sinal", "IP atual", "Máquina", ""],
+             + cartao("Agentes das unidades", tabela(["Unidade", "Situação", "Último sinal e IP", "Máquina", ""],
                                                     linhas, "Nenhum agente cadastrado."),
                       acoes='<a class="botao discreto" href="/agentes">Atualizar</a>')
              + '<div class="grade">'

@@ -7,3 +7,5 @@ logs/
 temp/
 releases/
 instalador-windows/build/
+__pycache__/
+*.pyc

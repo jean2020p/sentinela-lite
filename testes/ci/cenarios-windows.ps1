@@ -538,11 +538,32 @@ for ($i = 0; $i -lt 30; $i++) { try { if ((Invoke-WebRequest -UseBasicParsing 'h
 $sp = Get-Service 'nginx-acesso-restrito-painel' -ErrorAction SilentlyContinue
 Confere 'servico do painel em execucao' 'Running' "$($sp.Status)"
 if ("$($sp.Status)" -ne 'Running') { Write-Anotacao 'error' 'painel: logs\painel.log' ((Get-Content "$N\logs\painel.log" -Tail 20 -ErrorAction SilentlyContinue) -join "`n") }
-$env:PAINEL_DADOS = Join-Path $env:ProgramData 'nginx-acesso-restrito-ip\painel'
-$o = 'cavalo-bateria-grampo-9' | & "$N\python\python.exe" "$N\proxy\painel\sentinela-painel.py" criar-admin --login admin --senha-stdin 2>&1 | Out-String; $rcPnl = $LASTEXITCODE
-Confere 'criar o administrador (Python embutido)' '0' "$rcPnl"
-if ($rcPnl -ne 0) { Write-Anotacao 'error' 'painel: criar-admin' $o }
-Remove-Item Env:\PAINEL_DADOS
+# configuracao inicial pelo navegador: chave de instalacao de uso unico, tela /setup pela rede interna (:8090)
+$arqSetup = Join-Path $Trab 'painel-setup.txt'
+$o = Invoke-Ferramenta @('painel', 'setup', '--arquivo', $arqSetup)
+$chave = ''; if (Test-Path $arqSetup) { $chave = ((Get-Content $arqSetup -Raw) -replace '^CHAVE=', '').Trim(); Remove-Item $arqSetup -Force }
+Confere 'chave de instalacao gerada (painel setup)' 'True' ($chave -cmatch '^([A-Za-z0-9]{5}-){4}[A-Za-z0-9]{5}$')
+if (-not $chave) { Write-Anotacao 'error' 'painel: setup' "$o" }
+$J2 = Join-Path $Trab 'setup.cookies'; Remove-Item $J2 -ErrorAction SilentlyContinue
+$c = & curl.exe -s -m 30 -c $J2 -b $J2 --interface 127.0.0.1 -o NUL -w '%{http_code} %{redirect_url}' 'http://127.0.0.1:8090/login' 2>$null
+Confere 'painel sem administrador: o login leva ao setup' '303 http://127.0.0.1:8090/setup' "$c"
+$h = (& curl.exe -s -m 30 -c $J2 -b $J2 --interface 127.0.0.1 'http://127.0.0.1:8090/setup' 2>$null) -join "`n"
+$pre = ''; if ($h -match 'name="pre" value="([0-9a-f]+)"') { $pre = $Matches[1] }
+$c = & curl.exe -s -m 30 -c $J2 -b $J2 --interface 127.0.0.1 -o NUL -w '%{http_code}' -H 'Origin: http://127.0.0.1:8090' `
+    --data-urlencode "pre=$pre" --data-urlencode 'chave=AAAAA-BBBBB-CCCCC-DDDDD-EEEEE' --data-urlencode 'login=admin' `
+    --data-urlencode 'senha=cavalo-bateria-grampo-9' --data-urlencode 'senha2=cavalo-bateria-grampo-9' 'http://127.0.0.1:8090/setup' 2>$null
+Confere 'setup com a chave errada: recusado' '403' "$c"
+$c = & curl.exe -s -m 30 -c $J2 -b $J2 --interface 127.0.0.1 -o NUL -w '%{http_code} %{redirect_url}' -H 'Origin: http://127.0.0.1:8090' `
+    --data-urlencode "pre=$pre" --data-urlencode "chave=$chave" --data-urlencode 'login=admin' `
+    --data-urlencode 'senha=cavalo-bateria-grampo-9' --data-urlencode 'senha2=cavalo-bateria-grampo-9' 'http://127.0.0.1:8090/setup' 2>$null
+Confere 'criar o administrador pela tela de setup (e ja entrar)' '303 http://127.0.0.1:8090/' "$c"
+$c = & curl.exe -s -m 30 -c $J2 -b $J2 --interface 127.0.0.1 -o NUL -w '%{http_code}' 'http://127.0.0.1:8090/' 2>$null
+Confere 'entrou no painel depois do setup' '200' "$c"
+$c = & curl.exe -s -m 30 -b $J2 --interface 127.0.0.1 -o NUL -w '%{http_code}' 'http://127.0.0.1:8090/setup' 2>$null
+Confere 'depois de usada, a tela de setup nao existe' '404' "$c"
+$noLog = $false; if ($chave) { $noLog = [bool](Get-ChildItem "$N\logs" -File -ErrorAction SilentlyContinue | Select-String -SimpleMatch $chave -List) }
+Confere 'a chave nao aparece em nenhum log' 'False' "$noLog"
+Confere 'setup recusado com administrador ja criado' 'True' ((Invoke-Ferramenta @('painel', 'setup')) -match 'administrador')
 Confere 'painel pelo dominio, da rede interna' '200' (Get-CodPainel '127.0.0.1' '/login')
 Confere 'de fora com PAINEL_EXTERNO=0: pagina generica' '404 sim' "$(Get-CodPainel $Fora '/login') $(Test-Generica)"
 $c = & curl.exe -s -m 5 -o NUL -w '%{http_code}' -H 'X-Real-IP: 8.8.8.8' -H 'X-AR-Interna: 1' 'http://127.0.0.1:18091/login' 2>$null

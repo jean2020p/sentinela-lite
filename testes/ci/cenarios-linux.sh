@@ -592,8 +592,30 @@ pid="$(systemctl show -p MainPID --value sentinela-painel 2>/dev/null)"
 confere "serviço do painel no ar, na conta própria" "active sentinela-painel" "$(systemctl is-active sentinela-painel 2>/dev/null) $(stat -c %U "/proc/${pid:-0}" 2>/dev/null)"
 [ "$(systemctl is-active sentinela-painel 2>/dev/null)" = active ] || anota error "painel: journal" "$(journalctl -u sentinela-painel --no-pager 2>&1 | tail -15)"
 confere "painel escuta só em 127.0.0.1" sim "$(ss -ltn | grep -q '127.0.0.1:18091 ' && ! ss -ltn | grep -qE '(0\.0\.0\.0|\*|\[::\]):18091 ' && echo sim || echo nao)"
-printf '%s\n' 'cavalo-bateria-grampo-9' | acesso-restrito painel criar-admin --login admin --senha-stdin >/dev/null 2>&1
-confere "criar o administrador (acesso-restrito painel criar-admin)" 0 $?
+# configuração inicial pelo navegador: chave de instalação de uso único, tela /setup pela rede interna (:8090)
+s="$(acesso-restrito painel setup 2>&1)"; chave="$(sed -n 's/^CHAVE DE INSTALAÇÃO: //p' <<<"$s")"
+confere "chave de instalação gerada (painel setup)" sim "$(grep -qE '^([A-Za-z0-9]{5}-){4}[A-Za-z0-9]{5}$' <<<"$chave" && echo sim || echo nao)"
+[ -n "$chave" ] || anota error "painel: setup" "$s"
+J2="$TRAB/setup.cookies"; rm -f "$J2"
+sc() { curl -s -m 30 -c "$J2" -b "$J2" --interface 127.0.0.1 "$@" 2>/dev/null || true; }
+c="$(sc -o /dev/null -w '%{http_code} %{redirect_url}' http://127.0.0.1:8090/login)"
+confere "painel sem administrador: o login leva ao setup" "303 http://127.0.0.1:8090/setup" "$c"
+c="$(pcod "$FORA" /setup)"; confere "setup de fora: página genérica" "404 sim" "$c $(generica)"
+pre="$(sc http://127.0.0.1:8090/setup | grep -oE 'name="pre" value="[0-9a-f]+"' | sed 's/.*value="//; s/"$//')"
+c="$(sc -o /dev/null -w '%{http_code}' -H 'Origin: http://127.0.0.1:8090' --data-urlencode "pre=$pre" \
+     --data-urlencode chave=AAAAA-BBBBB-CCCCC-DDDDD-EEEEE --data-urlencode login=admin \
+     --data-urlencode senha=cavalo-bateria-grampo-9 --data-urlencode senha2=cavalo-bateria-grampo-9 http://127.0.0.1:8090/setup)"
+confere "setup com a chave errada: recusado" 403 "$c"
+c="$(sc -o /dev/null -w '%{http_code} %{redirect_url}' -H 'Origin: http://127.0.0.1:8090' --data-urlencode "pre=$pre" \
+     --data-urlencode "chave=$chave" --data-urlencode login=admin \
+     --data-urlencode senha=cavalo-bateria-grampo-9 --data-urlencode senha2=cavalo-bateria-grampo-9 http://127.0.0.1:8090/setup)"
+confere "criar o administrador pela tela de setup (e já entrar)" "303 http://127.0.0.1:8090/" "$c"
+c="$(sc -o /dev/null -w '%{http_code}' http://127.0.0.1:8090/)"; confere "entrou no painel depois do setup" 200 "$c"
+c="$(sc -o /dev/null -w '%{http_code}' http://127.0.0.1:8090/setup)"; confere "depois de usada, a tela de setup não existe" 404 "$c"
+confere "a chave não aparece em nenhum log" nao "$(grep -rqF "$chave" /var/log/nginx/ /var/log/syslog /var/log/auth.log 2>/dev/null && echo sim || echo nao)"
+printf '%s\n' 'outra-senha-qualquer-9' | acesso-restrito painel criar-admin --login outro --senha-stdin >/dev/null 2>&1
+confere "segundo administrador recusado (criar-admin)" 1 $?
+confere "setup recusado com administrador já criado" 1 "$(acesso-restrito painel setup >/dev/null 2>&1; echo $?)"
 confere "banco do painel é da conta do painel" sentinela-painel "$(stat -c %U /var/lib/sentinela-painel/painel.db 2>/dev/null)"
 c="$(pcod 127.0.0.1 /login)"; confere "painel pelo domínio, da rede interna" 200 "$c"
 c="$(pcod "$FORA" /login)"; confere "de fora com PAINEL_EXTERNO=0: página genérica" "404 sim" "$c $(generica)"

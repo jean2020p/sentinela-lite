@@ -13,7 +13,30 @@ Desligado (`PAINEL=0`), a configuração feita por ele continua valendo: só nã
 
 ## Ligar
 
-Na **instalação nova**, os instaladores perguntam se querem o painel, com "sim" como padrão: o do terminal (Linux) pergunta, e o gráfico (Windows) traz a opção marcada. Ao terminar, eles mostram **uma única vez** o login (`admin`) e uma **senha provisória**. Anote. No primeiro acesso, o painel pede uma senha nova antes de qualquer outra tela.
+Na **instalação nova**, os instaladores perguntam se querem o painel, com "sim" como padrão: o do terminal (Linux) pergunta, e o gráfico (Windows) traz a opção marcada.
+
+### Configuração inicial: criar o administrador
+
+Ao terminar, o instalador prepara a **tela de configuração inicial** (`/setup`), onde você define o login e a senha do administrador. Depois disso, você já entra no painel e configura o resto por lá.
+
+- **Windows:** o instalador mostra o endereço e, ao clicar em **Concluir**, abre o navegador nessa tela.
+- **Linux:** o instalador mostra no terminal o endereço para abrir num computador da rede interna, por exemplo `http://192.168.0.10:8090/setup#chave=...`. Se não houver acesso pela rede interna, ele mostra também como abrir por um túnel SSH.
+
+A tela pede uma **chave de instalação**. Ela já vem preenchida quando você abre o endereço completo:
+
+- vale **uma única vez** e por **24 horas**;
+- 10 tentativas erradas apagam a chave;
+- a tela só abre **de dentro da rede**, e só enquanto o painel não tem administrador. Nos outros casos, o endereço não existe (404).
+
+No endereço, a chave fica depois do `#`. Essa parte o navegador não envia ao servidor, então a chave não aparece em log nenhum, nem no do nginx. O servidor guarda só o hash dela.
+
+Perdeu a chave, ou ela venceu? Gere outra; a anterior deixa de valer:
+
+| Linux | Windows (PowerShell como administrador, na pasta da instalação) |
+|---|---|
+| `sudo acesso-restrito painel setup` | `.\acesso-restrito.ps1 painel setup` |
+
+### Endereços
 
 Na **rede interna**, o painel abre em `http://<IP deste servidor>:8090`. No próprio servidor, abre em `http://localhost:8090`. É HTTP comum, sem certificado: dentro da rede não precisa de criptografia, nem do aviso de "certificado não confiável" do navegador. Essa porta só aceita a rede interna (`IPS_LIBERADOS`); de fora, a conexão é fechada.
 
@@ -29,13 +52,13 @@ Depois de editar o `.env`, aplique a configuração de novo:
 - **Linux:** gere e instale de novo (`./gerar.sh` e `sudo ./saida/linux/instalar.sh`, ou o `instalar-linux.sh`).
 - **Windows:** menu Iniciar > Sentinela Lite > **Reaplicar configuração**.
 
-**Instalação silenciosa ou atualização com o painel recém-ligado:** crie o administrador com a senha provisória num terminal.
+**Instalação silenciosa ou atualização com o painel recém-ligado:** o instalador não mostra nada. Gere a chave com `painel setup` (tabela acima) e abra a tela de configuração inicial. Também dá para criar o administrador direto no terminal, sem navegador:
 
 | Linux | Windows |
 |---|---|
-| `sudo acesso-restrito painel criar-admin --gerar` | menu Iniciar > Sentinela Lite > **Painel: criar administrador** |
+| `sudo acesso-restrito painel criar-admin` (pergunta login e senha) ou `criar-admin --gerar` (senha provisória, trocada no primeiro acesso) | menu Iniciar > Sentinela Lite > **Painel: criar administrador** |
 
-A senha aparece só na tela, nunca em arquivo de log.
+A chave e a senha provisória aparecem só na tela, nunca em arquivo de log.
 
 ## Variáveis
 

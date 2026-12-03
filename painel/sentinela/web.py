@@ -19,7 +19,7 @@ import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import auditoria, cifra, contas, executor, identidade, origem, paginas, qr, saude, servidor, telas, telas_config, totp
+from . import auditoria, cifra, contas, executor, identidade, origem, paginas, qr, saude, servidor, setup, telas, telas_config, totp
 from .banco import Banco
 from .paginas import e
 
@@ -361,7 +361,7 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError:
                     self.close_connection = True
                     return self.erro(400)
-                if self.caminho != "/login":
+                if self.caminho not in ("/login", "/setup"):   # sem sessão ainda: token "pre" de cookie + formulário
                     if not self.sessao or not _igual(self.f.get("csrf", ""), self.sessao["csrf"]):
                         return self.erro(403)
             rota = ROTAS.get((metodo, self.caminho))
@@ -404,9 +404,16 @@ def _usuario(h):
     return h.painel.banco.um("SELECT * FROM usuarios WHERE id = ?", h.sessao["usuario_id"])
 
 
+def _setup_aberto(h):
+    """A tela /setup só existe de dentro da rede, sem administrador e com uma chave válida esperando."""
+    return h.interna and not contas.admin(h.painel.banco) and setup.pendente(h.painel.cfg.dados)
+
+
 def login_get(h):
     if h.sessao and h.sessao["etapa"] == "ok":
         return h.ir("/")
+    if _setup_aberto(h):   # painel recém-instalado: primeiro cria o administrador
+        return h.ir("/setup")
     pre = os.urandom(24).hex()
     h.cookie(h.ck_pre, pre, 600)
     h.html(paginas.login(pre))
@@ -418,7 +425,8 @@ def login_post(h):
         return h.erro(403)
     b = h.painel.banco
     if not contas.admin(b):
-        return h.html(paginas.login(pre_c, "O painel ainda não tem administrador. No servidor: acesso-restrito painel criar-admin"), 403)
+        return h.html(paginas.login(pre_c, "O painel ainda não tem administrador. Abra o endereço mostrado no fim da "
+                                           "instalação ou, no servidor: acesso-restrito painel setup"), 403)
     texto = h.f.get("login", "")
     try:
         etapa, alvo = contas.entrar(b, texto, h.f.get("senha", ""), h.ip, h.interna, h.painel.cfg.exige_2fa)
@@ -433,6 +441,50 @@ def login_post(h):
         contas.concluir_login(b, alvo, h.ip, alvo["login"])
         return h.ir("/")
     h.ir("/2fa" if etapa == "2fa" else "/2fa/cadastro")
+
+
+def setup_get(h, erro="", login_valor="admin", cod=200):
+    if not _setup_aberto(h):
+        return h.erro(404)
+    pre = os.urandom(24).hex()
+    h.cookie(h.ck_pre, pre, 1800)
+    h.html(paginas.setup(pre, erro, login_valor), cod)
+
+
+def setup_post(h):
+    pre_c, pre_f = h.cookies.get(h.ck_pre, ""), h.f.get("pre", "")
+    if not pre_c or not _igual(pre_c, pre_f):
+        return h.erro(403)
+    if not _setup_aberto(h):
+        return h.erro(404)
+    b, dados = h.painel.banco, h.painel.cfg.dados
+    texto = h.f.get("login", "").strip() or "admin"
+    if not setup.conferir(dados, h.f.get("chave", "")):
+        auditoria.registrar(b, "setup", "negado", ip=h.ip, detalhes={"motivo": "chave"}, id_req=h.id_req)
+        if not setup.pendente(dados):   # tentativas demais: a chave foi apagada
+            return h.erro(404)
+        return setup_get(h, "Chave de instalação incorreta ou vencida.", texto, 403)
+    if h.f.get("senha", "") != h.f.get("senha2", ""):
+        return setup_get(h, "As duas senhas não são iguais.", texto, 400)
+    try:
+        contas.criar_admin(b, texto, h.f.get("senha", ""), "setup (navegador)")
+    except contas.ErroConta as x:
+        return setup_get(h, str(x)[:1].upper() + str(x)[1:], texto, 400)
+    setup.apagar(dados)
+    u = contas.admin(b)
+    auditoria.registrar(b, "setup", "ok", usuario=_conta_rotulo(u), ip=h.ip, id_req=h.id_req)
+    if h.sessao:
+        contas.encerrar(b, h.cookies.get(h.ck, ""))
+    etapa = "cadastro2fa" if h.painel.cfg.exige_2fa else "ok"
+    tok = contas.criar_sessao(b, u["id"], h.ip, h.headers.get("User-Agent", ""), etapa)
+    h.cookie(h.ck, tok)
+    h.cookie(h.ck_pre, "", 0)
+    if etapa != "ok":
+        return h.ir("/2fa/cadastro")
+    contas.concluir_login(b, u, h.ip, u["login"])
+    h._avisos[contas._h(tok)] = ("Administrador criado. Configure o resto por aqui; recomendado: ligue a verificação "
+                                 "em duas etapas em Minha conta.", "", time.time())
+    h.ir("/")
 
 
 def dois_fatores_get(h):
@@ -795,6 +847,8 @@ def conta_recuperacao(h):
 ROTAS = {
     ("GET", "/trocar-senha"): (trocar_senha_get, "ok"),
     ("POST", "/trocar-senha"): (trocar_senha_post, "ok"),
+    ("GET", "/setup"): (setup_get, None),
+    ("POST", "/setup"): (setup_post, None),
     ("GET", "/login"): (login_get, None),
     ("POST", "/login"): (login_post, None),
     ("GET", "/2fa"): (dois_fatores_get, "2fa"),

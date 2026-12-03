@@ -284,6 +284,22 @@ def login(pre, erro="", login_valor=""):
     return layout("Entrar", corpo, erro=erro, subtitulo="Painel administrativo da proxy", volta="/login")
 
 
+def setup(pre, erro="", login_valor="admin"):
+    """Primeiro acesso: cria o administrador com a chave de instalação (uso único)."""
+    corpo = (f'<form method="post" action="/setup" class="cartao estreito entrar">'
+             f'<input type="hidden" name="pre" value="{e(pre)}">'
+             '<p>Crie o <strong>administrador do painel</strong>. Depois disso, você entra no painel e configura o '
+             'resto por lá.</p>'
+             f'{campo("chave", "Chave de instalação", extra="autocomplete=off spellcheck=false required maxlength=64 data-chave-setup", ajuda="Mostrada no fim da instalação. Perdeu? No servidor: acesso-restrito painel setup")}'
+             f'{campo("login", "Login", valor=login_valor, extra="autocomplete=username required maxlength=254", ajuda="Pode ser um nome, CPF ou e-mail. Dá para trocar depois em Minha conta.")}'
+             f'{campo("senha", "Senha (mínimo 12 caracteres)", "password", extra="autocomplete=new-password required minlength=12 maxlength=256")}'
+             f'{campo("senha2", "Repita a senha", "password", extra="autocomplete=new-password required minlength=12 maxlength=256")}'
+             '<p class="miudo">Use uma frase ou várias palavras (ex.: três palavras e um número). Depois, ligue a '
+             'verificação em duas etapas em Minha conta.</p>'
+             '<button type="submit" class="largo azul">Criar administrador e entrar</button></form>')
+    return layout("Configuração inicial", corpo, erro=erro, subtitulo="Painel administrativo da proxy", volta="/setup")
+
+
 def segundo_fator(csrf, erro=""):
     corpo = (f'<form method="post" action="/2fa" class="cartao estreito">'
              f'<input type="hidden" name="csrf" value="{e(csrf)}">'

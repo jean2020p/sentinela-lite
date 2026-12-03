@@ -121,6 +121,8 @@ Name: "{group}\Licença (EUPL)"; Filename: "{win}\notepad.exe"; Parameters: """{
 Name: "{group}\Desinstalar"; Filename: "{app}\nginx-acesso-restrito-desinstalar.exe"
 
 [Run]
+Filename: "{code:EnderecoSetup}"; Description: "Abrir o painel para criar o administrador (recomendado)"; \
+  Flags: postinstall shellexec nowait skipifsilent; Check: TemSetup
 Filename: "{win}\notepad.exe"; Parameters: """{app}\logs\instalacao.log"""; \
   Description: "Ver o log da instalação"; Flags: postinstall nowait skipifsilent unchecked
 
@@ -130,8 +132,8 @@ var
   BackupRestaurar, VersaoPrev: string;
   PagRede, PagSistema, PagEmail, PagPagina, PagGestao: TInputQueryWizardPage;
   PagExtras, PagPainel: TInputOptionWizardPage;
-  PagAcesso: TOutputMsgMemoWizardPage;   { acesso ao painel e senha provisória: mostrados uma única vez }
-  AcessoPainel: string;
+  PagAcesso: TOutputMsgMemoWizardPage;   { painel: endereço e chave de instalação (uso único), mostrados uma vez }
+  AcessoPainel, UrlSetup: string;
   ChkRedeLocal: TNewCheckBox;
 
 { ---- Versão / instalação existente ------------------------------------------ }
@@ -500,10 +502,12 @@ begin
     False, False);
   PagPainel.Add('Instalar o painel administrativo (recomendado)');
   PagPainel.Values[0] := ExpandConstant('{param:PAINEL|1}') = '1';
-  { página final: acesso ao painel e senha provisória (só aparece se o administrador foi criado agora) }
-  PagAcesso := CreateOutputMsgMemoPage(wpInstalling, 'Painel administrativo: anote o acesso',
-    'A senha provisória aparece só agora.', 'Guarde estes dados num lugar seguro antes de continuar:', '');
+  { página final: endereço do setup do painel (só aparece se o painel ainda não tem administrador) }
+  PagAcesso := CreateOutputMsgMemoPage(wpInstalling, 'Painel administrativo: falta criar o administrador',
+    'Ao concluir, o navegador abre a tela de configuração inicial do painel.',
+    'Lá você define o login e a senha do administrador e já entra no painel:', '');
   AcessoPainel := '';
+  UrlSetup := '';
 
   { Extras: DESLIGADOS por padrão. O foco da proxy é a proteção da rota /reset. }
   PagExtras := CreateInputOptionPage(PagPainel.ID, 'Configurações adicionais (opcionais)',
@@ -792,38 +796,64 @@ begin
   end;
 end;
 
-{ Cria o administrador do painel com uma senha PROVISÓRIA (se ainda não existe) e monta o texto da
-  página final. A senha passa por um arquivo temporário do instalador, apagado logo em seguida. }
+{ Valor de uma chave do .env (a última definição vale) ou o padrão. }
+function ValorEnv(chave, padrao: string): string;
+var
+  linhas: TArrayOfString;
+  i: Integer;
+  t: string;
+begin
+  Result := padrao;
+  if not LoadStringsFromFile(ExpandConstant('{app}\proxy\.env'), linhas) then exit;
+  for i := 0 to GetArrayLength(linhas) - 1 do
+  begin
+    t := Trim(linhas[i]);
+    if (Pos(chave + '=', t) = 1) and (Trim(Copy(t, Length(chave) + 2, 50)) <> '') then
+      Result := Trim(Copy(t, Length(chave) + 2, 50));
+  end;
+end;
+
+{ Painel sem administrador: gera a chave de instalação (uso único, 24 h) e monta o endereço do setup.
+  A chave vai depois do "#": o navegador não a manda ao servidor (não fica em log nenhum).
+  Ela passa por um arquivo temporário do instalador, apagado logo em seguida. }
 procedure CriarAcessoPainel();
 var
-  arq, login, senha: string;
+  arq, chave: string;
   linhas: TArrayOfString;
   i, rc: Integer;
 begin
-  arq := ExpandConstant('{tmp}\painel-acesso.txt');
+  arq := ExpandConstant('{tmp}\painel-setup.txt');
   DeleteFile(arq);
   RunHidden(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
     '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\acesso-restrito.ps1') +
-    '" painel criar-admin --gerar --login admin --arquivo "' + arq + '"', rc);
+    '" painel setup --arquivo "' + arq + '"', rc);
   if not LoadStringsFromFile(arq, linhas) then exit;   { já tinha administrador (atualização): nada a mostrar }
   DeleteFile(arq);
-  login := ''; senha := '';
+  chave := '';
   for i := 0 to GetArrayLength(linhas) - 1 do
-  begin
-    if Pos('LOGIN=', linhas[i]) = 1 then login := Copy(linhas[i], 7, 200);
-    if Pos('SENHA=', linhas[i]) = 1 then senha := Copy(linhas[i], 7, 200);
-  end;
-  if senha = '' then exit;
+    if Pos('CHAVE=', linhas[i]) = 1 then chave := Trim(Copy(linhas[i], 7, 100));
+  if chave = '' then exit;
+  UrlSetup := 'http://localhost:' + ValorEnv('PAINEL_PORTA_REDE', '8090') + '/setup#chave=' + chave;
   AcessoPainel :=
-    'Neste computador:   http://localhost:8090' + #13#10 +
-    'Na rede interna:    http://<IP deste servidor>:8090' + #13#10#13#10 +
-    'Login:              ' + login + #13#10 +
-    'Senha provisória:   ' + senha + #13#10#13#10 +
-    'ANOTE AGORA: esta senha NÃO será mostrada de novo.' + #13#10 +
-    'No primeiro acesso, o painel pede uma senha nova.' + #13#10 +
-    'Depois, ligue a verificação em duas etapas em "Minha conta" (é ela que permite entrar de fora da rede interna).' + #13#10#13#10 +
-    'Atalho: menu Iniciar > Sentinela Lite > Painel administrativo.';
+    'Endereço (neste computador):' + #13#10 +
+    '    ' + UrlSetup + #13#10#13#10 +
+    'De outro computador da rede interna, troque "localhost" pelo IP deste servidor.' + #13#10#13#10 +
+    'Chave de instalação:  ' + chave + #13#10 +
+    'Vale por 24 horas e uma única vez. Perdeu? Menu Iniciar > Sentinela Lite > Painel: criar administrador.' + #13#10#13#10 +
+    'Depois de criar o administrador, configure o resto pelo painel e ligue a verificação em duas etapas ' +
+    'em "Minha conta" (é ela que permite entrar de fora da rede interna).' + #13#10#13#10 +
+    'Atalho do painel: menu Iniciar > Sentinela Lite > Painel administrativo.';
   PagAcesso.RichEditViewer.Lines.Text := AcessoPainel;
+end;
+
+function TemSetup(): Boolean;
+begin
+  Result := UrlSetup <> '';
+end;
+
+function EnderecoSetup(Param: string): string;
+begin
+  Result := UrlSetup;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -900,10 +930,10 @@ begin
     end;
     rc := 0;
   end;
-  { Painel: administrador com senha provisória, mostrada na página final (nunca na instalação silenciosa) }
+  { Painel sem administrador: chave de instalação e endereço do setup na página final (nunca na silenciosa) }
   if (rc = 0) and not EhSilencioso() and PainelLigado() then
   begin
-    WizardForm.StatusLabel.Caption := 'Criando o acesso ao painel administrativo...';
+    WizardForm.StatusLabel.Caption := 'Preparando a configuração inicial do painel administrativo...';
     CriarAcessoPainel();
   end;
   { Certificado: se não deu para emitir agora, explica o que conferir (o arquivo traz o motivo). }

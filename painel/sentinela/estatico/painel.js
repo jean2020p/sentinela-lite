@@ -51,3 +51,14 @@ document.addEventListener("click", function (ev) {
   var b = ev.target.closest ? ev.target.closest("[data-imprimir]") : null;
   if (b) { window.print(); }
 });
+// setup: a chave vem no endereço depois do "#" (o navegador não manda essa parte ao servidor,
+// então ela não fica em log). Preenche o campo e tira a chave do endereço e do histórico.
+(function () {
+  var c = document.querySelector("[data-chave-setup]");
+  var m = /^#chave=([A-Za-z0-9-]{1,64})$/.exec(window.location.hash || "");
+  if (m && window.history && history.replaceState) { history.replaceState(null, "", window.location.pathname); }
+  if (!c || !m) { return; }
+  c.value = m[1];
+  var s = document.querySelector('input[name="senha"]');
+  if (s) { s.focus(); }
+})();

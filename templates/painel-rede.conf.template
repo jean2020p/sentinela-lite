@@ -34,6 +34,12 @@ server {
         proxy_pass http://127.0.0.1:{{PAINEL_PORTA}};
         include {{CONF_DIR}}/painel-proxy-rede.conf;
     }
+    location = /setup {   # primeiro administrador (chave de instalação): poucas tentativas
+        limit_req zone=ar_pnl_entrada burst=5 nodelay;
+        limit_req_status 429;
+        proxy_pass http://127.0.0.1:{{PAINEL_PORTA}};
+        include {{CONF_DIR}}/painel-proxy-rede.conf;
+    }
     location = /2fa {
         limit_req zone=ar_pnl_entrada burst=5 nodelay;
         limit_req_status 429;

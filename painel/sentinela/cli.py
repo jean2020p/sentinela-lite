@@ -3,6 +3,9 @@ painel). A senha nunca vai na linha de comando: é perguntada (sem eco) ou lida 
 padrão (--senha-stdin, para instalador e automação).
 
   servir                         inicia o painel (o serviço chama isto)
+  setup [--arquivo F]            chave de instalação (uso único, 24 h) para criar o administrador
+                                 pelo navegador, na tela /setup; só sem administrador. Gerar de novo
+                                 invalida a anterior. --arquivo F grava CHAVE=... em F (instalador)
   criar-admin [--login L]        cria o administrador único (recusa se já existir)
   criar-admin --gerar            o mesmo, com uma senha PROVISÓRIA gerada (mostrada uma vez;
                                  troca obrigatória no primeiro acesso). --arquivo F grava em F
@@ -15,7 +18,7 @@ import getpass
 import os
 import sys
 
-from . import auditoria, contas, identidade
+from . import auditoria, contas, identidade, setup
 from .banco import Banco
 from .web import Config, servir
 
@@ -65,7 +68,20 @@ def principal(argv=None):
         return 0
     b = Banco(os.path.join(cfg.dados, "painel.db"))
     try:
-        if cmd == "criar-admin":
+        if cmd == "setup":
+            contas.recusar_se_ja_existe(b)
+            chave = setup.gerar(cfg.dados)
+            if "--arquivo" in args:
+                arq = args[args.index("--arquivo") + 1]
+                fd = os.open(arq, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    f.write(f"CHAVE={chave}\n")
+            else:
+                print(f"CHAVE DE INSTALAÇÃO: {chave}")
+                print("Vale por 24 horas e uma única vez. Abra o painel pela rede interna, no endereço")
+                print(f"  http://<IP deste servidor>:<porta do painel>/setup#chave={chave}")
+                print("(ou abra /setup e digite a chave) e crie o administrador. Gerar outra invalida esta.")
+        elif cmd == "criar-admin":
             login = args[args.index("--login") + 1] if "--login" in args else ""
             contas.recusar_se_ja_existe(b)   # antes de perguntar qualquer coisa
             if not login:

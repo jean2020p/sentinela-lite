@@ -818,8 +818,8 @@ switch ($Acao) {
         if (-not (Test-Path $py)) { $cpy = Get-Command python.exe -ErrorAction SilentlyContinue | Where-Object { $_.Source -notmatch 'WindowsApps' } | Select-Object -First 1; $py = $(if ($cpy) { $cpy.Source } else { '' }) }
         $pnl = Join-Path $Pasta 'proxy\painel\sentinela-painel.py'
         if (-not $py -or -not (Test-Path $pnl)) { Write-Host 'ERRO: o painel nao esta instalado (PAINEL=1 no .env e reaplique a configuracao).'; exit 1 }
-        if ($Ip -notin @('criar-admin', 'redefinir-senha', 'redefinir-2fa', 'desbloquear', 'mostrar', 'conferir-auditoria')) {
-            Write-Host 'Uso: acesso-restrito.ps1 painel criar-admin|redefinir-senha|redefinir-2fa|desbloquear|mostrar|conferir-auditoria'; exit 1
+        if ($Ip -notin @('setup', 'criar-admin', 'redefinir-senha', 'redefinir-2fa', 'desbloquear', 'mostrar', 'conferir-auditoria')) {
+            Write-Host 'Uso: acesso-restrito.ps1 painel setup|criar-admin|redefinir-senha|redefinir-2fa|desbloquear|mostrar|conferir-auditoria'; exit 1
         }
         $env:PAINEL_DADOS = Join-Path $env:ProgramData 'nginx-acesso-restrito-ip\painel'
         $extra = @(@($Arg3) + $Resto | Where-Object { $_ -ne '' })

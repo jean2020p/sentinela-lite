@@ -150,34 +150,42 @@ echo; echo "== Gerando a configuração..."
 ./gerar.sh .env
 echo; echo "== Instalando (com backup de tudo; se algo falhar, volta ao estado anterior)..."
 ./saida/linux/instalar.sh
-# ---- Painel: o administrador nasce com uma senha PROVISÓRIA, mostrada uma única vez ----------
-# Só num terminal (nunca num arquivo de log); no primeiro acesso o painel exige uma senha nova.
+# ---- Painel: o administrador é criado pelo navegador, na tela de setup, com uma chave de uso único ----
+# A chave aparece só no terminal (nunca num arquivo de log) e vale 24 h. No endereço, ela vem depois do
+# "#": o navegador não manda essa parte ao servidor, então ela também não fica no log do nginx.
 env_val() { sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" .env | tail -1 | tr -d '"\r'; }
 if [ "$(env_val PAINEL)" = 1 ] && systemctl is-active --quiet sentinela-painel 2>/dev/null \
    && ! /usr/local/sbin/acesso-restrito painel mostrar >/dev/null 2>&1; then
-  ip_rede="$(hostname -I 2>/dev/null | awk '{print $1}')"; porta_rede="$(env_val PAINEL_PORTA_REDE)"; dom_pnl="$(env_val PAINEL_DOMINIO)"
+  ip_rede="$(hostname -I 2>/dev/null | awk '{print $1}')"; porta_rede="$(env_val PAINEL_PORTA_REDE)"
+  porta_rede="${porta_rede:-8090}"; porta_pnl="$(env_val PAINEL_PORTA)"; porta_pnl="${porta_pnl:-18091}"
   if [ -t 1 ]; then
-    saida="$(/usr/local/sbin/acesso-restrito painel criar-admin --gerar --login admin 2>&1)" || true
-    senha="$(printf '%s\n' "$saida" | sed -n 's/^SENHA PROVISÓRIA: //p')"
-    if [ -n "$senha" ]; then
+    saida="$(/usr/local/sbin/acesso-restrito painel setup 2>&1)" || true
+    chave="$(sed -n 's/^CHAVE DE INSTALAÇÃO: //p' <<<"$saida")"
+    if [ -n "$chave" ]; then
       echo
       echo "=============================================================="
-      echo " PAINEL ADMINISTRATIVO"
-      echo "   Na rede interna:   http://${ip_rede:-<IP deste servidor>}:${porta_rede:-8090}"
-      [ -z "$dom_pnl" ] || echo "   De fora:           https://$dom_pnl/  (só com a verificação em duas etapas)"
-      echo "   Login:             admin"
-      echo "   Senha provisória:  $senha"
+      echo " PAINEL ADMINISTRATIVO: falta criar o administrador"
       echo
-      echo " ANOTE AGORA: esta senha NÃO será mostrada de novo."
-      echo " No primeiro acesso, o painel pede uma senha nova."
+      echo " Num computador da rede interna, abra no navegador:"
+      echo "   http://${ip_rede:-<IP deste servidor>}:${porta_rede}/setup#chave=$chave"
+      echo
+      echo " Defina o login e a senha; em seguida você já entra no painel"
+      echo " e configura o resto por lá."
+      echo
+      echo " Chave de instalação: $chave"
+      echo " Vale por 24 horas e uma única vez. Perdeu? sudo acesso-restrito painel setup"
+      echo
+      echo " Sem acesso pela rede interna? Por um túnel SSH:"
+      echo "   ssh -L ${porta_pnl}:127.0.0.1:${porta_pnl} ${SUDO_USER:-usuario}@${ip_rede:-servidor}"
+      echo "   e abra http://localhost:${porta_pnl}/setup#chave=$chave"
       echo "=============================================================="
     else
-      echo "AVISO: não consegui criar o administrador do painel: $saida"
-      echo "       Crie com: sudo acesso-restrito painel criar-admin --gerar"
+      echo "AVISO: não consegui gerar a chave de instalação do painel: $saida"
+      echo "       Gere com: sudo acesso-restrito painel setup"
     fi
   else
-    echo "Painel: crie o administrador num terminal com: sudo acesso-restrito painel criar-admin --gerar"
-    echo "       (a senha provisória aparece só na tela, nunca em arquivo de log)"
+    echo "Painel: para criar o administrador, rode num terminal: sudo acesso-restrito painel setup"
+    echo "       (a chave de instalação aparece só na tela, nunca em arquivo de log)"
   fi
 fi
 

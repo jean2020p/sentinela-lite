@@ -268,6 +268,27 @@ class Web(unittest.TestCase):
         r = Cliente(self.porta).req("GET", "/login", cab={"X-AR-Proxy": "0" * 64, "X-Real-IP": "8.8.4.4", "X-AR-Interna": "1"})
         self.assertEqual(r.status, 403)
 
+    def test_segredo_novo_no_disco_vale_sem_reiniciar(self):
+        # reinstalação: o nginx passou a mandar o segredo do arquivo, e o serviço do painel ficou com a cópia antiga
+        p = web.Handler.painel
+        velho, arqs = p.segredo_proxy, p.cfg.segredo_arquivos
+        novo = "b" * 64
+        arq = os.path.join(self.dir.name, "painel-segredo.conf")
+        with open(arq, "w", encoding="utf-8") as f:
+            f.write(f'proxy_set_header   X-AR-Proxy         "{novo}";\n')
+        try:
+            p.cfg.segredo_arquivos, p._releitura = [os.path.join(self.dir.name, "nao-existe"), arq], 0.0
+            cab = {"X-AR-Proxy": novo, "X-Forwarded-Proto": "http", "Host": "127.0.0.1:8090",
+                   "X-Real-IP": "127.0.0.1", "X-AR-Interna": "1"}
+            self.assertEqual(Cliente(self.porta).req("GET", "/estatico/painel.css", cab=cab).status, 200)
+            self.assertEqual(p.segredo_proxy, novo)
+            # um valor que não está em lugar nenhum continua recusado (e não relê a cada pedido)
+            p._releitura = 0.0
+            self.assertEqual(Cliente(self.porta).req("GET", "/login", cab=dict(cab, **{"X-AR-Proxy": "c" * 64})).status, 403)
+            self.assertEqual(p.segredo_proxy, novo)
+        finally:
+            p.segredo_proxy, p.cfg.segredo_arquivos = velho, arqs
+
     def test_host_estranho_recusado_dns_rebinding(self):
         r = Cliente(self.porta).req("GET", "/login", cab={"Host": f"mal.exemplo:{self.porta}"})
         self.assertEqual(r.status, 403)

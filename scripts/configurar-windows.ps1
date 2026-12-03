@@ -366,6 +366,23 @@ try {
             }
             if ((Get-Service $svcPnl).Status -ne 'Running') { Write-Passo "AVISO: o servico $svcPnl nao ficou em execucao (veja $Pasta\logs\painel.log). O resto segue normal." }
             else {
+                # autoteste: o painel abre de verdade pelo nginx (porta da rede interna)? Se nao, reinicia o
+                # servico (pega o segredo e a porta de novo) e testa outra vez; persistindo, diz o motivo
+                $prPnl = Get-EnvVal 'PAINEL_PORTA_REDE' '8090'
+                $testePnl = { try { (Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$prPnl/estatico/painel.css" -TimeoutSec 10).StatusCode -eq 200 } catch { $false } }
+                $okPnl = & $testePnl
+                if (-not $okPnl) {
+                    Write-Passo 'Painel: primeira conferencia falhou; reiniciando o servico do painel...'
+                    Restart-Service $svcPnl -Force -ErrorAction SilentlyContinue; Start-Sleep 4
+                    $okPnl = & $testePnl
+                }
+                if (-not $okPnl) {
+                    $donoPnl = @(Get-NetTCPConnection -State Listen -LocalPort ([int]$portaPnl) -ErrorAction SilentlyContinue | ForEach-Object {
+                        $pp = Get-CimInstance Win32_Process -Filter "ProcessId=$($_.OwningProcess)" -ErrorAction SilentlyContinue
+                        if ($pp -and $pp.ParentProcessId -ne (Get-CimInstance Win32_Service -Filter "Name='$svcPnl'").ProcessId) { "$($pp.Name) (PID $($pp.ProcessId))" } })
+                    if ($donoPnl) { Write-Passo "AVISO: o painel NAO abre: a porta interna $portaPnl esta ocupada por outro programa: $($donoPnl -join ', '). Feche-o ou mude PAINEL_PORTA no .env e reaplique." }
+                    else { Write-Passo "AVISO: o painel NAO abre pela rede interna (http://127.0.0.1:$prPnl). Veja $Pasta\logs\painel.log." }
+                }
                 $domPnl = Get-EnvVal 'PAINEL_DOMINIO' ''
                 Write-Passo "Painel administrativo em execucao: na rede interna http://<IP deste servidor>:$(Get-EnvVal 'PAINEL_PORTA_REDE' '8090') (neste computador: http://localhost:$(Get-EnvVal 'PAINEL_PORTA_REDE' '8090'))$(if ($domPnl) { "; de fora: https://$domPnl/" })."
                 $env:PAINEL_DADOS = $dadosPnl

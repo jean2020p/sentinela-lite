@@ -59,6 +59,12 @@ class Config:
         # o nginx da frente se identifica com este segredo (cabeçalho X-AR-Proxy); sem ele, os
         # cabeçalhos X-Real-IP e X-AR-Interna NÃO valem (qualquer um poderia mandá-los)
         self.segredo_proxy = env.get("PAINEL_SEGREDO_PROXY") or ""
+        # onde o segredo fica no disco (a mesma fonte do arquivo que o nginx inclui): se o nginx mandar
+        # outro valor (o serviço do painel ficou com uma cópia antiga), o painel relê e acompanha
+        self.segredo_arquivos = [a for a in (env.get("PAINEL_SEGREDO_ARQ") or (
+            os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "nginx-acesso-restrito-ip", "painel-segredo")
+            if os.name == "nt" else "/etc/sentinela-lite/painel-segredo"),
+            os.path.join(self.conf_dir, "painel-segredo.conf")) if a]
         # domínios pelos quais o painel é aberto (pelo nginx); acesso direto só por 127.0.0.1/localhost
         self.dominios = [d.strip().lower() for d in (env.get("PAINEL_DOMINIO") or "").split(",") if d.strip()]
 
@@ -70,6 +76,7 @@ class Painel:
         self.banco = Banco(os.path.join(cfg.dados, "painel.db"))
         self.mestra = cifra.carregar_chave(os.path.join(cfg.dados, "chave-2fa"))
         self.segredo_proxy = cfg.segredo_proxy or _segredo_arquivo(os.path.join(cfg.dados, "segredo-proxy"))
+        self._releitura = self._aviso_segredo = 0.0
         self.servidor = servidor.Servidor(cfg.conf_dir, cfg.agente_expira)
         self.paises = origem.Paises(os.path.join(cfg.conf_dir, "listas", "paises.db"))
         if cfg.executor == "simulado":
@@ -85,6 +92,33 @@ class Painel:
         self.saude = saude.Saude(self.executor)   # "operando normalmente?" (em segundo plano)
         # rodapé (só depois de entrar): a versão instalada
         paginas.VERSAO = _versao_instalada(cfg.conf_dir)
+
+
+def _conferir_segredo(painel, recebido):
+    """O segredo que o nginx mandou confere? Se não, relê a fonte no disco (no máximo a cada 5 s): o
+    nginx inclui um arquivo gerado dela, e o serviço do painel pode ter ficado com uma cópia antiga
+    (reinstalação, segredo recriado). Só arquivos que apenas o administrador/SYSTEM gravam."""
+    if _igual(recebido, painel.segredo_proxy):
+        return True
+    agora = time.monotonic()
+    if agora - painel._releitura < 5:
+        return False
+    painel._releitura = agora
+    for arq in painel.cfg.segredo_arquivos:
+        try:
+            with open(arq, encoding="utf-8", errors="replace") as f:
+                m = re.search(r"(?<![0-9a-f])([0-9a-f]{64})(?![0-9a-f])", f.read())
+        except OSError:
+            continue
+        if m and _igual(recebido, m.group(1)):
+            painel.segredo_proxy = m.group(1)
+            print(f"painel: segredo do nginx atualizado a partir de {arq}", file=sys.stderr, flush=True)
+            return True
+    if agora - painel._aviso_segredo > 60:
+        painel._aviso_segredo = agora
+        print("painel: pedido pelo nginx com segredo (X-AR-Proxy) diferente do configurado; reaplique a configuração",
+              file=sys.stderr, flush=True)
+    return False
 
 
 def _versao_instalada(conf_dir):
@@ -161,7 +195,7 @@ class Handler(BaseHTTPRequestHandler):
         segredo = self.headers.get("X-AR-Proxy", "")
         self.host_ok = True
         pelo_nginx = False
-        if local and segredo and _igual(segredo, self.painel.segredo_proxy) and xr:
+        if local and segredo and xr and _conferir_segredo(self.painel, segredo):
             # pelo nginx da frente (provou o segredo): o IP, a rede interna e o protocolo que ELE informou
             pelo_nginx = True
             self.ip = xr

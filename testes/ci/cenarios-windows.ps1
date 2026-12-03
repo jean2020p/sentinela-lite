@@ -184,7 +184,7 @@ Confere 'corpo grande demais (413) = pagina generica' '413 sim' "$(Get-Cod $Fora
 $exame = Join-Path $Trab 'exame.pdf'; $b = New-Object byte[] 4900000; (New-Object Random).NextBytes($b); [IO.File]::WriteAllBytes($exame, $b)
 $c = Get-Cod $Fora '/api/atendimento/anexarArquivo' @('-F', "file=@$exame;type=application/pdf")
 Confere 'anexo de exame de 4,9 MB, de fora, chega ao sistema' '200 True' "$c $([IO.File]::ReadAllText($Corpo) -match 'POST recebido')"
-$imp = Join-Path $Trab 'importacao.zip'; $fs = [IO.File]::Create($imp); $fs.SetLength(52000000); $fs.Close()
+$imp = Join-Path $Trab 'importacao.zip'; $fs = [IO.File]::Create($imp); $fs.SetLength(60000000); $fs.Close()
 Confere 'envio acima de ESUS_LIMITE_ENVIO (50m) = 413' '413' (Get-Cod $Fora '/api/transmissao/importarFichas' @('-F', "file=@$imp"))
 Remove-Item $exame, $imp -Force -ErrorAction SilentlyContinue
 $c80 = & curl.exe -s -m 10 -o $Corpo -w '%{http_code}' --interface $Fora --resolve "${Dom}:80:127.0.0.1" "http://$Dom/" 2>$null

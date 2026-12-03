@@ -169,7 +169,7 @@ confere "corpo grande demais (413) = página genérica" "413 sim" "$c $(generica
 head -c 4900000 /dev/urandom > "$TRAB/exame.pdf"
 c="$(cod $FORA /api/atendimento/anexarArquivo -F "file=@$TRAB/exame.pdf;type=application/pdf")"
 confere "anexo de exame de 4,9 MB, de fora, chega ao sistema" "200 sim" "$c $(grep -q 'POST recebido' "$TRAB/corpo" && echo sim || echo nao)"
-head -c 52000000 /dev/zero > "$TRAB/importacao.zip"
+head -c 60000000 /dev/zero > "$TRAB/importacao.zip"
 c="$(cod $FORA /api/transmissao/importarFichas -F "file=@$TRAB/importacao.zip")"; confere "envio acima de ESUS_LIMITE_ENVIO (50m) = 413" 413 "$c"
 rm -f "$TRAB/exame.pdf" "$TRAB/importacao.zip"
 simulador desliga; c="$(cod $FORA /)"; confere "sistema fora do ar (502) = página genérica" "502 sim" "$c $(generica)"; simulador liga

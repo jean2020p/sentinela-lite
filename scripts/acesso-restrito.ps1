@@ -727,7 +727,14 @@ function Show-Diagnostico([switch]$SemSair, [switch]$Rapido) {
     }
     $w = (& w32tm /query /source 2>$null | Out-String).Trim(); $wOk = $LASTEXITCODE -eq 0
     $st = Get-Service W32Time -ErrorAction SilentlyContinue
-    if (-not $st -or $st.Status -ne 'Running') { $wOk = $false; $w = 'servico Horario do Windows (W32Time) parado' }
+    # Parado mas nao desativado: no Windows 10/11 fora de dominio o W32Time inicia sob demanda (gatilho) e
+    # para sozinho; vale a configuracao (Type/NtpServer no registro), nao o estado do servico.
+    if ($st -and $st.Status -ne 'Running' -and $st.StartType -ne 'Disabled') {
+        $pw = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\W32Time\Parameters' -ErrorAction SilentlyContinue
+        if ($pw -and $pw.Type -and $pw.Type -ne 'NoSync') { $wOk = $true; $w = "sob demanda, $($pw.Type) $(($pw.NtpServer -split ',')[0])".Trim() }
+        else { $wOk = $false; $w = 'W32Time configurado sem sincronizacao (NoSync)' }
+    }
+    elseif (-not $st -or $st.Status -ne 'Running') { $wOk = $false; $w = 'servico Horario do Windows (W32Time) desativado' }
     if (-not $wOk -or $w -match 'Local CMOS Clock|Free-running|Rel.gio CMOS' -or -not $w) { Add-Resultado $(if ($env_['OUVINTE'] -eq '1') { 'ERRO' } else { 'AVISO' }) "relogio sem sincronizacao de rede ($w): os sinais dos agentes podem ser recusados (w32tm /resync)" } else { Add-Resultado 'OK' "relogio sincronizado (fonte: $w)" }
     try { $det = @(Get-MpThreatDetection -ErrorAction Stop | Where-Object { ($_.Resources -join ' ') -match 'nginx-acesso-restrito' })
         if ($det) { Add-Resultado 'ERRO' "o antivirus (Defender) detectou/bloqueou arquivos da proxy ($($det.Count) ocorrencia(s))" } else { Add-Resultado 'OK' 'antivirus (Defender): nenhuma deteccao nos arquivos da proxy' } }

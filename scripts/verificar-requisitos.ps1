@@ -61,7 +61,12 @@ if (-not $Agente) {
     else { Falta 'servico do Firewall do Windows (MpsSvc) desativado: a protecao das portas internas depende dele' }
 }
 $s = Get-Svc 'W32Time'
-if ($s -and $s.State -eq 'Running') { Ok 'Horario do Windows (W32Time) em execucao' } else { Aviso 'Horario do Windows (W32Time) parado: os sinais dos agentes e os certificados dependem da hora certa (w32tm /resync)' }
+# No Windows 10/11 fora de dominio o W32Time e "Manual (inicio por gatilho)": sobe para sincronizar e para
+# sozinho. Parado NAO e problema; so avisa se estiver desativado ou configurado sem sincronizacao (NoSync).
+$tipoW32 = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\W32Time\Parameters' -Name Type -ErrorAction SilentlyContinue).Type
+if (-not $s -or $s.StartMode -eq 'Disabled') { Aviso 'Horario do Windows (W32Time) desativado: os sinais dos agentes e os certificados dependem da hora certa' }
+elseif ($tipoW32 -eq 'NoSync') { Aviso 'Horario do Windows sem sincronizacao de rede (W32Time Type=NoSync): os sinais dos agentes e os certificados dependem da hora certa' }
+else { Ok 'sincronizacao de horario do Windows ativa' }
 
 # ---- portas (so a proxy) ----------------------------------------------------------------------
 if (-not $Agente -and (Test-Comando 'Get-NetTCPConnection')) {

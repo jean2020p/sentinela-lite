@@ -180,6 +180,13 @@ $cab = Join-Path $Trab 'cab.txt'
 Confere 'redirecionamento do sistema preservado' '302 True' "$(Get-Cod $Fora '/redireciona' @('-D', $cab)) $([bool](Select-String -Path $cab -Pattern '^location:' -Quiet))"
 $grande = Join-Path $Trab 'grande.json'; [IO.File]::WriteAllText($grande, ('a' * 11000000))   # acima do limite de 10 MB do GraphQL
 Confere 'corpo grande demais (413) = pagina generica' '413 sim' "$(Get-Cod $Fora '/api/graphql' @('-X', 'POST', '-H', 'Content-Type: application/json', '--data-binary', "@$grande")) $(Test-Generica)"
+# upload legitimo: anexo de exame do PEC (ate 5 MB) passa (vai a arquivo temporario do nginx); acima de ESUS_LIMITE_ENVIO (50m) nao
+$exame = Join-Path $Trab 'exame.pdf'; $b = New-Object byte[] 4900000; (New-Object Random).NextBytes($b); [IO.File]::WriteAllBytes($exame, $b)
+$c = Get-Cod $Fora '/api/atendimento/anexarArquivo' @('-F', "file=@$exame;type=application/pdf")
+Confere 'anexo de exame de 4,9 MB, de fora, chega ao sistema' '200 True' "$c $([IO.File]::ReadAllText($Corpo) -match 'POST recebido')"
+$imp = Join-Path $Trab 'importacao.zip'; $fs = [IO.File]::Create($imp); $fs.SetLength(52000000); $fs.Close()
+Confere 'envio acima de ESUS_LIMITE_ENVIO (50m) = 413' '413' (Get-Cod $Fora '/api/transmissao/importarFichas' @('-F', "file=@$imp"))
+Remove-Item $exame, $imp -Force -ErrorAction SilentlyContinue
 $c80 = & curl.exe -s -m 10 -o $Corpo -w '%{http_code}' --interface $Fora --resolve "${Dom}:80:127.0.0.1" "http://$Dom/" 2>$null
 Confere 'HTTP -> HTTPS (redirecionamento da proxy, sem corpo)' '301 0' "$c80 $((Get-Item $Corpo).Length)"
 Set-Simulador $false

@@ -371,6 +371,14 @@ function New-Alvo([string]$alvo) {
         }
         $portasSis += [int]$portaSis
 
+        # tamanho maximo de um envio (upload): padrao 50m. O e-SUS PEC recusa anexo de 5 MB ou mais
+        # e cada ficha do Territorio tem poucos KB; 50m sobra para importacoes (zip de fichas, CNES).
+        $envio = (Get-Valor "${P}_LIMITE_ENVIO" '50m').ToLower()
+        Assert-Formato "${P}_LIMITE_ENVIO" $envio '^[1-9][0-9]{0,4}[mg]$'
+        if ($alvo -eq 'linux' -and $envio.EndsWith('m') -and [int]$envio.TrimEnd('m') -lt 6) {
+            Write-Warning "${P}_LIMITE_ENVIO=${envio}: o e-SUS PEC aceita anexo de exame de ate 5 MB; abaixo de 6m esse envio pode falhar."
+        }
+
         $rotas = ''
         foreach ($r in Get-Lista (Get-Valor "${P}_ROTAS_RESTRITAS")) {
             Assert-Formato "${P}_ROTAS_RESTRITAS" $r $RX_ROTA
@@ -417,7 +425,7 @@ function New-Alvo([string]$alvo) {
         $map = [ordered]@{ ACME_ROOT = $acmeRoot; NOME = $nome; DOMINIO = $dom; UPSTREAM = $ups; SSL_CERT = $cert; SSL_KEY = $key
                            CONF_DIR = $confDir; LOG_DIR = $logDir; INSPECAO_PORTA = $porta; TLS_PROTOCOLOS = $tlsProt
                            HTTP2 = $http2; TLS_SESSION_TICKETS = $tlsTickets; TLS_EARLY_DATA = $tlsEarly; SISTEMA = $P.ToLower()
-                           BLOQ = $bloq; INTERNA = $interna; PORTA_URL = $portaUrl; PORTA = $portaSis; CLIENTE = $(if ($cli) { $cli } else { '-' }) }
+                           BLOQ = $bloq; INTERNA = $interna; PORTA_URL = $portaUrl; PORTA = $portaSis; CLIENTE = $(if ($cli) { $cli } else { '-' }); LIMITE_ENVIO = $envio }
         foreach ($k in $map.Keys) { $c = $c.Replace("{{$k}}", [string]$map[$k]) }
         Write-Saida "$cfgOut\sistemas\$($P.ToLower()).conf" $c
         if ($alvo -eq 'linux') {

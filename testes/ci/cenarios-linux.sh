@@ -165,6 +165,13 @@ c="$(cod $FORA /redireciona -D "$TRAB/cab")"; confere "redirecionamento do siste
 head -c 11000000 /dev/zero | tr '\0' a > "$TRAB/grande.json"   # acima do limite de 10 MB do GraphQL
 c="$(cod $FORA /api/graphql -X POST -H 'Content-Type: application/json' --data-binary @"$TRAB/grande.json")"
 confere "corpo grande demais (413) = página genérica" "413 sim" "$c $(generica)"
+# upload legítimo: anexo de exame do PEC (até 5 MB) passa (vai a arquivo temporário do nginx); acima de ESUS_LIMITE_ENVIO (50m) não
+head -c 4900000 /dev/urandom > "$TRAB/exame.pdf"
+c="$(cod $FORA /api/atendimento/anexarArquivo -F "file=@$TRAB/exame.pdf;type=application/pdf")"
+confere "anexo de exame de 4,9 MB, de fora, chega ao sistema" "200 sim" "$c $(grep -q 'POST recebido' "$TRAB/corpo" && echo sim || echo nao)"
+head -c 52000000 /dev/zero > "$TRAB/importacao.zip"
+c="$(cod $FORA /api/transmissao/importarFichas -F "file=@$TRAB/importacao.zip")"; confere "envio acima de ESUS_LIMITE_ENVIO (50m) = 413" 413 "$c"
+rm -f "$TRAB/exame.pdf" "$TRAB/importacao.zip"
 simulador desliga; c="$(cod $FORA /)"; confere "sistema fora do ar (502) = página genérica" "502 sim" "$c $(generica)"; simulador liga
 
 secao "5. Só pelo domínio (acesso pelo IP não chega ao sistema)"

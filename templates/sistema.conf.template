@@ -44,7 +44,7 @@ server {
     # obsoleta), o HTTP/2 vale para todos; troque lá por "http2 on;" no server.
     http2 {{HTTP2}};
 
-    client_max_body_size 50m;
+    client_max_body_size {{LIMITE_ENVIO}};   # <SISTEMA>_LIMITE_ENVIO (padrão 50m)
 {{LIMITES}}
 
     # IPs bloqueados e zonas de segurança (<SISTEMA>_ZONAS): quem não pode

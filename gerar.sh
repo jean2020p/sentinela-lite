@@ -333,6 +333,14 @@ geo \$ar_pais_ok { default 1; }")"
     fi
     portas_sis+=" $porta"
 
+    # tamanho máximo de um envio (upload): padrão 50m. O e-SUS PEC recusa anexo de 5 MB ou mais
+    # e cada ficha do Território tem poucos KB; 50m sobra para importações (zip de fichas, CNES).
+    local envio; envio="$(val "${P}_LIMITE_ENVIO" 50m | tr 'MG' 'mg')"
+    exige "${P}_LIMITE_ENVIO" "$envio" '^[1-9][0-9]{0,4}[mg]$'
+    if [ "$alvo" = linux ] && [ "${envio%m}" != "$envio" ] && [ "${envio%m}" -lt 6 ]; then
+      echo "AVISO: ${P}_LIMITE_ENVIO=$envio: o e-SUS PEC aceita anexo de exame de até 5 MB; abaixo de 6m esse envio pode falhar." >&2
+    fi
+
     local rotas="" r rx bloco
     while read -r r; do
       exige "${P}_ROTAS_RESTRITAS" "$r" "$RX_ROTA"; r="${r%/}"; rx="${r//./\\.}"
@@ -384,11 +392,11 @@ geo \$ar_pais_ok { default 1; }")"
     c="$(troca "$c" SERVIDOR_INSPECAO "$inspecao")"; c="$(troca "$c" LIMITES "$limites")"; c="$(troca "$c" ERROS_SISTEMA "$erros_sistema")"
     c="$(troca "$c" SERVIDOR_AGENTES "$ag_srv")"
     local n; n="$(printf '%s' "$P" | tr 'A-Z' 'a-z')"
-    for k in ACME_ROOT NOME DOMINIO UPSTREAM SSL_CERT SSL_KEY CONF_DIR LOG_DIR INSPECAO_PORTA TLS_PROTOCOLOS HTTP2 TLS_SESSION_TICKETS TLS_EARLY_DATA SISTEMA BLOQ INTERNA PORTA_URL PORTA CLIENTE; do
+    for k in ACME_ROOT NOME DOMINIO UPSTREAM SSL_CERT SSL_KEY CONF_DIR LOG_DIR INSPECAO_PORTA TLS_PROTOCOLOS HTTP2 TLS_SESSION_TICKETS TLS_EARLY_DATA SISTEMA BLOQ INTERNA PORTA_URL PORTA CLIENTE LIMITE_ENVIO; do
       case $k in ACME_ROOT) v="$acme_root";; NOME) v="$nome";; DOMINIO) v="$dom";; UPSTREAM) v="$ups";; SSL_CERT) v="$cert";; SSL_KEY) v="$key";;
                  CONF_DIR) v="$conf_dir";; LOG_DIR) v="$log_dir";; INSPECAO_PORTA) v="$INSPECAO_PORTA";; TLS_PROTOCOLOS) v="$TLS_PROTOCOLOS";;
                  HTTP2) v="$HTTP2";; TLS_SESSION_TICKETS) v="$TLS_SESSION_TICKETS";; TLS_EARLY_DATA) v="$TLS_EARLY_DATA";; SISTEMA) v="$n";;
-                 BLOQ) v="$bloq";; INTERNA) v="$interna";; PORTA_URL) v="$porta_url";; PORTA) v="$porta";; CLIENTE) v="${cli:--}";; esac
+                 BLOQ) v="$bloq";; INTERNA) v="$interna";; PORTA_URL) v="$porta_url";; PORTA) v="$porta";; CLIENTE) v="${cli:--}";; LIMITE_ENVIO) v="$envio";; esac
       c="$(troca "$c" "$k" "$v")"
     done
     grava "$cfg_out/sistemas/$n.conf" "$c"

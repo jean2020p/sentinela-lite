@@ -69,3 +69,20 @@ sudo ./saida/linux/instalar.sh
 **Depois de reverter**, o e-SUS volta a usar o SSL próprio (certmgr) e a porta de antes. Se ele usava a porta 80/443, a proxy precisa estar removida (os comandos acima já fazem nessa ordem).
 
 **Testado:** Linux com o e-SUS PEC 5.6.5 real com SSL próprio (formato de produção, porta 8443): instalação preparou o e-SUS e a proxy respondeu 200; `reverter.sh --remover` devolveu o e-SUS com os 4 arquivos **idênticos** (hash) e HTTPS na 8443. Windows com a estrutura do e-SUS (mesma pasta, `standalone.bat`, `certmgr`, serviço `e-SUS-PEC`) em HTTPS: instalador preparou, desinstalador devolveu os arquivos idênticos em 13 s, reinstalação com `/RESTAURAR=1` preparou de novo.
+
+## O que passa pela proxy (e-SUS PEC 5.6 e aplicativos)
+
+Levantado no código do PEC 5.6.1, no APK do e-SUS Território 5.2.5 e num banco real, e conferido com o e-SUS 5.6.5 pela proxy como acesso externo. As respostas foram iguais às do acesso direto. A única diferença intencional é o `/reset`, que dá 404 de fora.
+
+| Quem | Rota | Como envia | Tamanho real |
+|---|---|---|---|
+| PEC no navegador | `/`, `/static/...`, `/api/graphql`, `/api/auth/...`, `/atmosphere/...` | GraphQL sempre `POST` JSON | pequeno |
+| e-SUS Território / app ACS / AD | `/services` (antigos: `/esus/services`) | Thrift JSON (`application/x-thrift`), **uma ficha por requisição**, tempo limite de 60 s no app | ficha ACS de até 3,4 KB (média de 300 a 700 B); cerca de 6 KB por requisição no pior caso |
+| Anexo de exame (PDF/JPEG/PNG) | `/api/atendimento/anexarArquivo` | multipart | **o PEC recusa a partir de 5 MB** (front e backend); o maior real visto foi 4,5 MB |
+| Importações (fichas zip, cidadão, Bolsa Família, CNES) | `/api/transmissao/importarFichas`, `/api/importarcidadao`, `/api/bolsa-familia/importar`, `/api/cnes/` | multipart | o PEC só tem o limite geral de 5 GB; o maior lote real foi de 19 mil fichas (14 MB descompactados) |
+| Painel de chamadas, mapa territorial, recebimento CDS, integrações | `/api/painel-chamadas/...`, `/api/mapaTiles`, `/api/v1/recebimento/ficha`... | REST | pequeno |
+
+- **Limite de envio:** `ESUS_LIMITE_ENVIO`, padrão e recomendado `50m`. Nunca use menos de `6m`, porque quebra o anexo de exames. Aumente só se uma importação receber erro 413.
+- **Onde o anexo é gravado:** na pasta configurada no próprio PEC (`ANEXOARQUIVOSDIRETORIO`), que pode ser um NAS mapeado. Quem grava é o servidor do PEC, pela rede interna, então a proxy não participa dessa etapa.
+- **Tablets Android antigos:** o app aceita Android 5.0 ou mais novo. Os tablets com Android abaixo do 10 não têm TLS 1.3, então não use `TLS_PROTOCOLOS=TLSv1.3` sozinho. O app nunca ignora erro de certificado: use certificado válido (o Let's Encrypt é o padrão).
+- **Upload maior que 16 KB:** o nginx grava o envio num arquivo temporário antes de repassá-lo, e isso funciona com o confinamento do serviço no Linux.

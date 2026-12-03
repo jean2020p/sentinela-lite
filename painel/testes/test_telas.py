@@ -212,6 +212,17 @@ class Telas(unittest.TestCase):
             self.assertIn(trecho, self.get(caminho), caminho)
         self.assertIn("Modo de demonstração", self.get("/"))
 
+    def test_remover_excecao_nao_desbloqueia(self):
+        x = web.Handler.painel.executor
+        x.executar("liberar", {"ip": "198.51.100.88", "zona": "UBS_TESTE"})
+        x.executar("bloquear", {"ip": "198.51.100.88", "motivo": "teste", "validade": "", "confirmar": "1"})
+        r = self.post("/excecoes/remover", {"ip": "198.51.100.88"})
+        self.assertEqual(r.status, 303)
+        s = web.Handler.painel.servidor
+        self.assertFalse(any(z["ip"] == "198.51.100.88" for z in s.zonas()))
+        self.assertTrue(any(b["ip"] == "198.51.100.88" for b in s.bloqueios()))   # o bloqueio continua
+        x.executar("desbloquear", {"ip": "198.51.100.88"})
+
     def test_saude(self):
         itens = saude.ler("lixo\n[OK] nginx em execução\n[AVISO] certificado de a.b vence em 20 dias\n[ERRO] sistema de a.b NÃO responde")
         self.assertEqual([n for n, _ in itens], [saude.OK, saude.AVISO, saude.ERRO])

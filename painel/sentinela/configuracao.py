@@ -62,6 +62,16 @@ def ler(texto):
     return d
 
 
+def ler_base(texto):
+    """As linhas "#ENV CHAVE=valor" de "config mostrar": o .env sozinho (sem o painel.env)."""
+    d = {}
+    for linha in (texto or "").splitlines():
+        m = re.match(r"^#ENV ([A-Z_][A-Z0-9_]*)=(.*)$", linha.strip())
+        if m:
+            d[m.group(1)] = m.group(2)
+    return d
+
+
 def lista(v):
     return [x for x in re.split(r"[,;\s]+", v or "") if x]
 
@@ -91,15 +101,22 @@ def destino(upstream):
 
 
 # ---- validação dos formulários (mensagens para quem não conhece o .env) ---------------
+# códigos de país (ISO 3166-1; EU aparece nas listas dos registros regionais)
+PAISES_ISO = frozenset("AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET EU FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW".split())
+
+
 def _ips(texto, campo, obrigatorio=False):
     itens = lista(texto)
     if obrigatorio and not itens:
         raise ErroConfig(f"{campo}: informe pelo menos um IP ou faixa")
     for i in itens:
         try:
-            ipaddress.ip_network(i, strict=False)
+            n = ipaddress.ip_network(i, strict=False)
         except ValueError:
             raise ErroConfig(f"{campo}: '{i}' não é um IP nem uma faixa (ex.: 200.10.20.30 ou 192.168.0.0/16)")
+        if n.prefixlen < (8 if n.version == 4 else 16):
+            raise ErroConfig(f"{campo}: '{i}' é uma faixa larga demais (seria boa parte da internet). "
+                             "Use o IP público da Secretaria e as redes internas (ex.: 192.168.0.0/16)")
     return ",".join(itens)
 
 
@@ -180,6 +197,11 @@ def gravar_host(cfg, h):
     novo = dict(cfg)
     p = h["prefixo"]
     sis = lista(novo.get("SISTEMAS", "ESUS,SAIS"))
+    for outro in sis:
+        if outro != p and novo.get(f"{outro}_DOMINIO", "").lower() == h["DOMINIO"]:
+            raise ErroConfig(f"O domínio {h['DOMINIO']} já é do host {outro}: cada host precisa de um domínio próprio")
+    if h["ATIVO"] != "1" and not any(novo.get(f"{x}_ATIVO") == "1" for x in sis if x != p):
+        raise ErroConfig("Não dá para desligar o último host ligado (a proxy ficaria sem nenhum sistema)")
     if p not in sis:
         sis.append(p)
     novo["SISTEMAS"] = ",".join(sis)
@@ -279,6 +301,10 @@ def gerais_do_formulario(f, cfg, chaves):
             pp = [x.upper() for x in lista(v)]
             if not pp or any(not re.fullmatch(r"[A-Z]{2}", x) for x in pp):
                 raise ErroConfig("Países permitidos: códigos de 2 letras separados por vírgula (ex.: BR ou BR, PT)")
+            ruins = [x for x in pp if x not in PAISES_ISO]
+            if ruins:
+                raise ErroConfig(f"Países permitidos: código desconhecido {', '.join(ruins)}"
+                                 + (" (Reino Unido é GB)" if "UK" in ruins else "") + ". Use os códigos de 2 letras da lista.")
             novo[k] = ",".join(sorted(set(pp), key=pp.index))
         elif t == "portas":
             pp = lista(v)
@@ -291,6 +317,8 @@ def gerais_do_formulario(f, cfg, chaves):
         raise ErroConfig("Firewall restrito exige os IPs da equipe de TI (gestão), senão a equipe perde o acesso à máquina")
     if novo.get("FIREWALL_PROXY_RESTRITA") == "1" and novo.get("FIREWALL_RESTRITO") != "1":
         raise ErroConfig("Proxy fechada no firewall exige o firewall restrito ligado")
+    if "PORTA_AGENTES" in chaves and novo.get("PORTA_AGENTES") in ("80", "443", "18089", "18090", "18091"):
+        raise ErroConfig("Porta dos agentes: use outra (80 e 443 são dos sistemas; 18089 a 18091 são internas da proxy). Ex.: 8443")
     return novo
 
 
@@ -335,6 +363,19 @@ def sufixo_host(k, *cfgs):
     return ""
 
 
+_LISTAS = re.compile(r"^(IPS_LIBERADOS|IPS_GESTAO|SISTEMAS|CLIENTES|GEO_PAISES|PORTAS_PUBLICAS|.+_IPS_LIBERADOS|.+_ZONAS|.+_ROTAS_RESTRITAS)$")
+
+
+def _norm(k, v):
+    """Valor para comparar: listas sem diferença de separador/espaço/maiúsculas (não é alteração)."""
+    if _LISTAS.match(k):
+        itens = lista(v)
+        if k in ("GEO_PAISES", "SISTEMAS", "CLIENTES") or k.endswith("_ZONAS"):
+            itens = [x.upper() for x in itens]
+        return ",".join(itens)
+    return v
+
+
 def efetivo(cfg, k):
     if k in cfg:
         return cfg[k]
@@ -349,7 +390,7 @@ def diferencas(atual, novo):
     base = {**atual, **{k: v for k, v in novo.items()}}
     for k in sorted(set(atual) | set(novo)):
         a, d = efetivo(atual, k), efetivo(novo, k)
-        if a == d:
+        if _norm(k, a) == _norm(k, d):
             continue
         sufixo = sufixo_host(k, atual, novo)
         arriscada = k in RISCO_GERAL or sufixo in RISCO_HOST or k.endswith("_IPS_LIBERADOS")
@@ -357,9 +398,13 @@ def diferencas(atual, novo):
     return saida
 
 
-def conteudo(cfg):
-    """Dicionário -> texto CHAVE=valor (o que vai para o servidor)."""
-    return "".join(f"{k}={v}\n" for k, v in sorted(cfg.items()))
+def conteudo(cfg, base=None):
+    """Dicionário -> texto CHAVE=valor (o que vai para o servidor). Com a base (o .env), só o que
+    difere dela: o .env continua mandando no resto (e editar o .env volta a ter efeito)."""
+    if base is None:
+        return "".join(f"{k}={v}\n" for k, v in sorted(cfg.items()))
+    chaves = sorted(set(cfg) | set(base))
+    return "".join(f"{k}={cfg.get(k, '')}\n" for k in chaves if _norm(k, efetivo(cfg, k)) != _norm(k, efetivo(base, k)))
 
 
 # ---- rascunho (edições ainda não aplicadas) ------------------------------------------------
@@ -384,5 +429,27 @@ class Rascunho:
     def descartar(self):
         try:
             os.remove(self.arq)
+        except OSError:
+            pass
+
+    # aplicada esperando confirmação: o rascunho fica guardado até confirmar (se voltar sozinha,
+    # as alterações não se perdem: voltam ao rascunho)
+    def _pend(self):
+        return self.arq.replace(".json", "-pendente.json")
+
+    def guardar_pendente(self):
+        if os.path.isfile(self.arq):
+            os.replace(self.arq, self._pend())
+
+    def tem_pendente(self):
+        return os.path.isfile(self._pend())
+
+    def restaurar_pendente(self):
+        if os.path.isfile(self._pend()):
+            os.replace(self._pend(), self.arq)
+
+    def descartar_pendente(self):
+        try:
+            os.remove(self._pend())
         except OSError:
             pass

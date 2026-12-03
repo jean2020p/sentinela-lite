@@ -63,7 +63,8 @@ def _executar(h, acao, p, alvo=""):
 def _resultado(h, r, destino, sucesso=""):
     if r is not None:
         if r.ok:
-            h.avisar(aviso=sucesso or r.mensagem())
+            avisos = [re.sub(r"^AVISO:\s*", "", l.strip()) for l in r.saida.splitlines() if l.strip().startswith("AVISO")]
+            h.avisar(aviso=(sucesso or r.mensagem()) + "".join(" Atenção: " + a for a in avisos))
         else:
             h.avisar(erro=r.saida.replace("ERRO: ", "") or r.mensagem())
     h.ir(destino)
@@ -218,9 +219,16 @@ def visao_geral(h):
     _pagina(h, "Visão geral", corpo, "/", subtitulo="Situação da proxy, dos agentes e dos bloqueios")
 
 
+_ORIGEM_CACHE = {}
+
+
 def _cartao_origem(h):
-    """Visão geral: os países com mais acessos nas últimas 24 h."""
-    res = origem.resumo(h.painel.cfg.log_acesso, h.painel.paises, 24)
+    """Visão geral: os países com mais acessos nas últimas 24 h (lido do log no máximo 1 vez por minuto)."""
+    c = _ORIGEM_CACHE.get("v")
+    if not c or time.time() - c[0] > 60:
+        c = (time.time(), origem.resumo(h.painel.cfg.log_acesso, h.painel.paises, 24))
+        _ORIGEM_CACHE["v"] = c
+    res = c[1]
     if not res["total"]:
         return ""
     lis = "".join(f'<li><span>{e(p["nome"])} <span class="sub">{e(p["cc"])}</span></span>'
@@ -307,6 +315,10 @@ def consultar(h):
             cc = h.painel.paises.pais(r["ip"])
             if cc not in ("--", "LO"):
                 sel.append(selo(f"{origem.nome_pais(cc)} ({cc})", "neutro"))
+            geo = _paises_permitidos(_srv(h))
+            barrado_pais = bool(geo) and cc not in geo and cc not in ("LO",) and not r["interna"] and not r["zona"]
+            if barrado_pais:
+                sel.append(selo(f"Barrado pelo bloqueio por país (permitidos: {', '.join(sorted(geo))})", "perigo"))
             zc, zx = servidor.cliente_de(r["zona"])
             sel.append(selo(f'Zona {zx}' + (f' (cliente {zc})' if zc else ""), "info") if r["zona"] else selo("Sem zona", "neutro"))
             if r["interna"]:
@@ -330,7 +342,8 @@ def consultar(h):
                 acoes.append(f'<a class="botao azul-leve" href="{e(url("/excecoes", ip=r["ip"]))}">{icone("escudo")}Liberar numa zona</a>')
             linhas = [f'<tr><td><strong>{e(a["sistema"])}</strong><span class="sub">{e(a["dominio"])}'
                       f'{"" if a["porta"] == 443 else ":" + str(a["porta"])}</span></td><td>{_cli_selo(a["cliente"], "Sem cliente")}</td>'
-                      f'<td>{selo("Permitido", "ok") if a["ok"] else selo("Negado", "perigo")}</td><td>{e(a["por"])}</td></tr>'
+                      f'<td>{selo("Negado", "perigo") if barrado_pais else selo("Permitido", "ok") if a["ok"] else selo("Negado", "perigo")}</td>'
+                      f'<td>{"bloqueio por país" if barrado_pais else e(a["por"])}</td></tr>'
                       for a in r["acessos"]]
             det = ""
             info = origem.ipinfo(r["ip"], h.painel.cfg.ipinfo_token)
@@ -339,7 +352,7 @@ def consultar(h):
                 det += f'<p class="miudo">{e(lugar)}{" · " + e(info["provedor"]) if info["provedor"] else ""} <span class="sub">(ipinfo.io)</span></p>'
             if r["bloqueio"]:
                 bl = r["bloqueio"]
-                det = (f'<p class="miudo">Bloqueado em {e(bl["quando"] or "-")} por {e(bl["quem"] or "-")}: '
+                det += (f'<p class="miudo">Bloqueado em {e(bl["quando"] or "-")} por {e(bl["quem"] or "-")}: '
                        f'{e(bl["motivo"] or "sem motivo")}</p>')
             corpo += cartao("Resultado",
                             f'<div class="resultado-ip"><span class="ip">{e(r["ip"])}</span><div class="selos">{"".join(sel)}</div></div>'
@@ -386,7 +399,8 @@ def excecoes(h):
              + cartao("Zonas dos agentes", tabela(["Unidade", "IP atual"], ldin, "Nenhum agente conectado agora."),
                       descricao="Mantidas sozinhas pelos agentes das UBS. Para mudar, use a tela Agentes.")
              + cartao("Rede interna e gestão", tabela(["Faixa", "Vale para"], interna, "Nenhuma faixa configurada."),
-                      descricao="IPS_LIBERADOS (todos os sistemas) e a rede interna de cada cliente (só os sistemas dele).")
+                      descricao='A rede interna geral (vale para todos os sistemas; edite em <a href="/config/rede">Rede e acesso</a>) '
+                                'e a de cada cliente (só os sistemas dele; veja em <a href="/clientes">Clientes</a>).')
              + '</div>')
     _pagina(h, "Exceções", corpo, "/excecoes", subtitulo="IPs liberados por zona (UBS, secretarias, parceiros)")
 
@@ -399,8 +413,8 @@ def excecoes_liberar(h):
 
 
 def excecoes_remover(h):
-    r = _executar(h, "remover", h.f, h.f.get("ip", ""))
-    _resultado(h, r, "/excecoes", f"{_ip_f(h)} removido. O nginx já foi recarregado.")
+    r = _executar(h, "remover-zona", h.f, h.f.get("ip", ""))
+    _resultado(h, r, "/excecoes", f"{_ip_f(h)} saiu da zona (um bloqueio do mesmo IP, se houver, continua). O nginx já foi recarregado.")
 
 
 # ======================================================================== bloqueios
@@ -505,15 +519,44 @@ def bloqueios_fp_remover(h):
 
 
 # ======================================================================== agentes
-def _endereco_agentes(s):
-    dom = next((x["dominio"] for x in s.sistemas() if x["dominio"] != "-"), "") or "<domínio-da-proxy>"
+def _paises_permitidos(s):
+    """Países permitidos se o bloqueio por país estiver LIGADO (comum.conf inclui a lista); senão, vazio."""
+    if not re.search(r"geo \$ar_pais_ok \{\s*default 0;", _texto_arq(os.path.join(s.conf, "comum.conf"))):
+        return set()
+    m = re.search(r"(?m)^# Pa[íi]ses permitidos: ([A-Z, ]+) \(", _texto_arq(os.path.join(s.l, "paises-permitidos.conf")))
+    return {x.strip() for x in m.group(1).split(",") if x.strip()} if m else set()
+
+
+def _versao(s):
+    m = re.search(r"(?m)^VERSAO=([0-9.]+)", _texto_arq(os.path.join(s.conf, "versao.env")))
+    return m.group(1) if m else "<versão>"
+
+
+def _ouvinte_ligado(s):
+    return "zone=ar_sinal" in _texto_arq(os.path.join(s.conf, "comum.conf"))
+
+
+def _texto_arq(arq):
+    try:
+        with open(arq, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def _endereco_agentes(s, unidade=""):
+    """Endereço que o agente usa: um host do MESMO cliente da unidade (ou sem cliente), com a porta."""
+    cli = servidor.cliente_de(unidade)[0] if unidade else ""
+    cand = [x for x in s.sistemas() if x["dominio"] != "-"]
+    alvo = next((x for x in cand if x["cliente"] == cli), None) or next((x for x in cand if not x["cliente"]), None)
+    dom = (alvo["dominio"] + ("" if alvo["porta"] == 443 else f':{alvo["porta"]}')) if alvo else "<domínio-da-proxy>"
     try:
         env = open(os.path.join(s.conf, "redes-confiaveis.env"), encoding="utf-8").read()
     except OSError:
         env = ""
     if re.search(r"(?m)^FIREWALL_PROXY_RESTRITA=1\s*$", env):
         m = re.search(r"(?m)^PORTA_AGENTES=([0-9]{2,5})\s*$", env)
-        dom += ":" + (m.group(1) if m else "8443")
+        dom = dom.split(":")[0] + ":" + (m.group(1) if m else "8443")
     return "https://" + dom
 
 
@@ -526,17 +569,21 @@ def agentes(h, criado=None):
     topo = ""
     if criado:
         un, tok = criado
-        srv = _endereco_agentes(s)
+        srv = _endereco_agentes(s, un)
         topo = cartao(f"Agente criado: {un}",
                       f'<div class="token"><p><strong>Guarde o token agora.</strong> Ele só aparece esta vez; se perder, '
                       f'revogue e crie outro.</p>{copiavel(tok, "tok")}</div>'
                       f'<p><strong>Instalar na máquina da UBS</strong> (instaladores na página de versões do projeto):</p>'
                       f'<p class="miudo">Windows</p>'
-                      + copiavel(f"sentinela-lite-agente_setup_v<versão>_Windows.exe /VERYSILENT /SERVIDOR={srv} /UNIDADE={un} /TOKEN={tok}", "cmd-win")
+                      + copiavel(f"sentinela-lite-agente_setup_v{_versao(s)}_Windows.exe /VERYSILENT /SERVIDOR={srv} /UNIDADE={un} /TOKEN={tok}", "cmd-win")
                       + '<p class="miudo">Linux</p>'
                       + copiavel(f"sudo ./instalar-agente.sh {srv} {un} {tok}", "cmd-lin")
-                      + f'<p class="miudo">Para o sistema aceitar a unidade: <code>&lt;SISTEMA&gt;_ZONAS=TODAS</code> (ou incluir '
-                        f'<code>{e(un)}</code>) no .env.</p>', classe="destaque")
+                      + f'<p class="miudo">Para um host aceitar a unidade: em <a href="/config/hosts">Hosts</a>, edite o host e, em '
+                        f'<strong>Quem acessa</strong>, escolha "todas as zonas" (ou inclua <code>{e(servidor.cliente_de(un)[1])}</code>).</p>'
+                        + ('' if _ouvinte_ligado(s) else
+                           '<div class="msg msg-aviso"><p><strong>Os agentes estão desligados neste servidor.</strong> O token foi '
+                           'criado, mas o agente só funciona com "Agentes das UBS ligados" em <a href="/config/recursos">Recursos</a>.</p></div>'),
+                      classe="destaque")
     nums = "".join(numero(cont.get(k, 0), k, "", "t-" + SIT_TIPO[k] if cont.get(k) else "", "",
                           {"Conectado": "ok", "Atrasado": "relogio", "Problema": "alerta"}.get(k, "agente"))
                    for k in ("Conectado", "Atrasado", "Problema", "Sem sinal", "Nunca conectou") if k in cont or k in ("Conectado", "Problema"))
@@ -668,8 +715,7 @@ def sistemas(h):
     corpo = (_nao_instalado(h)
              + cartao("Sistemas atrás da proxy", tabela(["Sistema", "Cliente", "Domínio", "Porta", "Quem acessa (além da rede interna)",
                                                         "Destino interno"], linhas, "Nenhum sistema configurado."),
-                      descricao="Definidos no .env (&lt;SISTEMA&gt;_DOMINIO, _UPSTREAM, _PORTA, _CLIENTE, _ZONAS). "
-                                "Cadastrar e editar pelo painel chega na etapa de Configuração."))
+                      descricao='O que está valendo agora. Para cadastrar ou editar, use <a href="/config/hosts">Configuração → Hosts</a>.'))
     _pagina(h, "Sistemas", corpo, "/sistemas", subtitulo="O que a proxy protege, em que porta e quem pode acessar")
 
 
@@ -700,10 +746,9 @@ def clientes(h):
         cartoes += cartao(f'{c["nome"]}', corpo, acoes=selo(cod, "info"))
     if not cls:
         cartoes = cartao("Nenhum cliente", '<p>Este servidor atende um só município ou empresa: a rede interna e os bloqueios valem para '
-                                           'todos os sistemas.</p><p class="miudo">Para atender vários municípios isolados, defina '
-                                           '<code>CLIENTES</code> no .env (ex.: <code>CLIENTES=ITABUNA,ILHEUS</code>), com '
-                                           '<code>&lt;C&gt;_NOME</code> e <code>&lt;C&gt;_IPS_LIBERADOS</code>, e '
-                                           '<code>&lt;SISTEMA&gt;_CLIENTE</code> em cada sistema.</p>')
+                                           'todos os sistemas.</p><p class="miudo">Para atender vários municípios isolados, cadastre cada '
+                                           'um em <a href="/config/clientes/novo">Novo cliente</a> e escolha o cliente de cada host em '
+                                           '<a href="/config/hosts">Hosts</a>.</p>')
     como = ('<ul class="lista-simples">'
             '<li><strong>Rede interna própria:</strong> a do cliente vale só nos sistemas dele; a geral (equipe do servidor) vale em todos.</li>'
             '<li><strong>Unidades próprias:</strong> zonas e agentes do cliente entram só nos sistemas dele, mesmo com TODAS as zonas.</li>'
@@ -745,7 +790,7 @@ def faixa_saude(h):
         txt = f'<strong>{TITULO_ESTADO[n]}:</strong> {e(t)}{mais}'
     else:
         txt = f'<strong>Atenção:</strong> não foi possível verificar o sistema ({e(falha)})'
-    destino = "/config/aplicar" if ruins and "esperando confirmação" in ruins[0][1] else "/saude"
+    destino = "/config/aplicar" if ruins and ("esperando confirmação" in ruins[0][1] or "voltou sozinha" in ruins[0][1]) else "/saude"
     return f'<a class="faixa-saude {CLASSE_ESTADO[nivel]}" href="{destino}">{icone(ICONE_ESTADO[nivel])}<span>{txt}</span></a>'
 
 

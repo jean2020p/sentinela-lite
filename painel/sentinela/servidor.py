@@ -135,7 +135,10 @@ class Servidor:
         saida = []
         for f in arqs:
             c = f[11:-5]
-            ips = [i["ip"] for i in listas.ler_conf(_texto(os.path.join(self.conf, "clientes", c.lower() + "-ips.conf")))]
+            arq_ips = os.path.join(self.conf, "clientes", c.lower() + "-ips.conf")
+            if c not in nomes and not os.path.isfile(arq_ips):
+                continue   # cliente removido: a lista de bloqueio dele fica guardada, mas ele não existe mais
+            ips = [i["ip"] for i in listas.ler_conf(_texto(arq_ips))]
             saida.append({"codigo": c, "nome": nomes.get(c, c), "ips": ips})
         return saida
 

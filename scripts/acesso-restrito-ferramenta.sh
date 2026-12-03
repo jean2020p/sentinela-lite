@@ -9,6 +9,7 @@
 #   acesso-restrito bloquear <IP|faixa> [motivo]     bloqueia (vence zona e rede interna)
 #   acesso-restrito bloquear <IP|faixa> [motivo] --expira 24h   bloqueio com validade (30m, 24h, 7d)
 #   acesso-restrito remover  <IP|faixa>              tira o IP das zonas e dos bloqueios
+#   acesso-restrito remover  <IP|faixa> --so-zona    tira só da zona (um bloqueio do mesmo IP continua)
 #   acesso-restrito bloqueios                        bloqueios: quem, quando, validade (manuais e automáticos)
 #   acesso-restrito desbloquear <IP|faixa> [--falso-positivo]   tira do bloqueio; com --falso-positivo
 #                                                    o bloqueio automático não pega mais esse IP
@@ -225,7 +226,12 @@ cmd_bloquear() {
   aplicar bloquear "$ip" "$nz" "$nb" "$com${fim}"
 }
 cmd_remover() {
-  local ip="${1:-}"; valida_ip "$ip" || return 1
+  local ip="${1:-}" b; valida_ip "$ip" || return 1
+  if [ "$SO_ZONA" = 1 ]; then   # exceção removida pelo painel: o bloqueio (se houver) fica
+    entradas "$ZON" | awk '{print tolower($1)}' | grep -qx "${ip,,}" || { erro "$ip não está em nenhuma zona. Veja: acesso-restrito listar"; return 1; }
+    b="$(mktemp)"; cat "$BLQ" > "$b"
+    aplicar remover "$ip" "$(sem_ip "$ZON" "$ip")" "$b"; return
+  fi
   if ! entradas "$ZON" | awk '{print tolower($1)}' | grep -qx "${ip,,}" && ! entradas "$BLQ" | awk '{print tolower($1)}' | grep -qx "${ip,,}"; then
     erro "$ip não está cadastrado (nem em zona, nem bloqueado). Veja: acesso-restrito listar"; return 1
   fi
@@ -545,6 +551,18 @@ rx, fora = re.compile(sys.argv[3]), re.compile(sys.argv[4])
 for k in sorted(v):
     if rx.match(k) and not fora.match(k):
         print(f"{k}={v[k]}")
+# o .env sozinho (sem o painel.env): o painel grava no painel.env só o que difere dele
+base = {}
+try:
+    for l in open(sys.argv[1], encoding="utf-8"):
+        m = re.match(r"^\s*([A-Z_][A-Z0-9_]*)\s*=(.*)$", l.rstrip("\r\n"))
+        if m:
+            base[m.group(1)] = m.group(2).strip().strip('"')
+except OSError:
+    pass
+for k in sorted(base):
+    if rx.match(k) and not fora.match(k):
+        print(f"#ENV {k}={base[k]}")
 PY
       ;;
     situacao)
@@ -769,7 +787,7 @@ menu() {
 
 # Opções (em qualquer posição): --confirmar (bloqueio de IP de agente/zona/rede interna
 # sem perguntar), --expira <30m|24h|7d>, --falso-positivo, --automatico (uso do ouvinte)
-CONFIRMAR=0; FALSO_POSITIVO=0; AUTOMATICO=0; EXPIRA=""; CLIENTE=""; CONFIRMAR_EM=0; args=(); prox=""
+CONFIRMAR=0; FALSO_POSITIVO=0; AUTOMATICO=0; EXPIRA=""; CLIENTE=""; CONFIRMAR_EM=0; SO_ZONA=0; args=(); prox=""
 for a in "$@"; do
   if [ "$prox" = expira ]; then EXPIRA="$a"; prox=""; continue; fi
   if [ "$prox" = cliente ]; then CLIENTE="$a"; prox=""; continue; fi
@@ -778,6 +796,7 @@ for a in "$@"; do
     --confirmar) CONFIRMAR=1 ;;
     --falso-positivo) FALSO_POSITIVO=1 ;;
     --automatico) AUTOMATICO=1 ;;
+    --so-zona) SO_ZONA=1 ;;
     --expira) prox=expira ;;
     --expira=*) EXPIRA="${a#--expira=}" ;;
     --cliente) prox=cliente ;;
@@ -819,7 +838,9 @@ case "${1:-}" in
     shift; cd /
     exec runuser -u sentinela-painel -- env PAINEL_DADOS=/var/lib/sentinela-painel SUDO_USER="${SUDO_USER:-root}" python3 "$PNL/sentinela-painel.py" "$@" ;;
   agentes)   cmd_agente listar "" ;;
-  config)    mkdir -p "$SL" 2>/dev/null; com_trava_config cmd_config "${2:-situacao}" "${3:-}" ;;
+  config)    mkdir -p "$SL" 2>/dev/null
+             # só leitura não espera a trava: durante uma aplicação (minutos) o painel continua lendo
+             case "${2:-situacao}" in mostrar|situacao) cmd_config "${2:-situacao}" "" ;; *) com_trava_config cmd_config "${2:-situacao}" "${3:-}" ;; esac ;;
   -h|--help|ajuda) awk 'NR>1 && /^#/ {print; next} NR>1 {exit}' "$0" | sed 's/^# \{0,1\}//' ;;
   *) echo "Ação desconhecida: $1 (use: consultar | liberar | bloquear | desbloquear | bloqueios | remover | listar)"; exit 1 ;;
 esac

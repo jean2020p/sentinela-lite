@@ -137,7 +137,8 @@ try {
     # painel.env (configuracao feita pelo painel) vale por cima do .env: vem primeiro
     $pnlArq = Join-Path $proxy 'painel.env'
     $envTxt = @($(if (Test-Path $pnlArq) { [IO.File]::ReadAllLines($pnlArq, $utf8) } else { @() })) + @([IO.File]::ReadAllLines($envArq, $utf8))
-    function Get-EnvVal([string]$k, [string]$p) { foreach ($l in $envTxt) { if ($l -match "^\s*$k\s*=(.*)$") { $v = $Matches[1].Trim().Trim('"'); if ($v) { return $v } } }; return $p }
+    # painel.env vem antes do .env em $envTxt: a primeira definicao vale; vazia = o padrao (como no Linux)
+    function Get-EnvVal([string]$k, [string]$p) { foreach ($l in $envTxt) { if ($l -match "^\s*$k\s*=(.*)$") { $v = $Matches[1].Trim().Trim('"'); if ($v) { return $v } else { return $p } } }; return $p }
     $prep = Get-EnvVal 'ESUS_PREPARAR' 'auto'
     if ($prep -ne '0') {
         $estEsus = Join-Path $env:ProgramData 'nginx-acesso-restrito-ip\esus\estado.env'

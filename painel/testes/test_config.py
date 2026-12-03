@@ -57,6 +57,30 @@ class Formularios(unittest.TestCase):
         self.assertEqual(listas.limpar_motivo(" -Ip x"), "Ip x")
         self.assertNotIn("--automatico", executor.montar("bloquear", {"ip": "203.0.113.9", "motivo": "--automatico", "validade": ""}))
 
+    def test_item4_validacoes_e_painel_env(self):
+        for ruim in ("0.0.0.0/0", "10.0.0.0/4", "::/8"):
+            with self.assertRaises(C.ErroConfig, msg=ruim):
+                C._ips(ruim, "Rede interna")
+        with self.assertRaises(C.ErroConfig) as cm:
+            C.gerais_do_formulario({"GEO_PAISES": "BR, UK", "GEOBLOQUEIO": "1"}, BASE, ["GEO_PAISES", "GEOBLOQUEIO"])
+        self.assertIn("GB", str(cm.exception))
+        with self.assertRaises(C.ErroConfig):
+            C.gerais_do_formulario({"PORTA_AGENTES": "443"}, BASE, ["PORTA_AGENTES"])
+        # mesma lista com outro separador/maiúsculas: não é alteração (nem pede confirmação)
+        a = dict(BASE, IPS_LIBERADOS="192.168.10.0/24 10.0.0.0/8", GEO_PAISES="br")
+        b = dict(BASE, IPS_LIBERADOS="192.168.10.0/24,10.0.0.0/8", GEO_PAISES="BR")
+        self.assertEqual(C.diferencas(a, b), [])
+        # painel.env só com o que difere do .env (editar o .env volta a valer para o resto)
+        env = {"IPS_LIBERADOS": "192.168.10.0/24", "HTTP2": "0", "ESUS_DOMINIO": "a.b.c"}
+        txt = C.conteudo(dict(env, HTTP2="1", AGENTE_EXPIRA="1800"), env)
+        self.assertEqual(txt, "HTTP2=1\n")
+        # domínio repetido e desligar o último host
+        with self.assertRaises(C.ErroConfig):
+            C.gravar_host(BASE, C.host_do_formulario(dict(HOST, dominio="esus.itabuna.exemplo"), BASE))
+        so = {"SISTEMAS": "ESUS", "ESUS_ATIVO": "1", "ESUS_DOMINIO": "a.b.c"}
+        with self.assertRaises(C.ErroConfig):
+            C.gravar_host(so, dict(C.host_do_formulario(dict(HOST, prefixo="ESUS", dominio="a.b.c"), so, "ESUS"), ATIVO="0"))
+
     def test_gravar_remover_e_graphql_unico(self):
         cfg = C.gravar_host(BASE, C.host_do_formulario(dict(HOST, graphql="1"), BASE))
         self.assertIn("REGULA", C.lista(cfg["SISTEMAS"]))
@@ -153,10 +177,20 @@ class Fluxo(unittest.TestCase):
         self.assertIn("mantida", t)
         self.assertIn("Nenhuma alteração esperando", self.cl.req("GET", "/config/aplicar").texto)
         # configuração inválida para o gerador: recusada, nada muda
-        self.post("/config/hosts/salvar", dict(HOST, prefixo="DUPLO", dominio="esus.itabuna.exemplo", porta_externa="9000",
+        t = self.post("/config/hosts/salvar", dict(HOST, prefixo="DUPLO", dominio="esus.itabuna.exemplo"))
+        self.assertIn("já é do host", t)                 # domínio repetido: o painel recusa já no formulário
+        self.post("/config/hosts/salvar", dict(HOST, prefixo="DUPLO", dominio="duplo.itabuna.exemplo", porta_externa="9000",
                                                porta_interna="9000", endereco="127.0.0.1"))
         t = self.post("/config/aplicar", {})
         self.assertIn("não passou na validação", t)
+        self.post("/config/descartar", {})
+        # aplicada e desfeita: as alterações não se perdem, voltam ao rascunho
+        self.post("/config/hosts/salvar", dict(HOST, prefixo="VOLTA", dominio="volta.itabuna.exemplo", porta_interna="9100"))
+        t = self.post("/config/aplicar", {})
+        ident = re.search(r'name="id" value="([0-9]{14})"', t).group(1)
+        t = self.post("/config/reverter", {"id": ident})
+        self.assertIn("continuam no rascunho", t)
+        self.assertIn("volta.itabuna.exemplo", self.cl.req("GET", "/config/aplicar").texto)
         self.post("/config/descartar", {})
         aud = self.cl.req("GET", "/auditoria").texto
         self.assertIn("config-aplicar", aud)

@@ -4,6 +4,7 @@ Tudo o que se edita vai para um RASCUNHO; nada muda no servidor até "Aplicar". 
 mostra as diferenças, manda o conjunto novo para a ferramenta (config aplicar), que valida
 com o gerador, reinstala com reversão automática e, se a mudança puder cortar o acesso,
 espera a confirmação ("Manter") por 2 minutos antes de voltar sozinha."""
+import threading
 import time
 import urllib.parse
 
@@ -33,8 +34,16 @@ def _rascunho(h):
 
 def _atual(h):
     """Configuração em vigor no servidor (ferramenta: config mostrar). None se não deu para ler."""
+    return _atual_e_base(h)[0]
+
+
+def _atual_e_base(h):
+    """(em vigor, só o .env). A base serve para gravar no painel.env só o que difere do .env."""
     r = h.painel.executor.executar("config-mostrar", {})
-    return C.ler(r.saida) if r.ok else None
+    if not r.ok:
+        _atual_e_base.erro = r.mensagem()
+        return None, None
+    return C.ler(r.saida), C.ler_base(r.saida)
 
 
 def _base(h):
@@ -54,11 +63,21 @@ def _pagina(h, titulo, corpo, ativo, subtitulo="", cod=200, erro=""):
 
 
 def _sem_config(h):
-    _pagina(h, "Configuração", cartao("", '<p>Não foi possível ler a configuração do servidor. A proxy está instalada nesta '
-                                          'máquina, na versão 1.2.0 ou mais nova? Veja o Diagnóstico.</p>'), GRUPO, cod=503)
+    msg = getattr(_atual_e_base, "erro", "")
+    if "andamento" in msg or "outra" in msg:   # aplicação ou reversão rodando agora (leva minutos)
+        txt = ('<p>Uma aplicação ou reversão da configuração está <strong>em andamento</strong> neste momento. '
+               'Aguarde alguns minutos e recarregue a página.</p>')
+    else:
+        txt = ('<p>Não foi possível ler a configuração do servidor. A proxy está instalada nesta máquina, na versão 1.2.0 '
+               'ou mais nova? Veja a <a href="/saude">Saúde do sistema</a>.</p>'
+               + (f'<p class="miudo">Detalhe: {e(msg)}</p>' if msg else ""))
+    _pagina(h, "Configuração", cartao("", txt), GRUPO, cod=503)
 
 
 def _salvar(h, cfg, destino, msg):
+    if cfg == _base(h):
+        h.avisar(aviso="Nada mudou: não há o que salvar.")
+        return h.ir(destino)
     _rascunho(h).gravar(cfg)
     h.audit("config-rascunho", "ok", destino, {"resumo": msg[:200]})
     h.avisar(aviso=msg + " Ainda não vale: revise e aplique quando terminar.")
@@ -169,7 +188,7 @@ def _form_host(h, cfg, x=None, erro="", valores=None):
                            ("zonas", "Rede interna e as zonas escolhidas")], v.get("acesso", "livre"),
                           "As zonas são cadastradas em Exceções e pelos agentes das UBS.")
                 + cmp("zonas", "Zonas escolhidas", v.get("zonas", ""), extra='maxlength=500 placeholder="ex.: UBS_CENTRO, UBS_RURAL"',
-                        ajuda="Só na opção 'zonas escolhidas'. Separe por vírgula.")
+                        ajuda="Só na opção 'zonas escolhidas'. Separe por vírgula. " + _zonas_existentes(h))
                 + cmp("rotas", "Rotas só da rede interna", v.get("rotas", ""), extra='maxlength=500 placeholder="ex.: /reset, /admin"',
                         ajuda="Essas rotas ficam só para a rede interna; as demais seguem a regra acima.")
                 + "</div>" + interruptor("graphql", "Proteger o GraphQL do reset do e-SUS", v.get("graphql") == "1",
@@ -213,10 +232,11 @@ def host_salvar(h):
         return h.ir("/config/hosts")
     try:
         x = C.host_do_formulario(h.f, cfg, original)
+        novo = C.gravar_host(cfg, x)   # também recusa domínio repetido e desligar o último host
     except C.ErroConfig as err:
         base = next((y for y in C.hosts(cfg) if y["prefixo"] == original), None)
         return _form_host(h, cfg, base, str(err), dict(h.f, prefixo=original or h.f.get("prefixo", "")))
-    _salvar(h, C.gravar_host(cfg, x), "/config/hosts", f"Host {x['prefixo']} ({x['DOMINIO']}) salvo no rascunho.")
+    _salvar(h, novo, "/config/hosts", f"Host {x['prefixo']} ({x['DOMINIO']}) salvo no rascunho.")
 
 
 def host_remover(h):
@@ -319,6 +339,19 @@ SECOES = {
                               "GEOBLOQUEIO", "GEO_PAISES"]),
     "pagina": ("Página de bloqueio", ["TITULO", "SUBTITULO", "ORG_NOME", "ORG_SETOR", "RESPONSAVEL"]),
 }
+def _zonas_existentes(h):
+    """Ajuda do campo de zonas: as que já existem (exceções e agentes), pelo nome curto."""
+    from .servidor import cliente_de
+    nomes = sorted({(f"{cliente_de(z)[1]} ({cliente_de(z)[0]})" if cliente_de(z)[0] else z) for z in h.painel.servidor.nomes_zonas()})
+    return ("Existentes: " + ", ".join(nomes[:30]) + ("..." if len(nomes) > 30 else "") + ". Num host de cliente, use o nome curto.") if nomes         else "Ainda não há zonas: crie em Exceções ou ao criar um agente."
+
+
+def _lista_paises():
+    from .origem import NOMES
+    ops = "".join(f'<option value="{e(cc)}">{e(n)}</option>' for cc, n in sorted(NOMES.items(), key=lambda x: x[1]))
+    return f'<datalist id="lista-paises">{ops}</datalist>'
+
+
 def _val(cfg, k):
     return C.efetivo(cfg, k)
 
@@ -345,18 +378,21 @@ def geral(h, sec, erro="", valores=None):
                                  "Recebe os avisos de vencimento. Obrigatório se algum host usar Let's Encrypt.") + "</div>")
                  + secao("Acesso", interruptor("APENAS_DOMINIO", "Só pelo domínio", lig("APENAS_DOMINIO"),
                                                "Acesso pelo IP ou por domínio desconhecido tem a conexão recusada (recomendado).")
-                         + interruptor("USAR_CLOUDFLARE", "Domínios passam pela Cloudflare (nuvem laranja)", lig("USAR_CLOUDFLARE"),
-                                       "A proxy passa a enxergar o IP real do visitante.")))
+                         + interruptor("USAR_CLOUDFLARE", "Domínios passam pela Cloudflare", lig("USAR_CLOUDFLARE"),
+                                       "Marque só se, no painel da Cloudflare, os domínios estão com a nuvem laranja (proxy ligado). "
+                                       "Assim a proxy enxerga o IP real do visitante.")))
     elif sec == "recursos":
         corpo = (secao("Proteções do HTTPS", interruptor("HTTP2", "HTTP/2", lig("HTTP2"),
                                                         "Desligado por padrão: concentra boa parte das falhas recentes do nginx.")
-                       + interruptor("TLS_SESSION_TICKETS", "TLS session tickets", lig("TLS_SESSION_TICKETS"), "Desligado por padrão (falha conhecida).")
-                       + interruptor("TLS_EARLY_DATA", "TLS 0-RTT (early data)", lig("TLS_EARLY_DATA"), "Desligado por padrão (permite repetição de pedidos).")
+                       + interruptor("TLS_SESSION_TICKETS", "Retomada rápida de conexão (TLS session tickets)", lig("TLS_SESSION_TICKETS"),
+                                     "Deixa a reconexão um pouco mais rápida. Desligado por padrão: teve falha de segurança conhecida.")
+                       + interruptor("TLS_EARLY_DATA", "Envio antecipado (TLS 0-RTT)", lig("TLS_EARLY_DATA"),
+                                     "Ganha alguns milissegundos, mas permite que um pedido seja repetido por um atacante. Deixe desligado.")
                        + interruptor("OCULTAR_ERROS_DO_SISTEMA", "Ocultar erros do sistema", lig("OCULTAR_ERROS_DO_SISTEMA"),
                                      "Erros 5xx do sistema saem com a página genérica (não revelam detalhes)."))
                  + secao("Limites por IP", '<div class="linha-form">'
                          + _num(cfg, "LIMITE_REQ_POR_SEGUNDO", "Requisições por segundo", "0 desliga. A rede interna nunca é limitada.", 0, 99999)
-                         + _num(cfg, "LIMITE_REQ_RAJADA", "Rajada", "Picos tolerados acima do limite.", 0, 99999)
+                         + _num(cfg, "LIMITE_REQ_RAJADA", "Pico tolerado (rajada)", "Quantos pedidos a mais aceita num pico curto (ex.: abrir uma tela pesada).", 0, 99999)
                          + _num(cfg, "LIMITE_CONEXOES_POR_IP", "Conexões por IP", "Muitos usuários atrás do mesmo IP (UBS)? Aumente.", 0, 99999)
                          + _num(cfg, "TEMPO_LIMITE_CLIENTE", "Tempo limite (s)", "Corta conexões lentas. 0 = padrão do nginx.", 0, 99999)
                          + "</div>", "Valem para quem vem de fora da rede interna.")
@@ -364,9 +400,9 @@ def geral(h, sec, erro="", valores=None):
                                                           "Bloqueia desde o primeiro acesso, pelas listas oficiais de faixas de IP por país "
                                                           "(atualizadas todo dia). Rede interna, exceções, zonas e agentes passam sempre.")
                          + '<div class="linha-form">'
-                         + cmp("GEO_PAISES", "Países permitidos", _val(cfg, "GEO_PAISES"), extra='maxlength=200 placeholder="BR"',
-                               ajuda="Códigos de 2 letras separados por vírgula (ex.: BR ou BR, PT, AR).")
-                         + "</div>", "Veja de onde vêm os acessos em Monitoramento → Origem dos acessos.")
+                         + cmp("GEO_PAISES", "Países permitidos", _val(cfg, "GEO_PAISES"), extra='maxlength=200 placeholder="BR" list="lista-paises"',
+                               ajuda="Códigos de 2 letras separados por vírgula (ex.: BR ou BR, PT, AR). Comece a digitar para ver a lista.")
+                         + "</div>" + _lista_paises(), "Veja de onde vêm os acessos em Monitoramento → Origem dos acessos.")
                  + secao("Agentes das UBS", interruptor("OUVINTE", "Agentes das UBS ligados", lig("OUVINTE"),
                                                          "Unidades com IP dinâmico mantêm o IP liberado pelo agente instalado nelas.")
                          + '<div class="linha-form">'
@@ -415,7 +451,8 @@ def geral_salvar(h, sec):
     try:
         novo = C.gerais_do_formulario(h.f, cfg, SECOES[sec][1])
     except C.ErroConfig as err:
-        return geral(h, sec, str(err), {k: h.f.get(k, "") for k in SECOES[sec][1] if C.GERAIS[k] != "liga"})
+        return geral(h, sec, str(err), {k: (("1" if h.f.get(k) == "1" else "0") if C.GERAIS[k] == "liga" else h.f.get(k, ""))
+                                        for k in SECOES[sec][1]})
     _salvar(h, novo, f"/config/{sec}", f"{SECOES[sec][0]}: salvo no rascunho.")
 
 
@@ -429,6 +466,18 @@ def aplicar_get(h):
             pend = [linha.split()[1], 0]
         elif linha.startswith("ATE ") and pend:
             pend[1] = int(linha.split()[1])
+    voltou = ""
+    rq = _rascunho(h)
+    if not pend and rq.tem_pendente():
+        # a configuração aplicada não está mais esperando: foi confirmada ou voltou (sozinha ou em outra aba)
+        ult = next((a for a in h.painel.servidor.alteracoes(200) if a["acao"] in ("config-confirmada", "config-revertida")), None)
+        if ult and ult["acao"] == "config-revertida":
+            rq.restaurar_pendente()
+            voltou = (f'<div class="msg msg-aviso">{icone("alerta")}<p>A configuração aplicada voltou à anterior às '
+                      f'{e(ult["quando"][11:16])} (não foi confirmada a tempo). <strong>Suas alterações continuam no rascunho</strong>: '
+                      f'revise, aplique de novo e clique em <strong>Manter</strong>.</p></div>')
+        else:
+            rq.descartar_pendente()
     if pend:
         resta = max(0, pend[1] - int(time.time()))
         corpo = cartao("Confirme a configuração nova",
@@ -449,8 +498,8 @@ def aplicar_get(h):
     if not difs:
         if rasc is not None:
             _rascunho(h).descartar()
-        corpo = cartao("", '<div class="vazio">' + icone("ok") + '<p>Nenhuma alteração esperando. Edite em Hosts, Clientes, '
-                           'Rede e acesso, Recursos ou Página de bloqueio; as mudanças aparecem aqui para revisar.</p></div>')
+        corpo = voltou + cartao("", '<div class="vazio">' + icone("ok") + '<p>Nenhuma alteração esperando. Edite em Hosts, Clientes, '
+                                    'Rede e acesso, Recursos ou Página de bloqueio; as mudanças aparecem aqui para revisar.</p></div>')
         return _pagina(h, "Aplicar configuração", corpo, "/config/aplicar")
     arrisca = any(d[4] for d in difs)
     linhas = [f'<tr><td>{e(r)}{"<span class=sub>pede confirmação</span>" if a else ""}</td>'
@@ -460,7 +509,7 @@ def aplicar_get(h):
     aviso = (f'<div class="msg msg-aviso">{icone("alerta")}<p>Algumas alterações podem cortar o acesso (domínio, porta, rede '
              f'interna, firewall). Depois de aplicar, você terá <strong>2 minutos</strong> para confirmar; sem isso, tudo volta '
              f'à configuração anterior sozinho.</p></div>') if arrisca else ""
-    corpo = (cartao(f"{len(difs)} alteração(ões) para aplicar", aviso + tabela(["O quê", "Antes", "Depois"], linhas)
+    corpo = voltou + (cartao(f"{len(difs)} alteração(ões) para aplicar", aviso + tabela(["O quê", "Antes", "Depois"], linhas)
                     + '<div class="form-acoes">'
                     + form("/config/descartar", cs, "", "Descartar o rascunho", "", "Descartar todas as alterações não aplicadas?", "perigo-leve")
                     + form("/config/aplicar", cs, "", "Aplicar agora", "", "", "azul") + "</div>",
@@ -470,7 +519,7 @@ def aplicar_get(h):
 
 
 def aplicar_post(h):
-    atual, rasc = _atual(h), _rascunho(h).ler()
+    (atual, base), rasc = _atual_e_base(h), _rascunho(h).ler()
     if atual is None or rasc is None:
         return h.ir("/config/aplicar")
     difs = C.diferencas(atual, rasc)
@@ -480,7 +529,7 @@ def aplicar_post(h):
     seg = C.SEGUNDOS_CONFIRMAR if any(d[4] for d in difs) else 0
     u = _u(h)
     try:
-        r = h.painel.executor.executar("config-aplicar", {"conteudo": C.conteudo(rasc), "confirmar_em": str(seg)},
+        r = h.painel.executor.executar("config-aplicar", {"conteudo": C.conteudo(rasc, base), "confirmar_em": str(seg)},
                                        quem=u["login"] if u["login_tipo"] == "nome" else "admin", ip_admin=h.ip)
     except executor.ErroAcao as x:
         h.audit("config-aplicar", "recusado", "", {"motivo": str(x)})
@@ -491,7 +540,11 @@ def aplicar_post(h):
     if not r.ok:
         h.avisar(erro=r.saida.replace("ERRO: ", "") or "a configuração não foi aplicada")
         return h.ir("/config/aplicar")
-    _rascunho(h).descartar()
+    if r.pendente:
+        _rascunho(h).guardar_pendente()   # só some ao confirmar; se voltar, as alterações não se perdem
+    else:
+        _rascunho(h).descartar()
+    threading.Thread(target=h.painel.saude.verificar, daemon=True).start()   # a faixa já mostra a pendência
     if r.pendente:
         h.avisar(aviso="Configuração aplicada. Confirme abaixo para mantê-la.")
     else:
@@ -508,6 +561,14 @@ def _pendente_acao(h, acao, ok_msg):
         h.avisar(erro=str(x))
         return h.ir("/config/aplicar")
     h.audit(acao, "ok" if r.ok else "erro", h.f.get("id", ""), {"saida": r.mensagem()[:300]})
+    if r.ok:
+        rq = _rascunho(h)
+        if acao == "config-confirmar":
+            rq.descartar_pendente()
+        else:
+            rq.restaurar_pendente()
+            ok_msg += " Suas alterações continuam no rascunho."
+        threading.Thread(target=h.painel.saude.verificar, daemon=True).start()
     h.avisar(aviso=ok_msg) if r.ok else h.avisar(erro=r.saida.replace("ERRO: ", ""))
     h.ir("/config/aplicar")
 

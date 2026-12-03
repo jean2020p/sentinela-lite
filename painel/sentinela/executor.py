@@ -116,6 +116,8 @@ def _montar(acao, p):
         return a
     if acao == "remover":
         return ["remover", _ip(p.get("ip"))]
+    if acao == "remover-zona":   # só tira da zona: um bloqueio do mesmo IP continua
+        return ["remover", _ip(p.get("ip")), "--so-zona"]
     if acao == "desbloquear":
         return ["desbloquear", _ip(p.get("ip"))] + (["--falso-positivo"] if p.get("falso_positivo") == "1" else [])
     if acao == "falso-positivo-remover":
@@ -353,6 +355,12 @@ class Simulado:
     def _remover(self, a, quem, _adm):
         ip = a[1]
         z, b = self._ler("zonas.conf"), self._ler(self.blq)
+        if "--so-zona" in a:
+            if not self._tem(z, ip):
+                raise ErroAcao(f"{ip} não está em nenhuma zona")
+            self._gravar("zonas.conf", self._sem(z, ip))
+            self._log_cli(quem, "remover", ip, "só da zona")
+            return f"OK: remover {ip} aplicado e nginx recarregado. (demonstração)"
         if not self._tem(z, ip) and not self._tem(b, ip):
             raise ErroAcao(f"{ip} não está cadastrado (nem em zona, nem bloqueado)")
         self._gravar("zonas.conf", self._sem(z, ip))
@@ -505,8 +513,11 @@ class Simulado:
     def _config(self, a, p, quem):
         sub = a[1]
         if sub == "mostrar":
-            v = {**self._ler_env(self._c("sentinela.env")), **self._ler_env(self._c("painel.env"))}
-            return "".join(f"{k}={v[k]}\n" for k in sorted(v) if RX_CHAVE_CONFIG.match(k) and not RX_FORA_CONFIG.match(k))
+            b = self._ler_env(self._c("sentinela.env"))
+            v = {**b, **self._ler_env(self._c("painel.env"))}
+            ok = lambda k: RX_CHAVE_CONFIG.match(k) and not RX_FORA_CONFIG.match(k)   # noqa: E731
+            return ("".join(f"{k}={v[k]}\n" for k in sorted(v) if ok(k))
+                    + "".join(f"#ENV {k}={b[k]}\n" for k in sorted(b) if ok(k)))
         if sub == "situacao":
             pe = self._pendente()
             return (f"PENDENTE {pe['id']}\nATE {pe['ate']}\n" if pe else "NADA PENDENTE\n") + "GERADOR demonstração\n"

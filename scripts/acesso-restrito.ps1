@@ -40,7 +40,7 @@ if (-not $admin) {
 if (-not ((Test-Path $ZON) -and (Test-Path $BLQ))) { Write-Host "Listas nao encontradas em $L. A proxy esta instalada?"; exit 1 }
 # Opcoes (em qualquer posicao): --confirmar (bloqueio de IP de agente/zona/rede interna sem
 # perguntar), --expira <30m|24h|7d>, --falso-positivo, --automatico (uso do ouvinte)
-$Confirmar = $false; $FalsoPositivo = $false; $Automatico = $false; $Expira = ''; $Cliente = ''; $ConfirmarEm = 0; $rc = 0
+$Confirmar = $false; $FalsoPositivo = $false; $Automatico = $false; $SoZona = $false; $Expira = ''; $Cliente = ''; $ConfirmarEm = 0; $rc = 0
 $todos = @(@($Arg3) + @($Resto) | Where-Object { $_ -ne '' }); $sobra = @(); $prox = ''
 foreach ($a in $todos) {
     if ($prox -eq 'expira') { $Expira = $a; $prox = ''; continue }
@@ -50,6 +50,7 @@ foreach ($a in $todos) {
         '^--confirmar$' { $Confirmar = $true; break }
         '^--falso-positivo$' { $FalsoPositivo = $true; break }
         '^--automatico$' { $Automatico = $true; break }
+        '^--so-zona$' { $SoZona = $true; break }
         '^--expira$' { $prox = 'expira'; break }
         '^--expira=' { $Expira = $a.Substring(9); break }
         '^--cliente$' { $prox = 'cliente'; break }
@@ -316,6 +317,10 @@ function Show-BloqueiosLista([string]$cl) {
 function Invoke-ComTravaListas([scriptblock]$bloco) { Invoke-ComTravaAgentes $bloco 'listas' }
 function Invoke-Remover([string]$ip) {
     if (-not (Test-IpValido $ip)) { $script:rc = 1; return }
+    if ($script:SoZona) {   # excecao removida pelo painel: o bloqueio (se houver) fica
+        if (-not (@(Get-Entradas $ZON) | Where-Object { $_.Rede -ieq $ip })) { Write-Host "ERRO: $ip nao esta em nenhuma zona."; $script:rc = 1; return }
+        Invoke-Aplicar 'remover' $ip (Get-SemIp $ZON $ip) @([IO.File]::ReadAllLines($BLQ, $utf8)) ''; return
+    }
     $existe = @(Get-Entradas $ZON) + @(Get-Entradas $BLQ) | Where-Object { $_.Rede -ieq $ip }
     if (-not $existe) { Write-Host "ERRO: $ip nao esta cadastrado (nem em zona, nem bloqueado)."; $script:rc = 1; return }
     Invoke-Aplicar 'remover' $ip (Get-SemIp $ZON $ip) (Get-SemIp $BLQ $ip) ''
@@ -555,6 +560,9 @@ function Invoke-Config([string]$sub, [string]$arg) {
             $p = Read-EnvArq $PENV
             foreach ($k in $p.Keys) { $v[$k] = $p[$k] }
             foreach ($k in @($v.Keys | Sort-Object)) { if ($k -cmatch $RX_CHAVE -and $k -cnotmatch $RX_FORA) { Write-Host "$k=$($v[$k])" } }
+            # o .env sozinho (sem o painel.env): o painel grava no painel.env so o que difere dele
+            $b = Read-EnvArq (Join-Path $PROXY '.env')
+            foreach ($k in @($b.Keys | Sort-Object)) { if ($k -cmatch $RX_CHAVE -and $k -cnotmatch $RX_FORA) { Write-Host "#ENV $k=$($b[$k])" } }
         }
         'situacao' {
             if (Test-Path $PPEND) { $pe = Read-EnvArq $PPEND; Write-Host "PENDENTE $($pe['ID'])"; Write-Host "ATE $($pe['ATE'])" } else { Write-Host 'NADA PENDENTE' }
@@ -793,7 +801,12 @@ switch ($Acao) {
     'listar'    { Show-Lista }
     'agente'    { Invoke-Agente $(if ($Ip) { $Ip } else { 'listar' }) $Arg3; exit $script:rc }
     'agentes'   { Invoke-Agente 'listar' '' }
-    'config'    { [Console]::OutputEncoding = $utf8; Invoke-ComTravaAgentes { Invoke-Config $(if ($Ip) { $Ip } else { 'situacao' }) $Arg3 } 'config'; exit $script:rc }
+    'config'    {
+        [Console]::OutputEncoding = $utf8; $sub = $(if ($Ip) { $Ip } else { 'situacao' })
+        # so leitura nao espera a trava: durante uma aplicacao (minutos) o painel continua lendo
+        if ($sub -in 'mostrar', 'situacao') { Invoke-Config $sub '' } else { Invoke-ComTravaAgentes { Invoke-Config $sub $Arg3 } 'config' }
+        exit $script:rc
+    }
     'diagnostico' { try { Invoke-ComTravaListas { Invoke-Expirar } | Out-Null } catch { }; Show-Diagnostico }
     'saude'     { [Console]::OutputEncoding = $utf8; Show-Diagnostico -SemSair -Rapido; exit 0 }
     'painel'    {   # administrador do painel (PAINEL=1): criar-admin, redefinir-senha, redefinir-2fa...

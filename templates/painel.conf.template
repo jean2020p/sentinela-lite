@@ -5,8 +5,7 @@
 #  que o pedido passou por este nginx (painel-segredo.conf, criado pelo instalador).
 # =====================================================================
 # ar-acesso: {{ACESSO}}
-limit_req_zone $binary_remote_addr zone=ar_painel:1m rate=10r/s;
-limit_req_zone $binary_remote_addr zone=ar_painel_login:1m rate=10r/m;
+# (as zonas de limite ar_painel e ar_painel_login ficam em painel-rede.conf, sempre presente com PAINEL=1)
 
 # Porta 80: validação do Let's Encrypt + redireciona para HTTPS
 server {

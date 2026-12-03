@@ -65,6 +65,10 @@ MIGRACOES = [
     CREATE TRIGGER auditoria_sem_delete BEFORE DELETE ON auditoria WHEN old.quando > strftime('%s','now') - 31536000
       BEGIN SELECT RAISE(ABORT, 'auditoria dentro da retenção (1 ano)'); END;
     """,
+    # 2: senha provisória (gerada pelo instalador): troca obrigatória no primeiro acesso
+    """
+    ALTER TABLE usuarios ADD COLUMN trocar_senha INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 

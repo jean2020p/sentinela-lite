@@ -608,6 +608,12 @@ confere "conta do painel: só as ações da lista (saude sim, listar não)" "0 1
   "$(sudo -u sentinela-painel sudo -n /usr/local/sbin/acesso-restrito saude >/dev/null 2>&1; echo $?) $(sudo -u sentinela-painel sudo -n /usr/local/sbin/acesso-restrito listar >/dev/null 2>&1; echo $?)"
 confere "conta do painel não lê os tokens dos agentes" 1 "$(sudo -u sentinela-painel cat "$LC/agentes.conf" >/dev/null 2>&1; echo $?)"
 confere "saúde confere o painel" sim "$(acesso-restrito saude | grep -q '^\[OK\] painel administrativo em execução' && echo sim || echo nao)"
+# rede interna por HTTP (sem certificado): abre da rede interna, fecha a conexão para quem está de fora
+c="$(curl -s -m 10 -o /dev/null -w '%{http_code}' --interface 127.0.0.1 http://127.0.0.1:8090/login 2>/dev/null || true)"; confere "painel pela rede interna (HTTP :8090)" 200 "$c"
+c="$(curl -s -m 10 -o /dev/null -w '%{http_code}' --interface "$FORA" http://127.0.0.1:8090/login 2>/dev/null || true)"; confere "porta 8090 de fora: conexão fechada" 000 "$c"
+confere "saúde confere a porta da rede interna" sim "$(acesso-restrito saude | grep -q '^\[OK\] painel abre pela rede interna' && echo sim || echo nao)"
+s="$(acesso-restrito painel redefinir-senha --gerar 2>&1)"
+confere "senha provisória gerada e mostrada (redefinir-senha --gerar)" sim "$(grep -qE '^SENHA PROVISÓRIA: [A-Za-z0-9-]{20,}$' <<<"$s" && echo sim || echo nao)"
 env_set PAINEL 0; instala; confere "desligar o painel (PAINEL=0)" 0 $?
 confere "serviço e sudo do painel removidos" "inactive nao" "$(systemctl is-active sentinela-painel 2>/dev/null) $([ -f /etc/sudoers.d/sentinela-painel ] && echo sim || echo nao)"
 confere "domínio do painel sai do nginx" nao "$([ -f /etc/nginx/acesso-restrito/painel/painel.conf ] && echo sim || echo nao)"

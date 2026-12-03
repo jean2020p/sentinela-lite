@@ -9,16 +9,19 @@ O painel administrativo é a forma de configurar e acompanhar a proxy pelo naveg
 - ver de onde vêm os acessos;
 - ver se o sistema está **operando normalmente**.
 
-Vem **desligado** (`PAINEL=0`). Desligado, a configuração feita por ele continua valendo, só não há mais acesso pela interface.
+Desligado (`PAINEL=0`), a configuração feita por ele continua valendo: só não há mais acesso pela interface, e tudo segue pelo `.env` e pelo comando `acesso-restrito`.
 
 ## Ligar
 
-No `.env`:
+Na **instalação nova**, os instaladores perguntam se querem o painel, com "sim" como padrão: o do terminal (Linux) pergunta, e o gráfico (Windows) traz a opção marcada. Ao terminar, eles mostram **uma única vez** o login (`admin`) e uma **senha provisória**. Anote. No primeiro acesso, o painel pede uma senha nova antes de qualquer outra tela.
+
+Na **rede interna**, o painel abre em `http://<IP deste servidor>:8090`. No próprio servidor, abre em `http://localhost:8090`. É HTTP comum, sem certificado: dentro da rede não precisa de criptografia, nem do aviso de "certificado não confiável" do navegador. Essa porta só aceita a rede interna (`IPS_LIBERADOS`); de fora, a conexão é fechada.
+
+Para abrir **de fora**, acrescente no `.env`:
 
 ```ini
-PAINEL=1
-PAINEL_DOMINIO=painel.seumunicipio.ba.gov.br   # domínio só do painel (vazio = só pelo próprio servidor)
-PAINEL_EXTERNO=0                               # 0 = só a rede interna abre; 1 = de fora também, com 2FA
+PAINEL_DOMINIO=painel.seumunicipio.ba.gov.br   # domínio só do painel, com HTTPS (Let's Encrypt)
+PAINEL_EXTERNO=1                               # de fora só entra quem tem a verificação em duas etapas
 ```
 
 Depois de editar o `.env`, aplique a configuração de novo:
@@ -26,33 +29,26 @@ Depois de editar o `.env`, aplique a configuração de novo:
 - **Linux:** gere e instale de novo (`./gerar.sh` e `sudo ./saida/linux/instalar.sh`, ou o `instalar-linux.sh`).
 - **Windows:** menu Iniciar > Sentinela Lite > **Reaplicar configuração**.
 
-Em seguida, crie o administrador (um só, criado apenas no servidor, nunca pela web):
+**Instalação silenciosa ou atualização com o painel recém-ligado:** crie o administrador com a senha provisória num terminal.
 
 | Linux | Windows |
 |---|---|
-| `sudo acesso-restrito painel criar-admin` | menu Iniciar > Sentinela Lite > **Painel: criar administrador** |
+| `sudo acesso-restrito painel criar-admin --gerar` | menu Iniciar > Sentinela Lite > **Painel: criar administrador** |
 
-Abra `https://<PAINEL_DOMINIO>/`. Na primeira entrada, ligue a verificação em duas etapas em **Minha conta** e guarde os códigos reserva.
-
-Sem `PAINEL_DOMINIO`, o painel só abre no próprio servidor. No Linux, use um túnel SSH:
-
-```bash
-ssh -L 18091:127.0.0.1:18091 usuario@servidor
-```
-
-Depois abra `http://127.0.0.1:18091` no seu computador.
+A senha aparece só na tela, nunca em arquivo de log.
 
 ## Variáveis
 
 | Variável | Padrão | O que faz |
 |---|---|---|
 | `PAINEL` | `0` | `1` instala e liga o painel |
-| `PAINEL_DOMINIO` | vazio | Domínio do painel, com HTTPS (Let's Encrypt ou `PAINEL_SSL=arquivo` com `PAINEL_SSL_CERT`/`PAINEL_SSL_KEY`). Não pode ser o domínio de um sistema |
+| `PAINEL_DOMINIO` | vazio | Domínio do painel para abrir **de fora**, com HTTPS (Let's Encrypt ou `PAINEL_SSL=arquivo` com `PAINEL_SSL_CERT`/`PAINEL_SSL_KEY`). Não pode ser o domínio de um sistema |
 | `PAINEL_EXTERNO` | `0` | `0` = só a rede interna (`IPS_LIBERADOS`) abre o painel. `1` = de fora também, e aí só entra quem tem a verificação em duas etapas ligada. Com `GEOBLOQUEIO=1`, de fora só dos países permitidos |
 | `PAINEL_2FA` | `0` | `1` = exige a verificação em duas etapas de todos, também na rede interna |
 | `PAINEL_SESSAO_MIN` | `15` | Minutos sem uso até a sessão cair (5 a 480) |
 | `PAINEL_IPINFO_TOKEN` | vazio | Opcional: token do ipinfo.io para mostrar cidade e provedor ao consultar um IP |
-| `PAINEL_PORTA` | `18091` | Porta local do painel (só em 127.0.0.1) |
+| `PAINEL_PORTA_REDE` | `8090` | Porta do painel na rede interna (HTTP, só `IPS_LIBERADOS`) |
+| `PAINEL_PORTA` | `18091` | Porta local do serviço do painel (só em 127.0.0.1; o nginx fica na frente) |
 
 As variáveis `PAINEL_*` só valem no `.env`: o próprio painel não pode mudá-las.
 

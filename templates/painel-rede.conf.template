@@ -1,0 +1,41 @@
+# =====================================================================
+#  Painel administrativo pela REDE INTERNA (HTTP, sem certificado) - GERADO (PAINEL=1).
+#  http://<IP deste servidor>:{{PORTA_REDE}}  ->  127.0.0.1:{{PAINEL_PORTA}}
+#  Só a rede interna (IPS_LIBERADOS): dentro da rede não precisa de criptografia (nem do aviso
+#  de certificado do navegador). De fora, o painel só abre pelo domínio (PAINEL_DOMINIO), com HTTPS.
+# =====================================================================
+limit_req_zone $binary_remote_addr zone=ar_painel:1m rate=10r/s;
+limit_req_zone $binary_remote_addr zone=ar_painel_login:1m rate=10r/m;
+
+server {
+    listen {{PORTA_REDE}};
+    listen [::]:{{PORTA_REDE}};
+    server_name _;
+    server_tokens off;
+    client_max_body_size 128k;
+    access_log {{LOG_DIR}}/acesso-restrito-access.log ar_auditoria;
+    error_log  {{LOG_DIR}}/acesso-restrito-error.log warn;
+
+    # fora da rede interna (ou bloqueado): fecha a conexão sem resposta
+    if ($rede_interna = 0) { return 444; }
+    if ($ar_bloqueado) { return 444; }
+
+    location = /login {
+        limit_req zone=ar_painel_login burst=5 nodelay;
+        limit_req_status 429;
+        proxy_pass http://127.0.0.1:{{PAINEL_PORTA}};
+        include {{CONF_DIR}}/painel-proxy-rede.conf;
+    }
+    location = /2fa {
+        limit_req zone=ar_painel_login burst=5 nodelay;
+        limit_req_status 429;
+        proxy_pass http://127.0.0.1:{{PAINEL_PORTA}};
+        include {{CONF_DIR}}/painel-proxy-rede.conf;
+    }
+    location / {
+        limit_req zone=ar_painel burst=60 nodelay;
+        limit_req_status 429;
+        proxy_pass http://127.0.0.1:{{PAINEL_PORTA}};
+        include {{CONF_DIR}}/painel-proxy-rede.conf;
+    }
+}

@@ -679,6 +679,7 @@ cmd_diagnostico() {
   else r AVISO "o diagnóstico diário ainda não rodou (roda sozinho todo dia)"; fi
   for f in "$CONF_DIR"/sistemas/*.conf "$CONF_DIR"/painel/*.conf; do
     [ -f "$f" ] || continue
+    grep -q 'ssl_certificate' "$f" || continue   # o painel pela rede interna é HTTP (conferido abaixo)
     d="$(grep -m1 -oE 'server_name [^_][^;]*' "$f" | awk '{print $2}')"
     c="$(sed -n 's/^[[:space:]]*ssl_certificate[[:space:]]\{1,\}\([^;]*\);.*/\1/p' "$f" | head -1)"
     if [ -n "$c" ] && [ -r "$c" ]; then
@@ -713,6 +714,9 @@ cmd_diagnostico() {
     c="$(curl -s -m "$tmo" -o /dev/null -w '%{http_code}' "http://127.0.0.1:${PAINEL_PORTA:-18091}/login" 2>/dev/null)"
     if systemctl is-active --quiet sentinela-painel && [ "$c" = 200 ]; then r OK "painel administrativo em execução (127.0.0.1:${PAINEL_PORTA:-18091})"
     else r ERRO "painel administrativo PARADO ou sem resposta (systemctl status sentinela-painel)"; fi
+    c="$(curl -s -m "$tmo" -o /dev/null -w '%{http_code}' "http://127.0.0.1:${PAINEL_PORTA_REDE:-8090}/login" 2>/dev/null)"
+    if [ "$c" = 200 ]; then r OK "painel abre pela rede interna (http://<IP deste servidor>:${PAINEL_PORTA_REDE:-8090})"
+    else r ERRO "painel NÃO abre pela rede interna na porta ${PAINEL_PORTA_REDE:-8090} (HTTP $c)"; fi
   fi
   if [ "${FIREWALL_RESTRITO:-0}" = 1 ]; then
     nft list table inet ar_redes >/dev/null 2>&1 && r OK "firewall restrito às redes confiáveis ativo" || r ERRO "firewall restrito NÃO está ativo (FIREWALL_RESTRITO=1): $CONF_DIR/redes-confiaveis.sh aplicar"

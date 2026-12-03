@@ -4,7 +4,9 @@ padrão (--senha-stdin, para instalador e automação).
 
   servir                         inicia o painel (o serviço chama isto)
   criar-admin [--login L]        cria o administrador único (recusa se já existir)
-  redefinir-senha                senha nova; encerra todas as sessões
+  criar-admin --gerar            o mesmo, com uma senha PROVISÓRIA gerada (mostrada uma vez;
+                                 troca obrigatória no primeiro acesso). --arquivo F grava em F
+  redefinir-senha [--gerar]      senha nova (ou provisória gerada); encerra todas as sessões
   redefinir-2fa                  apaga o 2FA (perdeu o celular / desligar)
   desbloquear                    zera as esperas de login
   mostrar                        login (mascarado), 2FA, último acesso
@@ -38,6 +40,19 @@ def _senha(args, confirmar=True):
     return s
 
 
+def _mostrar_provisoria(login, senha, args):
+    """A senha provisória aparece UMA vez (ou vai para o arquivo pedido pelo instalador gráfico)."""
+    if "--arquivo" in args:
+        arq = args[args.index("--arquivo") + 1]
+        fd = os.open(arq, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(f"LOGIN={login}\nSENHA={senha}\n")
+        return
+    print(f"LOGIN: {login}")
+    print(f"SENHA PROVISÓRIA: {senha}")
+    print("ANOTE AGORA: ela não será mostrada de novo. No primeiro acesso, o painel pede uma senha nova.")
+
+
 def principal(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv or argv[0] in ("-h", "--help", "ajuda"):
@@ -58,11 +73,21 @@ def principal(argv=None):
             tipo, norm, prob = identidade.normalizar(login)
             if prob:
                 raise contas.ErroConta(prob)
-            contas.criar_admin(b, login, _senha(args), _quem())
-            print(f"OK: administrador criado (login: {identidade.mascarar(tipo, norm) if tipo != 'nome' else norm}).")
+            gerar = "--gerar" in args
+            senha = contas.gerar_senha() if gerar else _senha(args)
+            contas.criar_admin(b, login, senha, _quem(), provisoria=gerar)
+            rotulo = identidade.mascarar(tipo, norm) if tipo != "nome" else norm
+            print(f"OK: administrador criado (login: {rotulo}).")
+            if gerar:
+                _mostrar_provisoria(rotulo, senha, args)
         elif cmd == "redefinir-senha":
-            contas.redefinir_senha(b, _senha(args), _quem())
+            gerar = "--gerar" in args
+            senha = contas.gerar_senha() if gerar else _senha(args)
+            contas.redefinir_senha(b, senha, _quem(), provisoria=gerar)
             print("OK: senha redefinida; todas as sessões foram encerradas.")
+            if gerar:
+                a = contas.admin(b)
+                _mostrar_provisoria(a["login"] if a["login_tipo"] == "nome" else identidade.mascarar(a["login_tipo"], a["login"]), senha, args)
         elif cmd == "redefinir-2fa":
             contas.redefinir_2fa(b, _quem())
             print("OK: verificação em duas etapas apagada. Para ligar de novo: Minha conta, no painel (só pela rede interna).")

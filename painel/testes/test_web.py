@@ -202,6 +202,39 @@ class Web(unittest.TestCase):
 
 
     # ---------------------------------------------------------------- auditoria de segurança (v1.2.0)
+    def test_senha_provisoria_troca_no_primeiro_acesso(self):
+        prov = contas.gerar_senha()
+        contas.redefinir_senha(self.b, prov, "instalador", provisoria=True)
+        try:
+            cl = Cliente(self.porta)
+            self.assertEqual(cl.entrar("admin", prov).status, 303)
+            self.assertEqual(cl.req("GET", "/conta").headers["Location"], "/trocar-senha")   # nenhuma outra tela antes
+            t = cl.req("GET", "/trocar-senha").texto
+            r = cl.req("POST", "/trocar-senha", {"csrf": cl.csrf(t), "nova": prov, "nova2": prov})
+            self.assertIn("diferente da provisória", r.texto)
+            r = cl.req("POST", "/trocar-senha", {"csrf": cl.csrf(t), "nova": SENHA, "nova2": SENHA})
+            self.assertEqual((r.status, r.headers["Location"]), (303, "/"))
+            self.assertEqual(cl.req("GET", "/conta").status, 200)
+        finally:
+            contas.redefinir_senha(self.b, SENHA, "teste")
+
+    def test_rede_interna_por_http(self):
+        seg = web.Handler.painel.segredo_proxy
+        base = {"X-AR-Proxy": seg, "X-Forwarded-Proto": "http", "Host": "192.168.10.5:8090"}
+        dentro = dict(base, **{"X-Real-IP": "192.168.10.20", "X-AR-Interna": "1"})
+        cl = Cliente(self.porta)
+        r = cl.req("GET", "/login", cab=dentro)
+        self.assertEqual(r.status, 200)
+        self.assertIn("sentinela-pre", cl.cookies)                 # cookie sem "Secure": funciona em HTTP
+        pre = re.search(r'name="pre" value="([0-9a-f]+)"', r.texto).group(1)
+        r = cl.req("POST", "/login", {"pre": pre, "login": "admin", "senha": SENHA}, origem="http://192.168.10.5:8090", cab=dentro)
+        self.assertEqual((r.status, r.headers["Location"]), (303, "/"))
+        sc = [v for v in r.headers.get_all("Set-Cookie") if v.startswith("sentinela-sessao=")][0]
+        self.assertNotIn("Secure", sc)
+        self.assertEqual(cl.req("GET", "/", cab=dentro).status, 200)
+        fora = dict(base, **{"X-Real-IP": "203.0.113.9", "X-AR-Interna": "0"})
+        self.assertEqual(Cliente(self.porta).req("GET", "/login", cab=fora).status, 403)   # HTTP: só a rede interna
+
     def test_tela_publica_sem_pistas(self):
         from sentinela import paginas
         paginas.VERSAO = "v9.9.9"

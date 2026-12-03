@@ -240,6 +240,13 @@ try {
     if ($portasProxy.Count -lt 2) { $portasProxy = @('80', '443') }
     if ((Get-EnvVal 'FIREWALL_PROXY_RESTRITA' '0') -eq '1' -and (Get-EnvVal 'OUVINTE' '0') -eq '1') { $portasProxy += (Get-EnvVal 'PORTA_AGENTES' '8443') }
     New-NetFirewallRule -DisplayName $nome -Direction Inbound -Action Allow -Protocol TCP -LocalPort $portasProxy -Program (Join-Path $Pasta 'nginx.exe') | Out-Null
+    # painel pela rede interna (HTTP, PAINEL_PORTA_REDE): a porta abre no firewall; quem nao e da rede
+    # interna tem a conexao fechada pelo proprio nginx
+    $regraPnl = 'nginx-acesso-restrito-ip: painel (rede interna)'
+    Get-NetFirewallRule -DisplayName $regraPnl -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+    $ppArq = Join-Path $Pasta 'conf\acesso-restrito\portas-painel.conf'
+    $portaPnlRede = @($(if (Test-Path $ppArq) { @(Get-Content $ppArq | Where-Object { $_ -match '^\d+$' }) } else { @() }))
+    if ($portaPnlRede.Count) { New-NetFirewallRule -DisplayName $regraPnl -Direction Inbound -Action Allow -Protocol TCP -LocalPort $portaPnlRede -Program (Join-Path $Pasta 'nginx.exe') | Out-Null }
     $c = Invoke-Ps (Join-Path $Pasta 'proteger-portas.ps1') @()
     if ($c -ne 0) { Write-Passo 'AVISO: proteger-portas.ps1 falhou (veja o log).' }
     # As regras so valem com o Firewall do Windows LIGADO no perfil da rede em uso.
@@ -356,7 +363,7 @@ try {
             if ((Get-Service $svcPnl).Status -ne 'Running') { Write-Passo "AVISO: o servico $svcPnl nao ficou em execucao (veja $Pasta\logs\painel.log). O resto segue normal." }
             else {
                 $domPnl = Get-EnvVal 'PAINEL_DOMINIO' ''
-                Write-Passo "Painel administrativo em execucao (127.0.0.1:$portaPnl)$(if ($domPnl) { ": https://$domPnl/" })."
+                Write-Passo "Painel administrativo em execucao: na rede interna http://<IP deste servidor>:$(Get-EnvVal 'PAINEL_PORTA_REDE' '8090') (neste computador: http://localhost:$(Get-EnvVal 'PAINEL_PORTA_REDE' '8090'))$(if ($domPnl) { "; de fora: https://$domPnl/" })."
                 $env:PAINEL_DADOS = $dadosPnl
                 & $py $pnlPy mostrar *> $null
                 if ($LASTEXITCODE -ne 0) { Write-Passo 'Crie o administrador do painel: menu Iniciar > Sentinela Lite > Painel: criar administrador.' }

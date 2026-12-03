@@ -98,6 +98,9 @@ $painel = Get-Valor 'PAINEL' '0'; Assert-Formato 'PAINEL' $painel '^[01]$'
 $painelPorta = Get-Valor 'PAINEL_PORTA' '18091'; Assert-Formato 'PAINEL_PORTA' $painelPorta '^[1-9][0-9]{3,4}$'
 if ([int]$painelPorta -gt 65535) { Stop-Erro ("PAINEL_PORTA inv" + [char]0xE1 + "lida: $painelPorta (a maior porta " + [char]0xE9 + " 65535).") }
 if ($painel -eq '1' -and $painelPorta -in @($ouvPorta, $porta)) { Stop-Erro ("PAINEL_PORTA n" + [char]0xE3 + "o pode ser $painelPorta (j" + [char]0xE1 + " " + [char]0xE9 + " a porta do ouvinte ou da inspe" + [char]0xE7 + [char]0xE3 + "o).") }
+$painelPortaRede = Get-Valor 'PAINEL_PORTA_REDE' '8090'; Assert-Formato 'PAINEL_PORTA_REDE' $painelPortaRede '^[1-9][0-9]{3,4}$'
+if ([int]$painelPortaRede -gt 65535) { Stop-Erro ("PAINEL_PORTA_REDE inv" + [char]0xE1 + "lida: $painelPortaRede (a maior porta " + [char]0xE9 + " 65535).") }
+if ($painel -eq '1' -and $painelPortaRede -in @($painelPorta, $ouvPorta, $porta, $portaAgentes)) { Stop-Erro ("PAINEL_PORTA_REDE n" + [char]0xE3 + "o pode ser $painelPortaRede (j" + [char]0xE1 + " " + [char]0xE9 + " usada pela proxy).") }
 $painelDom = (Get-Valor 'PAINEL_DOMINIO').ToLower(); if ($painelDom) { Assert-Formato 'PAINEL_DOMINIO' $painelDom $RX_DOM_ESTRITO }
 $painelExterno = Get-Valor 'PAINEL_EXTERNO' '0'; Assert-Formato 'PAINEL_EXTERNO' $painelExterno '^[01]$'
 $painelSsl = Get-Valor 'PAINEL_SSL' 'letsencrypt'; Assert-Formato 'PAINEL_SSL' $painelSsl '^(letsencrypt|arquivo)$'
@@ -426,6 +429,14 @@ function New-Alvo([string]$alvo) {
     # painel administrativo pelo dominio proprio (PAINEL=1 + PAINEL_DOMINIO)
     if (Test-Path "$cfgOut\painel") { Remove-Item -Recurse -Force "$cfgOut\painel" }
     Write-Saida "$cfgOut\painel-proxy.conf" (Read-Modelo 'painel-proxy.conf.template').Replace('{{CONF_DIR}}', $confDir)
+    Write-Saida "$cfgOut\painel-proxy-rede.conf" (Read-Modelo 'painel-proxy-rede.conf.template').Replace('{{CONF_DIR}}', $confDir)
+    Write-Saida "$cfgOut\portas-painel.conf" $(if ($painel -eq '1') { $painelPortaRede } else { '' })
+    if ($painel -eq '1') {   # painel pela rede interna: HTTP no IP do servidor, so IPS_LIBERADOS
+        if ([int]$painelPortaRede -in @($portasSis + $portas)) { Stop-Erro ("PAINEL_PORTA_REDE=$painelPortaRede j" + [char]0xE1 + " " + [char]0xE9 + " a porta de um sistema; use outra.") }
+        $pr = (Read-Modelo 'painel-rede.conf.template').Replace('{{PORTA_REDE}}', $painelPortaRede).Replace('{{PAINEL_PORTA}}', $painelPorta).Replace('{{LOG_DIR}}', $logDir).Replace('{{CONF_DIR}}', $confDir)
+        Write-Saida "$cfgOut\painel\painel-rede.conf" $pr
+        if ($alvo -eq 'linux') { Write-Host "  + PAINEL (rede interna): http://<IP deste servidor>:$painelPortaRede" }
+    }
     if ($painel -eq '1' -and $painelDom) {
         if ($painelDom -in $domsSis) { Stop-Erro ("PAINEL_DOMINIO=$painelDom j" + [char]0xE1 + " " + [char]0xE9 + " o dom" + [char]0xED + "nio de um sistema; use um dom" + [char]0xED + "nio s" + [char]0xF3 + " para o painel.") }
         if ($painelSsl -eq 'letsencrypt') {
@@ -459,7 +470,7 @@ function New-Alvo([string]$alvo) {
         $portasSis += 443
         if ($alvo -eq 'linux') { Write-Host "  + PAINEL: https://$painelDom -> 127.0.0.1:$painelPorta (acesso: $(if ($painelExterno -eq '1') { 'rede interna e de fora, com 2FA' } else { 'so rede interna' }))" }
     } elseif ($painel -eq '1' -and $alvo -eq 'linux') {
-        Write-Host "  + PAINEL: so no proprio servidor (127.0.0.1:$painelPorta; sem PAINEL_DOMINIO, abra por tunel SSH)"
+        Write-Host "  + PAINEL (de fora): sem PAINEL_DOMINIO, so pela rede interna"
     }
     # portas externas dos sistemas (443 e as altas): firewall e servidor padrao de cada uma
     $portasSis = @($portasSis | Sort-Object -Unique)
@@ -494,7 +505,7 @@ function New-Alvo([string]$alvo) {
         $ie += "`nPORTAS_PUBLICAS=`"`${PORTAS_PUBLICAS:-$(Get-Valor 'PORTAS_PUBLICAS' ('80,' + ($portasSis -join ',')))}`""
         $ie += "`nPORTAS_SISTEMAS=$($portasSis -join ',')"
         $ie += "`nGEOBLOQUEIO=$geoBloqueio`nGEO_PAISES=$geoPaises`nLOG_DIR=$logDir"
-        $ie += "`nPAINEL=$painel`nPAINEL_PORTA=$painelPorta`nPAINEL_DOMINIO=$painelDom`nPAINEL_EXTERNO=$painelExterno"
+        $ie += "`nPAINEL=$painel`nPAINEL_PORTA=$painelPorta`nPAINEL_PORTA_REDE=$painelPortaRede`nPAINEL_DOMINIO=$painelDom`nPAINEL_EXTERNO=$painelExterno"
         $ie += "`nPAINEL_2FA=$(Get-Valor 'PAINEL_2FA' '0')`nPAINEL_SESSAO_MIN=$(Get-Valor 'PAINEL_SESSAO_MIN' '15')`nPAINEL_IPINFO_TOKEN=$(Get-Valor 'PAINEL_IPINFO_TOKEN')"
         $ie += "`nFIREWALL_PROXY_RESTRITA=`"`${FIREWALL_PROXY_RESTRITA:-$proxyRestrita}`"`nPORTA_AGENTES=`"`${PORTA_AGENTES:-$portaAgentes}`"`nINSPECAO_PORTA=$porta"
         Copy-Item (Join-Path $PSScriptRoot 'scripts\esus-preparar.sh') "$base\esus-preparar.sh" -Force

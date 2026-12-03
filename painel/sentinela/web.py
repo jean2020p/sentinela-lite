@@ -25,6 +25,10 @@ from .paginas import e
 
 COOKIE = "__Host-sentinela"
 COOKIE_PRE = "__Host-sentinela-pre"
+# rede interna por HTTP (http://<IP do servidor>:porta, sem certificado): o navegador não guarda
+# cookie "Secure" fora do HTTPS, então ali a sessão usa estes nomes (sem Secure)
+COOKIE_INT = "sentinela-sessao"
+COOKIE_INT_PRE = "sentinela-pre"
 ESTATICO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "estatico")
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; form-action 'self'; "
        "frame-ancestors 'none'; base-uri 'none'; connect-src 'self'")
@@ -156,12 +160,17 @@ class Handler(BaseHTTPRequestHandler):
         xr = _ip_valido(self.headers.get("X-Real-IP", "").strip())
         segredo = self.headers.get("X-AR-Proxy", "")
         self.host_ok = True
+        pelo_nginx = False
         if local and segredo and _igual(segredo, self.painel.segredo_proxy) and xr:
-            # pelo nginx da frente (provou o segredo): o IP e a rede interna que ELE calculou
+            # pelo nginx da frente (provou o segredo): o IP, a rede interna e o protocolo que ELE informou
+            pelo_nginx = True
             self.ip = xr
             self.interna = self.headers.get("X-AR-Interna", "") == "1"
-            self.proto = "https"
-            self.host_ok = not self.painel.cfg.dominios or self._host_sem_porta() in self.painel.cfg.dominios
+            self.proto = "http" if self.headers.get("X-Forwarded-Proto", "") == "http" else "https"
+            if self.proto == "http":   # HTTP só dentro da rede; de fora, só pelo domínio com HTTPS
+                self.host_ok = self.interna
+            else:
+                self.host_ok = not self.painel.cfg.dominios or self._host_sem_porta() in self.painel.cfg.dominios
         elif segredo or xr or "X-AR-Interna" in self.headers:
             # cabeçalhos de proxy sem o segredo: alguém tentando se passar pelo nginx. Vale como de fora.
             self.ip = xr or par
@@ -173,6 +182,9 @@ class Handler(BaseHTTPRequestHandler):
             self.proto = "http"
             self.host_ok = self._host_local()
             self.interna = local and self.host_ok
+        # cookie "Secure" (e o prefixo __Host-) só onde o navegador aceita: HTTPS e o próprio servidor (localhost)
+        self.cookie_seguro = not (pelo_nginx and self.proto == "http")
+        self.ck, self.ck_pre = (COOKIE, COOKIE_PRE) if self.cookie_seguro else (COOKIE_INT, COOKIE_INT_PRE)
         self.cookies = {}
         try:
             c = http.cookies.SimpleCookie()
@@ -296,7 +308,7 @@ class Handler(BaseHTTPRequestHandler):
     do_DELETE = do_PATCH = do_OPTIONS = do_TRACE = do_CONNECT = do_PUT
 
     def cookie(self, nome, valor, max_age=None, preferencia=False):
-        a = f"{nome}={valor}; Path=/; Secure; HttpOnly; SameSite=Strict"
+        a = f"{nome}={valor}; Path=/;{" Secure;" if self.cookie_seguro else ""} HttpOnly; SameSite=Strict"
         if preferencia:   # só a escolha do tema: nada de sessão
             a = f"{nome}={valor}; Path=/; SameSite=Lax"
         if max_age is not None:
@@ -330,14 +342,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.erro(403)
             if self.caminho.startswith("/estatico/") and metodo == "GET":
                 return self._estatico()
-            self.sessao = contas.sessao(self.painel.banco, self.cookies.get(COOKIE, ""), self.painel.cfg.inatividade)
+            self.sessao = contas.sessao(self.painel.banco, self.cookies.get(self.ck, ""), self.painel.cfg.inatividade)
             if self.sessao and self.sessao["etapa"] != "ok" and self.sessao["ip"] != self.ip:
                 # etapa do login (código do 2FA) presa ao IP de onde veio a senha
-                contas.encerrar(self.painel.banco, self.cookies.get(COOKIE, ""))
+                contas.encerrar(self.painel.banco, self.cookies.get(self.ck, ""))
                 self.sessao = None
             if self.sessao and not self.interna and not self.sessao["tem_2fa"]:
                 # sessão aberta de dentro, sem 2FA, usada de fora (cookie levado/roubado): cai
-                contas.encerrar(self.painel.banco, self.cookies.get(COOKIE, ""))
+                contas.encerrar(self.painel.banco, self.cookies.get(self.ck, ""))
                 self.sessao = None
             if metodo == "POST":
                 if not self._origem_ok():
@@ -357,6 +369,9 @@ class Handler(BaseHTTPRequestHandler):
             etapa_exigida = rota[1]
             if etapa_exigida == "ok" and (not self.sessao or self.sessao["etapa"] != "ok"):
                 return self.ir("/login")
+            if (etapa_exigida == "ok" and self.sessao["trocar_senha"]
+                    and self.caminho not in ("/trocar-senha", "/sair")):
+                return self.ir("/trocar-senha")   # senha provisória do instalador: antes de qualquer outra tela
             if etapa_exigida in ("2fa", "cadastro2fa") and (not self.sessao or self.sessao["etapa"] != etapa_exigida):
                 return self.ir("/login")
             rota[0](self)
@@ -392,12 +407,12 @@ def login_get(h):
     if h.sessao and h.sessao["etapa"] == "ok":
         return h.ir("/")
     pre = os.urandom(24).hex()
-    h.cookie(COOKIE_PRE, pre, 600)
+    h.cookie(h.ck_pre, pre, 600)
     h.html(paginas.login(pre))
 
 
 def login_post(h):
-    pre_c, pre_f = h.cookies.get(COOKIE_PRE, ""), h.f.get("pre", "")
+    pre_c, pre_f = h.cookies.get(h.ck_pre, ""), h.f.get("pre", "")
     if not pre_c or not _igual(pre_c, pre_f):
         return h.erro(403)
     b = h.painel.banco
@@ -409,10 +424,10 @@ def login_post(h):
     except contas.ErroConta as x:
         return h.html(paginas.login(pre_c, str(x), texto), 401)
     if h.sessao:
-        contas.encerrar(b, h.cookies.get(COOKIE, ""))
+        contas.encerrar(b, h.cookies.get(h.ck, ""))
     tok = contas.criar_sessao(b, alvo["id"], h.ip, h.headers.get("User-Agent", ""), etapa)
-    h.cookie(COOKIE, tok)
-    h.cookie(COOKIE_PRE, "", 0)
+    h.cookie(h.ck, tok)
+    h.cookie(h.ck_pre, "", 0)
     if etapa == "ok":
         contas.concluir_login(b, alvo, h.ip, alvo["login"])
         return h.ir("/")
@@ -430,13 +445,13 @@ def dois_fatores_post(h):
     except contas.ErroConta as x:
         return h.html(paginas.segundo_fator(h.sessao["csrf"], str(x)), 429)
     if not ok:
-        if contas.falha_na_sessao(b, h.cookies[COOKIE]):   # erros demais nesta sessão: recomeça do login
-            contas.encerrar(b, h.cookies[COOKIE])
-            h.cookie(COOKIE, "", 0)
+        if contas.falha_na_sessao(b, h.cookies[h.ck]):   # erros demais nesta sessão: recomeça do login
+            contas.encerrar(b, h.cookies[h.ck])
+            h.cookie(h.ck, "", 0)
             return h.ir("/login")
         return h.html(paginas.segundo_fator(h.sessao["csrf"], contas.MSG_CODIGO), 401)
-    novo = contas.trocar_token(b, h.cookies[COOKIE], "ok")
-    h.cookie(COOKIE, novo)
+    novo = contas.trocar_token(b, h.cookies[h.ck], "ok")
+    h.cookie(h.ck, novo)
     u = _usuario(h)
     contas.concluir_login(b, u, h.ip, u["login"])
     h.ir("/")
@@ -448,11 +463,11 @@ def _conta_rotulo(u):
 
 def _segredo_pendente(h):
     b = h.painel.banco
-    s = b.um("SELECT totp_pendente FROM sessoes WHERE token_hash = ?", contas._h(h.cookies[COOKIE]))
+    s = b.um("SELECT totp_pendente FROM sessoes WHERE token_hash = ?", contas._h(h.cookies[h.ck]))
     if s and s["totp_pendente"]:
         return cifra.decifrar(h.painel.mestra, s["totp_pendente"]).decode()
     seg = totp.novo_segredo()
-    b.exec("UPDATE sessoes SET totp_pendente = ? WHERE token_hash = ?", cifra.cifrar(h.painel.mestra, seg.encode()), contas._h(h.cookies[COOKIE]))
+    b.exec("UPDATE sessoes SET totp_pendente = ? WHERE token_hash = ?", cifra.cifrar(h.painel.mestra, seg.encode()), contas._h(h.cookies[h.ck]))
     return seg
 
 
@@ -476,17 +491,17 @@ def cadastro_post(h):
         cods = contas.cadastrar_2fa(h.painel.banco, h.painel.mestra, h.sessao["usuario_id"], seg, h.f.get("codigo", ""), h.ip)
     except contas.ErroConta as x:
         return cadastro_get(h, erro=str(x))
-    novo = contas.trocar_token(h.painel.banco, h.cookies[COOKIE], "ok")
-    h.cookie(COOKIE, novo)
+    novo = contas.trocar_token(h.painel.banco, h.cookies[h.ck], "ok")
+    h.cookie(h.ck, novo)
     u = _usuario(h)
     contas.concluir_login(h.painel.banco, u, h.ip, u["login"])
     h.html(paginas.codigos_recuperacao(cods))
 
 
 def sair(h):
-    contas.encerrar(h.painel.banco, h.cookies.get(COOKIE, ""))
+    contas.encerrar(h.painel.banco, h.cookies.get(h.ck, ""))
     h.audit("sair", "ok")
-    h.cookie(COOKIE, "", 0)
+    h.cookie(h.ck, "", 0)
     h.ir("/login")
 
 
@@ -595,7 +610,7 @@ def conta_get(h, aviso="", erro=""):
     cod2 = paginas.campo("codigo", "Código do autenticador", extra="inputmode=numeric autocomplete=one-time-code maxlength=20") if tem2 else ""
     sen = paginas.campo("senha", "Senha atual", "password", extra="autocomplete=current-password required")
     ss = b.todos("SELECT * FROM sessoes WHERE usuario_id = ? AND etapa = 'ok' ORDER BY ultima_atividade DESC", u["id"])
-    atual = contas._h(h.cookies[COOKIE])
+    atual = contas._h(h.cookies[h.ck])
     lin = [f"<tr><td class='mono'>{e(s['ip'])}</td><td class='data'>{paginas.data(s['criada_em'])}</td>"
            f"<td class='data'>{paginas.data(s['ultima_atividade'])}</td>"
            f"<td>{paginas.selo('esta sessão', 'ok') if s['token_hash'] == atual else ''}</td></tr>" for s in ss]
@@ -641,11 +656,44 @@ def _senha_confere(h, u):
         h.audit("confirmar-identidade", "falha", detalhes={"motivo": "senha"})
         erro = "a senha atual não confere"
     if erro:
-        if contas.falha_na_sessao(b, h.cookies[COOKIE]):   # 5 erros na mesma sessão: ela cai
-            contas.encerrar(b, h.cookies[COOKIE])
+        if contas.falha_na_sessao(b, h.cookies[h.ck]):   # 5 erros na mesma sessão: ela cai
+            contas.encerrar(b, h.cookies[h.ck])
         return erro
     contas._acertou(b, u["login"], h.ip)
     return ""
+
+
+def trocar_senha_get(h, erro=""):
+    u = _usuario(h)
+    if not u["trocar_senha"]:
+        return h.ir("/")
+    cs = h.sessao["csrf"]
+    corpo = (f'<form method="post" action="/trocar-senha" class="cartao estreito">'
+             f'<input type="hidden" name="csrf" value="{cs}">'
+             '<p>Você entrou com a <strong>senha provisória</strong> criada na instalação. Defina agora a sua senha: '
+             'a provisória deixa de valer.</p>'
+             + paginas.campo("nova", "Senha nova (mínimo 12 caracteres)", "password", extra="autocomplete=new-password required minlength=12 autofocus")
+             + paginas.campo("nova2", "Repita a senha nova", "password", extra="autocomplete=new-password required minlength=12")
+             + '<p class="miudo">Use uma frase ou várias palavras (ex.: três palavras e um número). Depois, ligue a '
+               'verificação em duas etapas em Minha conta.</p>'
+             '<button type="submit" class="largo azul">Definir a senha</button></form>')
+    h.html(paginas.layout("Defina a sua senha", corpo, u, cs, erro=erro, subtitulo="Primeiro acesso ao painel",
+                          volta="/trocar-senha"), 400 if erro else 200)
+
+
+def trocar_senha_post(h):
+    u = _usuario(h)
+    if not u["trocar_senha"]:
+        return h.ir("/")
+    if h.f.get("nova", "") != h.f.get("nova2", ""):
+        return trocar_senha_get(h, "as duas senhas não são iguais")
+    try:
+        contas.definir_senha_provisoria(h.painel.banco, u["id"], h.f.get("nova", ""), u["login"], h.ip, h.cookies[h.ck])
+    except contas.ErroConta as x:
+        return trocar_senha_get(h, str(x))
+    h.avisar(aviso="Senha definida. Recomendado agora: ligue a verificação em duas etapas em Minha conta "
+                   "(é ela que permite entrar de fora da rede interna).")
+    h.ir("/")
 
 
 def _confirma_identidade(h, u):
@@ -671,7 +719,7 @@ def conta_login(h):
         novo = contas.trocar_login(h.painel.banco, u["id"], h.f.get("novo", ""), u["login"], h.ip)
     except contas.ErroConta as x:
         return conta_get(h, erro=str(x))
-    contas.encerrar_outras(h.painel.banco, u["id"], h.cookies[COOKIE])
+    contas.encerrar_outras(h.painel.banco, u["id"], h.cookies[h.ck])
     conta_get(h, aviso=f"Login trocado para {novo}. As outras sessões foram encerradas.")
 
 
@@ -683,14 +731,14 @@ def conta_senha(h):
     if err:
         return conta_get(h, erro=err)
     try:
-        contas.trocar_senha(h.painel.banco, u["id"], h.f.get("senha", ""), h.f.get("nova", ""), u["login"], h.ip, h.cookies[COOKIE])
+        contas.trocar_senha(h.painel.banco, u["id"], h.f.get("senha", ""), h.f.get("nova", ""), u["login"], h.ip, h.cookies[h.ck])
     except contas.ErroConta as x:
         return conta_get(h, erro=str(x))
     conta_get(h, aviso="Senha trocada. As outras sessões foram encerradas.")
 
 
 def conta_sessoes(h):
-    n = contas.encerrar_outras(h.painel.banco, h.sessao["usuario_id"], h.cookies[COOKIE])
+    n = contas.encerrar_outras(h.painel.banco, h.sessao["usuario_id"], h.cookies[h.ck])
     h.audit("encerrar-sessoes", "ok", detalhes={"encerradas": n})
     conta_get(h, aviso=f"{n} outra(s) sessão(ões) encerrada(s).")
 
@@ -708,15 +756,15 @@ def conta_2fa_post(h):
         return h.ir("/conta")
     err = _senha_confere(h, u)
     if err:
-        return cadastro_get(h, "/conta/2fa", True, err) if contas.sessao(h.painel.banco, h.cookies[COOKIE], h.painel.cfg.inatividade) else h.ir("/login")
+        return cadastro_get(h, "/conta/2fa", True, err) if contas.sessao(h.painel.banco, h.cookies[h.ck], h.painel.cfg.inatividade) else h.ir("/login")
     seg = _segredo_pendente(h)
     try:
         cods = contas.cadastrar_2fa(h.painel.banco, h.painel.mestra, u["id"], seg, h.f.get("codigo", ""), h.ip)
     except contas.ErroConta as x:
         return cadastro_get(h, "/conta/2fa", True, str(x))
-    novo = contas.trocar_token(h.painel.banco, h.cookies[COOKIE], "ok")
+    novo = contas.trocar_token(h.painel.banco, h.cookies[h.ck], "ok")
     contas.encerrar_outras(h.painel.banco, u["id"], novo)   # as sessões abertas sem 2FA caem
-    h.cookie(COOKIE, novo)
+    h.cookie(h.ck, novo)
     h.html(paginas.codigos_recuperacao(cods, "/conta", u, _csrf_novo(h, novo)))
 
 
@@ -744,6 +792,8 @@ def conta_recuperacao(h):
 
 
 ROTAS = {
+    ("GET", "/trocar-senha"): (trocar_senha_get, "ok"),
+    ("POST", "/trocar-senha"): (trocar_senha_post, "ok"),
     ("GET", "/login"): (login_get, None),
     ("POST", "/login"): (login_post, None),
     ("GET", "/2fa"): (dois_fatores_get, "2fa"),

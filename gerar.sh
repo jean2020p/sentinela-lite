@@ -96,6 +96,9 @@ PAINEL="$(val PAINEL 0)"; exige PAINEL "$PAINEL" '^[01]$'
 PAINEL_PORTA="$(val PAINEL_PORTA 18091)"; exige PAINEL_PORTA "$PAINEL_PORTA" '^[1-9][0-9]{3,4}$'
 [ "$PAINEL_PORTA" -le 65535 ] || falha "PAINEL_PORTA inválida: $PAINEL_PORTA (a maior porta é 65535)."
 [ "$PAINEL" = 0 ] || case "$PAINEL_PORTA" in "$OUVINTE_PORTA"|"$INSPECAO_PORTA") falha "PAINEL_PORTA não pode ser $PAINEL_PORTA (já é a porta do ouvinte ou da inspeção).";; esac
+PAINEL_PORTA_REDE="$(val PAINEL_PORTA_REDE 8090)"; exige PAINEL_PORTA_REDE "$PAINEL_PORTA_REDE" '^[1-9][0-9]{3,4}$'
+[ "$PAINEL_PORTA_REDE" -le 65535 ] || falha "PAINEL_PORTA_REDE inválida: $PAINEL_PORTA_REDE (a maior porta é 65535)."
+[ "$PAINEL" = 0 ] || case "$PAINEL_PORTA_REDE" in "$PAINEL_PORTA"|"$OUVINTE_PORTA"|"$INSPECAO_PORTA"|"$PORTA_AGENTES") falha "PAINEL_PORTA_REDE não pode ser $PAINEL_PORTA_REDE (já é usada pela proxy).";; esac
 PAINEL_DOMINIO="$(val PAINEL_DOMINIO | tr 'A-Z' 'a-z')"; [ -z "$PAINEL_DOMINIO" ] || exige PAINEL_DOMINIO "$PAINEL_DOMINIO" "$RX_DOM_ESTRITO"
 PAINEL_EXTERNO="$(val PAINEL_EXTERNO 0)"; exige PAINEL_EXTERNO "$PAINEL_EXTERNO" '^[01]$'
 PAINEL_SSL="$(val PAINEL_SSL letsencrypt)"; exige PAINEL_SSL "$PAINEL_SSL" '^(letsencrypt|arquivo)$'
@@ -395,6 +398,18 @@ geo \$ar_pais_ok { default 1; }")"
   # painel administrativo pelo domínio próprio (PAINEL=1 + PAINEL_DOMINIO)
   rm -rf "$cfg_out/painel"
   grava "$cfg_out/painel-proxy.conf" "$(troca "$(<"$T/painel-proxy.conf.template")" CONF_DIR "$conf_dir")"
+  grava "$cfg_out/painel-proxy-rede.conf" "$(troca "$(<"$T/painel-proxy-rede.conf.template")" CONF_DIR "$conf_dir")"
+  grava "$cfg_out/portas-painel.conf" "$([ "$PAINEL" = 1 ] && echo "$PAINEL_PORTA_REDE")"
+  if [ "$PAINEL" = 1 ]; then   # painel pela rede interna: HTTP no IP do servidor, só IPS_LIBERADOS
+    printf '%s\n' $portas_sis $portas | grep -qx "$PAINEL_PORTA_REDE" && falha "PAINEL_PORTA_REDE=$PAINEL_PORTA_REDE já é a porta de um sistema; use outra."
+    local pr; pr="$(<"$T/painel-rede.conf.template")"
+    for k in PORTA_REDE PAINEL_PORTA LOG_DIR CONF_DIR; do
+      case $k in PORTA_REDE) v="$PAINEL_PORTA_REDE";; PAINEL_PORTA) v="$PAINEL_PORTA";; LOG_DIR) v="$log_dir";; CONF_DIR) v="$conf_dir";; esac
+      pr="$(troca "$pr" "$k" "$v")"
+    done
+    grava "$cfg_out/painel/painel-rede.conf" "$pr"
+    [ "$alvo" = linux ] && echo "  + PAINEL (rede interna): http://<IP deste servidor>:$PAINEL_PORTA_REDE"
+  fi
   if [ "$PAINEL" = 1 ] && [ -n "$PAINEL_DOMINIO" ]; then
     local pcert pkey prest pc
     case " $doms_sis " in *" $PAINEL_DOMINIO "*) falha "PAINEL_DOMINIO=$PAINEL_DOMINIO já é o domínio de um sistema; use um domínio só para o painel.";; esac
@@ -431,7 +446,7 @@ geo \$ar_pais_ok { default 1; }")"
     portas_sis+=" 443"
     [ "$alvo" = linux ] && echo "  + PAINEL: https://$PAINEL_DOMINIO -> 127.0.0.1:$PAINEL_PORTA (acesso: $([ "$PAINEL_EXTERNO" = 1 ] && echo 'rede interna e de fora, com 2FA' || echo 'só rede interna'))"
   elif [ "$PAINEL" = 1 ] && [ "$alvo" = linux ]; then
-    echo "  + PAINEL: só no próprio servidor (127.0.0.1:$PAINEL_PORTA; sem PAINEL_DOMINIO, abra por túnel SSH)"
+    echo "  + PAINEL (de fora): sem PAINEL_DOMINIO, só pela rede interna"
   fi
   # portas externas dos sistemas (443 e as altas): firewall e servidor padrão de cada uma
   portas_sis="$(printf '%s\n' $portas_sis | sort -un)"
@@ -479,6 +494,7 @@ GEO_PAISES=$GEO_PAISES
 LOG_DIR=$log_dir
 PAINEL=$PAINEL
 PAINEL_PORTA=$PAINEL_PORTA
+PAINEL_PORTA_REDE=$PAINEL_PORTA_REDE
 PAINEL_DOMINIO=$PAINEL_DOMINIO
 PAINEL_EXTERNO=$PAINEL_EXTERNO
 PAINEL_2FA=$(val PAINEL_2FA 0)

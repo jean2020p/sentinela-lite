@@ -102,6 +102,10 @@ Source: "{#OutDir}\nginx-acesso-restrito-desinstalar.exe"; DestDir: "{app}"; Fla
 Root: HKLM; Subkey: "{#ChaveReg}"; ValueType: string; ValueName: "InstallDir"; ValueData: "{app}"; Flags: uninsdeletekey
 Root: HKLM; Subkey: "{#ChaveReg}"; ValueType: string; ValueName: "Version"; ValueData: "{#MyAppVersion}"
 
+[INI]
+; atalho do painel (rede interna, porta padrão 8090)
+Filename: "{app}\painel.url"; Section: "InternetShortcut"; Key: "URL"; String: "http://localhost:8090/"
+
 [Icons]
 Name: "{group}\Alterar configuração"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\configurador.ps1"""
 Name: "{group}\Configuração avançada (.env)"; Filename: "{win}\notepad.exe"; Parameters: """{app}\proxy\.env"""
@@ -109,6 +113,7 @@ Name: "{group}\Reaplicar configuração"; Filename: "{sys}\WindowsPowerShell\v1.
 Name: "{group}\Zonas e bloqueios de IP"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -NoExit -File ""{app}\acesso-restrito.ps1"""
 Name: "{group}\Backups e reversão"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -NoExit -File ""{app}\reverter.ps1"""
 Name: "{group}\Log da instalação"; Filename: "{win}\notepad.exe"; Parameters: """{app}\logs\instalacao.log"""
+Name: "{group}\Painel administrativo"; Filename: "{app}\painel.url"
 Name: "{group}\Painel: criar administrador"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -NoExit -File ""{app}\acesso-restrito.ps1"" painel criar-admin"
 Name: "{group}\Verificar se está tudo certo"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -NoExit -File ""{app}\acesso-restrito.ps1"" diagnostico"
 Name: "{group}\Emitir certificado HTTPS"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\letsencrypt.ps1"""
@@ -124,7 +129,9 @@ var
   JaInstalado, Restaurar, EhDowngrade: Boolean;
   BackupRestaurar, VersaoPrev: string;
   PagRede, PagSistema, PagEmail, PagPagina, PagGestao: TInputQueryWizardPage;
-  PagExtras: TInputOptionWizardPage;
+  PagExtras, PagPainel: TInputOptionWizardPage;
+  PagAcesso: TOutputMsgMemoWizardPage;   { acesso ao painel e senha provisória: mostrados uma única vez }
+  AcessoPainel: string;
   ChkRedeLocal: TNewCheckBox;
 
 { ---- Versão / instalação existente ------------------------------------------ }
@@ -483,8 +490,23 @@ begin
   PagPagina.Values[0] := ExpandConstant('{param:MUNICIPIO|}');
   PagPagina.Values[1] := 'Secretaria Municipal de Saúde';
 
+  { Painel administrativo: LIGADO por padrão na instalação nova (pode desmarcar e administrar pelo .env) }
+  PagPainel := CreateInputOptionPage(PagPagina.ID, 'Painel administrativo',
+    'Configurar e acompanhar a proxy pelo navegador (recomendado).',
+    'Pelo painel você libera e bloqueia IPs, cadastra hosts e agentes e vê se está tudo funcionando, sem editar arquivos.' + #13#10#13#10 +
+    'Na rede interna ele abre em http://<IP deste servidor>:8090 (neste computador: http://localhost:8090), sem certificado e só ' +
+    'para a rede interna. Para abrir de fora, depois, configure um domínio próprio com HTTPS.' + #13#10#13#10 +
+    'Ao terminar a instalação, o assistente mostra o login e uma senha provisória (só uma vez: anote).',
+    False, False);
+  PagPainel.Add('Instalar o painel administrativo (recomendado)');
+  PagPainel.Values[0] := ExpandConstant('{param:PAINEL|1}') = '1';
+  { página final: acesso ao painel e senha provisória (só aparece se o administrador foi criado agora) }
+  PagAcesso := CreateOutputMsgMemoPage(wpInstalling, 'Painel administrativo: anote o acesso',
+    'A senha provisória aparece só agora.', 'Guarde estes dados num lugar seguro antes de continuar:', '');
+  AcessoPainel := '';
+
   { Extras: DESLIGADOS por padrão. O foco da proxy é a proteção da rota /reset. }
-  PagExtras := CreateInputOptionPage(PagPagina.ID, 'Configurações adicionais (opcionais)',
+  PagExtras := CreateInputOptionPage(PagPainel.ID, 'Configurações adicionais (opcionais)',
     'A proteção da rota /reset já vem ativada. Estas opções são extras e reduzem a exposição do sistema.',
     'Com elas, o e-SUS (ou o servidor inteiro) só responde às redes da instituição: quem está fora não alcança o sistema, o que diminui o risco de ataques contra falhas conhecidas e desconhecidas. ' +
     'Deixe desmarcado se não tiver certeza: cada opção pode ser ligada depois. Antes de ligar, leia a documentação (link abaixo).' + #13#10#13#10 +
@@ -523,11 +545,13 @@ end;
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
   Result := False;
-  if JaInstalado and ((PageID = wpWelcome) or (PageID = wpLicense) or (PageID = wpSelectDir) or (PageID = wpReady) or
-     (PageID = PagRede.ID) or (PageID = PagSistema.ID) or
+  if PageID = PagAcesso.ID then
+    Result := AcessoPainel = ''
+  else if JaInstalado and ((PageID = wpWelcome) or (PageID = wpLicense) or (PageID = wpSelectDir) or (PageID = wpReady) or
+     (PageID = PagRede.ID) or (PageID = PagSistema.ID) or (PageID = PagPainel.ID) or
      (PageID = PagEmail.ID) or (PageID = PagPagina.ID) or (PageID = PagExtras.ID) or (PageID = PagGestao.ID)) then
     Result := True
-  else if Restaurar and ((PageID = PagRede.ID) or (PageID = PagSistema.ID) or
+  else if Restaurar and ((PageID = PagRede.ID) or (PageID = PagSistema.ID) or (PageID = PagPainel.ID) or
      (PageID = PagEmail.ID) or (PageID = PagPagina.ID) or (PageID = PagExtras.ID) or (PageID = PagGestao.ID)) then
     Result := True
   else if (PageID = PagGestao.ID) and not PagExtras.Values[2] and not PagExtras.Values[3] then
@@ -750,6 +774,56 @@ begin
   Sleep(2000);
 end;
 
+{ PAINEL=1 no .env (a última definição vale) }
+function PainelLigado(): Boolean;
+var
+  linhas: TArrayOfString;
+  i: Integer;
+  t: string;
+begin
+  Result := False;
+  if not LoadStringsFromFile(ExpandConstant('{app}\proxy\.env'), linhas) then exit;
+  for i := 0 to GetArrayLength(linhas) - 1 do
+  begin
+    t := Trim(linhas[i]);
+    if Pos('PAINEL=', t) = 1 then Result := Trim(Copy(t, 8, 10)) = '1';
+  end;
+end;
+
+{ Cria o administrador do painel com uma senha PROVISÓRIA (se ainda não existe) e monta o texto da
+  página final. A senha passa por um arquivo temporário do instalador, apagado logo em seguida. }
+procedure CriarAcessoPainel();
+var
+  arq, login, senha: string;
+  linhas: TArrayOfString;
+  i, rc: Integer;
+begin
+  arq := ExpandConstant('{tmp}\painel-acesso.txt');
+  DeleteFile(arq);
+  RunHidden(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\acesso-restrito.ps1') +
+    '" painel criar-admin --gerar --login admin --arquivo "' + arq + '"', rc);
+  if not LoadStringsFromFile(arq, linhas) then exit;   { já tinha administrador (atualização): nada a mostrar }
+  DeleteFile(arq);
+  login := ''; senha := '';
+  for i := 0 to GetArrayLength(linhas) - 1 do
+  begin
+    if Pos('LOGIN=', linhas[i]) = 1 then login := Copy(linhas[i], 7, 200);
+    if Pos('SENHA=', linhas[i]) = 1 then senha := Copy(linhas[i], 7, 200);
+  end;
+  if senha = '' then exit;
+  AcessoPainel :=
+    'Neste computador:   http://localhost:8090' + #13#10 +
+    'Na rede interna:    http://<IP deste servidor>:8090' + #13#10#13#10 +
+    'Login:              ' + login + #13#10 +
+    'Senha provisória:   ' + senha + #13#10#13#10 +
+    'ANOTE AGORA: esta senha NÃO será mostrada de novo.' + #13#10 +
+    'No primeiro acesso, o painel pede uma senha nova.' + #13#10 +
+    'Depois, ligue a verificação em duas etapas em "Minha conta" (é ela que permite entrar de fora da rede interna).' + #13#10#13#10 +
+    'Atalho: menu Iniciar > Sentinela Lite > Painel administrativo.';
+  PagAcesso.RichEditViewer.Lines.Text := AcessoPainel;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   resp, params, municipio: string;
@@ -778,7 +852,7 @@ begin
   begin
     municipio := Trim(PagPagina.Values[0]);
     if municipio = '' then municipio := 'Seu Município';
-    SetArrayLength(linhas, 16);
+    SetArrayLength(linhas, 17);
     linhas[0] := 'IPS_LIBERADOS=' + Trim(PagRede.Values[0]);
     linhas[1] := 'ESUS_DOMINIO=' + LimparDominio(PagSistema.Values[0]);   { tambem na instalacao silenciosa }
     linhas[2] := 'ESUS_UPSTREAM=' + LimparUpstream(PagSistema.Values[1]);
@@ -800,6 +874,7 @@ begin
     portaAg := StrToIntDef(Trim(ExpandConstant('{param:PORTAAGENTES|8443}')), 0);
     if (portaAg < 1) or (portaAg > 65535) or (portaAg = 80) or (portaAg = 443) or (portaAg = 18089) or (portaAg = 18090) then portaAg := 8443;
     linhas[15] := 'PORTA_AGENTES=' + IntToStr(portaAg);
+    if PagPainel.Values[0] then linhas[16] := 'PAINEL=1' else linhas[16] := 'PAINEL=0';
     resp := ExpandConstant('{app}\proxy\respostas.tmp');
     SaveStringsToUTF8File(resp, linhas, False);
     params := params + ' -Respostas "' + resp + '"';
@@ -822,6 +897,12 @@ begin
       else MsgBox('Não foi possível ligar o firewall automaticamente. Ligue em: Painel de Controle > Firewall do Windows Defender.', mbError, MB_OK);
     end;
     rc := 0;
+  end;
+  { Painel: administrador com senha provisória, mostrada na página final (nunca na instalação silenciosa) }
+  if (rc = 0) and not EhSilencioso() and PainelLigado() then
+  begin
+    WizardForm.StatusLabel.Caption := 'Criando o acesso ao painel administrativo...';
+    CriarAcessoPainel();
   end;
   { Certificado: se não deu para emitir agora, explica o que conferir (o arquivo traz o motivo). }
   if (rc = 0) and not EhSilencioso() and FileExists(ExpandConstant('{app}\logs\certificado-pendente.txt')) then

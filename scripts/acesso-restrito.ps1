@@ -687,6 +687,7 @@ function Show-Diagnostico([switch]$SemSair, [switch]$Rapido) {
     } else { Add-Resultado 'AVISO' 'o diagnostico diario ainda nao rodou (roda sozinho todo dia)' }
     foreach ($f in @(Get-ChildItem (Join-Path $cfg 'sistemas\*.conf')) + @(Get-ChildItem (Join-Path $cfg 'painel\*.conf') -ErrorAction SilentlyContinue)) {
         $txt = [IO.File]::ReadAllText($f.FullName, $utf8)
+        if ($txt -notmatch 'ssl_certificate') { continue }   # o painel pela rede interna e HTTP (conferido abaixo)
         $dom = $(if ($txt -match 'server_name ([^_;][^;]*);') { $Matches[1] } else { $f.BaseName })
         if ($txt -match '(?m)^\s*ssl_certificate\s+([^;]+);') {
             $cp = $Matches[1].Trim(); if (-not [IO.Path]::IsPathRooted($cp)) { $cp = [IO.Path]::GetFullPath((Join-Path (Join-Path $Pasta 'conf') $cp)) }
@@ -717,6 +718,9 @@ function Show-Diagnostico([switch]$SemSair, [switch]$Rapido) {
         $pOk = $false; try { $pOk = (Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$pp/login" -TimeoutSec $tmo).StatusCode -eq 200 } catch { }
         if ($sp -and $sp.Status -eq 'Running' -and $pOk) { Add-Resultado 'OK' "painel administrativo em execucao (127.0.0.1:$pp)" }
         else { Add-Resultado 'ERRO' 'painel administrativo PARADO ou sem resposta (servico nginx-acesso-restrito-painel; veja logs\painel.log)' }
+        $pr = $(if ($env_['PAINEL_PORTA_REDE']) { $env_['PAINEL_PORTA_REDE'] } else { '8090' })
+        $rOk = $false; try { $rOk = (Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$pr/login" -TimeoutSec $tmo).StatusCode -eq 200 } catch { }
+        if ($rOk) { Add-Resultado 'OK' "painel abre pela rede interna (http://<IP deste servidor>:$pr)" } else { Add-Resultado 'ERRO' "painel NAO abre pela rede interna na porta $pr" }
     }
     if ($env_['FIREWALL_RESTRITO'] -eq '1') {
         if (Get-NetFirewallRule -DisplayName 'nginx-acesso-restrito-ip: redes nao confiaveis*' -ErrorAction SilentlyContinue) { Add-Resultado 'OK' 'firewall restrito as redes confiaveis ativo' } else { Add-Resultado 'ERRO' 'firewall restrito NAO esta ativo (.\redes-confiaveis.ps1 aplicar)' }

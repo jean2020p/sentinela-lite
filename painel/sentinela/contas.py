@@ -55,7 +55,16 @@ def recusar_se_ja_existe(banco):
                         "Para trocar a senha ou o 2FA: acesso-restrito painel redefinir-senha | redefinir-2fa")
 
 
-def criar_admin(banco, login_texto, senha, quem):
+_ALFABETO_SENHA = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"   # sem 0/O, 1/l/I
+
+
+def gerar_senha():
+    """Senha provisória forte e fácil de copiar: 4 grupos de 5 (cerca de 115 bits)."""
+    import secrets
+    return "-".join("".join(secrets.choice(_ALFABETO_SENHA) for _ in range(5)) for _ in range(4))
+
+
+def criar_admin(banco, login_texto, senha, quem, provisoria=False):
     recusar_se_ja_existe(banco)
     tipo, login, prob = identidade.normalizar(login_texto)
     if prob:
@@ -64,21 +73,22 @@ def criar_admin(banco, login_texto, senha, quem):
     if p:
         raise ErroConta(p)
     try:
-        banco.exec("INSERT INTO usuarios(login, login_tipo, senha_hash, papel, criado_em, senha_trocada_em) VALUES (?,?,?,?,?,?)",
-                   login, tipo, senhas.gerar_hash(senha), "master", _agora(), _agora())
+        banco.exec("INSERT INTO usuarios(login, login_tipo, senha_hash, papel, criado_em, senha_trocada_em, trocar_senha) "
+                   "VALUES (?,?,?,?,?,?,?)", login, tipo, senhas.gerar_hash(senha), "master", _agora(), _agora(), int(provisoria))
     except sqlite3.IntegrityError:
         raise ErroConta("o painel já tem um administrador")
     auditoria.registrar(banco, "criar-admin", "ok", usuario=quem, alvo=identidade.mascarar(tipo, login))
 
 
-def redefinir_senha(banco, senha, quem):
+def redefinir_senha(banco, senha, quem, provisoria=False):
     a = admin(banco)
     if not a:
         raise ErroConta("o painel ainda não tem administrador (crie com: acesso-restrito painel criar-admin)")
     p = senhas.problema(senha, a["login"])
     if p:
         raise ErroConta(p)
-    banco.exec("UPDATE usuarios SET senha_hash = ?, senha_trocada_em = ? WHERE id = ?", senhas.gerar_hash(senha), _agora(), a["id"])
+    banco.exec("UPDATE usuarios SET senha_hash = ?, senha_trocada_em = ?, trocar_senha = ? WHERE id = ?",
+               senhas.gerar_hash(senha), _agora(), int(provisoria), a["id"])
     banco.exec("DELETE FROM sessoes WHERE usuario_id = ?", a["id"])   # encerra todas as sessões
     auditoria.registrar(banco, "redefinir-senha", "ok", usuario=quem, detalhes={"sessoes": "encerradas"})
 
@@ -114,6 +124,22 @@ def trocar_login(banco, usuario_id, novo_texto, quem, ip):
     return identidade.mascarar(tipo, login)
 
 
+def definir_senha_provisoria(banco, usuario_id, nova, quem, ip, manter_token):
+    """Primeiro acesso com a senha provisória do instalador: a senha nova (a atual já foi conferida no login)."""
+    a = banco.um("SELECT * FROM usuarios WHERE id = ?", usuario_id)
+    if not a["trocar_senha"]:
+        raise ErroConta("a senha já foi definida")
+    p = senhas.problema(nova, a["login"])
+    if p:
+        raise ErroConta(p)
+    if senhas.conferir(nova, a["senha_hash"]):
+        raise ErroConta("a senha nova precisa ser diferente da provisória")
+    banco.exec("UPDATE usuarios SET senha_hash = ?, senha_trocada_em = ?, trocar_senha = 0 WHERE id = ?",
+               senhas.gerar_hash(nova), _agora(), usuario_id)
+    banco.exec("DELETE FROM sessoes WHERE usuario_id = ? AND token_hash <> ?", usuario_id, _h(manter_token or ""))
+    auditoria.registrar(banco, "definir-senha", "ok", usuario=quem, ip=ip, detalhes={"de": "senha provisória"})
+
+
 def trocar_senha(banco, usuario_id, atual, nova, quem, ip, manter_token=None):
     a = banco.um("SELECT * FROM usuarios WHERE id = ?", usuario_id)
     if not senhas.conferir(atual, a["senha_hash"]):
@@ -121,7 +147,8 @@ def trocar_senha(banco, usuario_id, atual, nova, quem, ip, manter_token=None):
     p = senhas.problema(nova, a["login"])
     if p:
         raise ErroConta(p)
-    banco.exec("UPDATE usuarios SET senha_hash = ?, senha_trocada_em = ? WHERE id = ?", senhas.gerar_hash(nova), _agora(), usuario_id)
+    banco.exec("UPDATE usuarios SET senha_hash = ?, senha_trocada_em = ?, trocar_senha = 0 WHERE id = ?",
+               senhas.gerar_hash(nova), _agora(), usuario_id)
     # as outras sessões caem; a atual continua
     banco.exec("DELETE FROM sessoes WHERE usuario_id = ? AND token_hash <> ?", usuario_id, _h(manter_token or ""))
     auditoria.registrar(banco, "trocar-senha", "ok", usuario=quem, ip=ip)
@@ -315,7 +342,7 @@ def sessao(banco, token, inatividade_s):
     """Sessão válida (renova a atividade) ou None. Expira por inatividade e pelo máximo de 8 h."""
     if not token or len(token) != 64:
         return None
-    r = banco.um("SELECT s.*, u.login, u.login_tipo, u.ativo, (u.totp_segredo_cifrado IS NOT NULL) AS tem_2fa "
+    r = banco.um("SELECT s.*, u.login, u.login_tipo, u.ativo, u.trocar_senha, (u.totp_segredo_cifrado IS NOT NULL) AS tem_2fa "
                  "FROM sessoes s JOIN usuarios u ON u.id = s.usuario_id WHERE token_hash = ?", _h(token))
     agora = _agora()
     limite_inativo = inatividade_s if r is None or r["etapa"] == "ok" else 300   # etapas do login: 5 min

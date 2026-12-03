@@ -541,6 +541,12 @@ Confere 'de fora com PAINEL_EXTERNO=0: pagina generica' '404 sim' "$(Get-CodPain
 $c = & curl.exe -s -m 5 -o NUL -w '%{http_code}' -H 'X-Real-IP: 8.8.8.8' -H 'X-AR-Interna: 1' 'http://127.0.0.1:18091/login' 2>$null
 Confere 'cabecalho de proxy forjado direto no painel: recusado' '403' "$c"
 Confere 'saude confere o painel' 'True' ((Invoke-Ferramenta @('saude')) -match '\[OK\] painel administrativo em execucao')
+# rede interna por HTTP (sem certificado): abre da rede interna, fecha a conexao para quem esta de fora
+$c = & curl.exe -s -m 10 -o NUL -w '%{http_code}' --interface 127.0.0.1 'http://127.0.0.1:8090/login' 2>$null; if (-not $c) { $c = '000' }
+Confere 'painel pela rede interna (HTTP :8090)' '200' "$c"
+$c = & curl.exe -s -m 10 -o NUL -w '%{http_code}' --interface $Fora 'http://127.0.0.1:8090/login' 2>$null; if (-not $c) { $c = '000' }
+Confere 'porta 8090 de fora: conexao fechada' '000' "$c"
+Confere 'senha provisoria gerada (redefinir-senha --gerar)' 'True' ((Invoke-Ferramenta @('painel', 'redefinir-senha', '--gerar')) -match 'SENHA PROVIS')
 Confere 'acesso-restrito painel mostrar' 'True' ((Invoke-Ferramenta @('painel', 'mostrar')) -match 'Login:\s+admin')
 Set-EnvVal 'PAINEL' '0'; $r = Invoke-Reaplicar; Confere 'desligar o painel (PAINEL=0)' 'True' ($r -in 0, 2)
 Confere 'servico do painel removido' 'False' ([bool](Get-Service 'nginx-acesso-restrito-painel' -ErrorAction SilentlyContinue))

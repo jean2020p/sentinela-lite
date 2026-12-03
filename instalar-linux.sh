@@ -120,6 +120,13 @@ if [ "$usar_existente" = 0 ]; then
   municipio="$(pergunta '   Município' 'Seu Município')"
   setor="$(pergunta '   Setor' 'Secretaria Municipal de Saúde')"
 
+  echo
+  echo "5) Painel administrativo (recomendado)"
+  echo "   Pelo navegador: liberar e bloquear IPs, agentes, hosts e ver se está tudo funcionando."
+  echo "   Na rede interna ele abre em http://<IP deste servidor>:8090 (só a rede interna; sem certificado)."
+  echo "   Sem o painel, tudo continua pelo .env e pelo comando acesso-restrito."
+  painel=0; sim "   Instalar o painel administrativo?" S && painel=1
+
   cp .env.example .env
   grava_env IPS_LIBERADOS "$ips"
   grava_env ESUS_DOMINIO "$dom"
@@ -129,6 +136,7 @@ if [ "$usar_existente" = 0 ]; then
   grava_env ORG_NOME "Sistema fornecido pela Prefeitura Municipal de $municipio"
   grava_env ORG_SETOR "$setor"
   grava_env SAIS_ATIVO 0
+  grava_env PAINEL "$painel"
   chmod 600 .env
   echo; echo "Configuração salva em .env (para mudar depois: edite o .env e rode este comando de novo)."
 fi
@@ -142,6 +150,37 @@ echo; echo "== Gerando a configuração..."
 ./gerar.sh .env
 echo; echo "== Instalando (com backup de tudo; se algo falhar, volta ao estado anterior)..."
 ./saida/linux/instalar.sh
+# ---- Painel: o administrador nasce com uma senha PROVISÓRIA, mostrada uma única vez ----------
+# Só num terminal (nunca num arquivo de log); no primeiro acesso o painel exige uma senha nova.
+env_val() { sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" .env | tail -1 | tr -d '"\r'; }
+if [ "$(env_val PAINEL)" = 1 ] && systemctl is-active --quiet sentinela-painel 2>/dev/null \
+   && ! /usr/local/sbin/acesso-restrito painel mostrar >/dev/null 2>&1; then
+  ip_rede="$(hostname -I 2>/dev/null | awk '{print $1}')"; porta_rede="$(env_val PAINEL_PORTA_REDE)"; dom_pnl="$(env_val PAINEL_DOMINIO)"
+  if [ -t 1 ]; then
+    saida="$(/usr/local/sbin/acesso-restrito painel criar-admin --gerar --login admin 2>&1)" || true
+    senha="$(printf '%s\n' "$saida" | sed -n 's/^SENHA PROVISÓRIA: //p')"
+    if [ -n "$senha" ]; then
+      echo
+      echo "=============================================================="
+      echo " PAINEL ADMINISTRATIVO"
+      echo "   Na rede interna:   http://${ip_rede:-<IP deste servidor>}:${porta_rede:-8090}"
+      [ -z "$dom_pnl" ] || echo "   De fora:           https://$dom_pnl/  (só com a verificação em duas etapas)"
+      echo "   Login:             admin"
+      echo "   Senha provisória:  $senha"
+      echo
+      echo " ANOTE AGORA: esta senha NÃO será mostrada de novo."
+      echo " No primeiro acesso, o painel pede uma senha nova."
+      echo "=============================================================="
+    else
+      echo "AVISO: não consegui criar o administrador do painel: $saida"
+      echo "       Crie com: sudo acesso-restrito painel criar-admin --gerar"
+    fi
+  else
+    echo "Painel: crie o administrador num terminal com: sudo acesso-restrito painel criar-admin --gerar"
+    echo "       (a senha provisória aparece só na tela, nunca em arquivo de log)"
+  fi
+fi
+
 echo
 echo "=============================================================="
 echo " Pronto. Teste: no celular, sem Wi-Fi, abra https://<seu domínio>/reset"

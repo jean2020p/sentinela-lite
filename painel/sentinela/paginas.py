@@ -200,7 +200,6 @@ def _seletor_tema(volta):
 
 
 MARCA_SAUDE = "<!--faixa-saude-->"   # o servidor troca pela faixa "operando normalmente" (só logado)
-INSTANCIA = ""   # nome deste servidor no cabeçalho (domínio do painel ou nome da máquina); o servidor preenche
 VERSAO = ""      # versão do Sentinela Lite no rodapé; o servidor preenche
 PROJETO = "https://github.com/jean2020p/sentinela-lite"
 
@@ -210,19 +209,22 @@ def _marca():
 
 
 def _cabecalho(usuario, csrf, volta):
-    """Cabeçalho de todas as telas: marca e servidor à esquerda; tema e quem está logado à direita."""
-    inst = (f'<span class="cab-instancia" title="Servidor">{icone("sistema")}<span>{e(INSTANCIA)}</span></span>'
-            if INSTANCIA else "")
+    """Cabeçalho de todas as telas: a marca à esquerda; tema e quem está logado à direita. Sem o endereço
+    nem o nome do servidor (quem usa já sabe por onde entrou; a quem não é da casa, não dá pista)."""
     conta = ""
     if usuario:
         quem = identidade.mascarar(usuario["login_tipo"], usuario["login"]) if usuario["login_tipo"] != "nome" else usuario["login"]
         conta = (f'<a class="cab-conta" href="/conta" title="Minha conta">{icone("conta")}<span>{e(quem)}</span></a>'
                  + form("/sair", csrf, "", "Sair", "cab-sair", botao_classe="discreto"))
-    return (f'<header class="cabecalho"><div class="cab-esq">{_marca()}{inst}</div>'
+    return (f'<header class="cabecalho"><div class="cab-esq">{_marca()}</div>'
             f'<div class="cab-dir">{_seletor_tema(volta)}{conta}</div></header>')
 
 
-def _rodape():
+def _rodape(usuario=None):
+    """Público (antes de entrar): nada de versão, nome do servidor ou link do código, que ajudariam
+    um atacante a procurar falhas. Depois de entrar: versão e link do projeto."""
+    if not usuario:
+        return '<footer class="rodape"><div class="rodape-in"><span>Painel administrativo</span></div></footer>'
     ver = f" {e(VERSAO)}" if VERSAO else ""
     return ('<footer class="rodape"><div class="rodape-in">'
             f'<span><strong>Sentinela Lite</strong>{ver} · painel administrativo</span>'
@@ -262,7 +264,7 @@ def layout(titulo, corpo, usuario=None, csrf="", aviso="", erro="", ativo="", su
 </head><body><div class="estrutura">{_cabecalho(usuario, csrf, volta)}{demo}
 <div class="{classe}">{lateral}
 <main class="conteudo">{MARCA_SAUDE if usuario else ""}{cab}{msg}{corpo}</main></div>
-{_rodape()}</div>
+{_rodape(usuario)}</div>
 </body></html>"""
 
 

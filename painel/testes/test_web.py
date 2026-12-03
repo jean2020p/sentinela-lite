@@ -202,6 +202,22 @@ class Web(unittest.TestCase):
 
 
     # ---------------------------------------------------------------- auditoria de segurança (v1.2.0)
+    def test_tela_publica_sem_pistas(self):
+        from sentinela import paginas
+        paginas.VERSAO = "v9.9.9"
+        try:
+            t = Cliente(self.porta).req("GET", "/login").texto
+            for pista in ("github", "EUPL", "v9.9.9", "cab-instancia", "CPF"):
+                self.assertNotIn(pista, t, pista)          # antes de entrar: nada que ajude um atacante
+            cl = Cliente(self.porta)
+            cl.entrar()
+            t = cl.req("GET", "/conta").texto
+            for info in ("EUPL", "v9.9.9"):
+                self.assertIn(info, t, info)               # depois de entrar: versão e projeto
+            self.assertNotIn("cab-instancia", t)           # o endereço do servidor não aparece nem logado
+        finally:
+            paginas.VERSAO = ""
+
     def test_tema_sem_cabecalho_injetado_nem_redirecionamento_aberto(self):
         cl = Cliente(self.porta)
         r = cl.req("GET", "/tema?v=escuro&volta=/x%0d%0aSet-Cookie:%20pwn=1%0d%0aX-Inj:%20sim")

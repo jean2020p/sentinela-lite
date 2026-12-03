@@ -13,7 +13,6 @@ import http.cookies
 import ipaddress
 import os
 import re
-import socket
 import sys
 import time
 import traceback
@@ -80,8 +79,7 @@ class Painel:
         else:
             self.executor = executor.Ferramenta(cfg.ferramenta)
         self.saude = saude.Saude(self.executor)   # "operando normalmente?" (em segundo plano)
-        # cabeçalho e rodapé: o nome deste servidor e a versão instalada
-        paginas.INSTANCIA = cfg.dominios[0] if cfg.dominios else socket.gethostname()
+        # rodapé (só depois de entrar): a versão instalada
         paginas.VERSAO = _versao_instalada(cfg.conf_dir)
 
 

@@ -124,6 +124,8 @@ def _montar(acao, p):
         return ["agente", acao.split("-", 1)[1], _zona(p.get("unidade"))]
     if acao == "diagnostico":
         return ["diagnostico"]
+    if acao == "saude":   # verificação rápida (sem internet) para a faixa "operando normalmente"
+        return ["saude"]
     if acao in ("config-mostrar", "config-situacao"):
         return ["config", acao.split("-", 1)[1]]
     if acao in ("config-confirmar", "config-reverter"):
@@ -196,7 +198,7 @@ class Ferramenta:
             fd, arq = tempfile.mkstemp(prefix="sentinela-config-", suffix=".env")
             with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
                 f.write(p.get("conteudo", ""))
-            os.chmod(arq, 0o644)
+            os.chmod(arq, 0o600)   # tem e-mail, IPs de gestão e domínios: só o dono (e o root, que lê tudo)
             args[args.index("<ARQUIVO>")] = arq
         try:
             r = subprocess.run(self.base + args, stdin=subprocess.DEVNULL, capture_output=True,
@@ -550,6 +552,26 @@ class Simulado:
             self._restaurar(a[2], quem)
             return f"OK: configuração anterior à {a[2]} restaurada."
         raise ErroAcao("subcomando desconhecido")
+
+    def _saude(self, a, quem, _adm):
+        """Como a ferramenta: uma linha [OK|AVISO|ERRO] por verificação. PAINEL_DEMO_SAUDE=aviso|erro
+        simula problemas (para ver a faixa amarela/vermelha)."""
+        modo = os.environ.get("PAINEL_DEMO_SAUDE", "")
+        linhas = ["[OK] Sentinela Lite 1.2.0 (demonstração)", "[OK] configuração do nginx válida", "[OK] nginx em execução",
+                  "[OK] diagnóstico diário em dia", "[OK] nginx sem vulnerabilidades conhecidas (diagnóstico diário)"]
+        for d in ("esus.itabuna.exemplo", "esus.ilheus.exemplo"):
+            linhas.append(f"[OK] certificado de {d} válido por 63 dias")
+            linhas.append(f"[OK] sistema de {d} responde (http://127.0.0.1:8080, HTTP 200)")
+        if modo in ("aviso", "erro"):
+            linhas.append("[AVISO] certificado de relatorios.itabuna.exemplo vence em 21 dias")
+        if modo == "erro":
+            linhas.append("[ERRO] sistema de esus.ilheus.exemplo NÃO responde em http://192.168.20.10:8080 (serviço parado?)")
+        pe = self._pendente()
+        if pe:
+            linhas.append(f"[AVISO] alteração da configuração esperando confirmação até "
+                          f"{time.strftime('%H:%M', time.localtime(pe['ate']))}: sem confirmar, volta sozinha")
+        linhas += ["[OK] relógio sincronizado (NTP)", "[OK] espaço livre em /var: 18240 MB"]
+        return "\n".join(linhas)
 
     def _diagnostico(self, a, quem, _adm):
         return ("Diagnóstico (demonstração: não há nginx nesta máquina)\n"

@@ -6,7 +6,7 @@ import re
 import time
 import urllib.parse
 
-from . import auditoria, executor, origem, servidor
+from . import auditoria, executor, origem, saude, servidor
 from .paginas import (POR_PAGINA, abas, campo, cartao, copiavel, e, escolha, form, icone, layout, numero, oculto, pagina_de,
                       paginacao, selo, tabela, url)
 
@@ -155,6 +155,12 @@ def visao_geral(h):
     itens = []
     if not s.instalado():
         itens.append(("perigo", f"As listas da proxy não foram encontradas em <code>{e(s.conf)}</code>."))
+    sd, sq, sf = h.painel.saude.obter()
+    for n, t in sorted(sd or [], key=lambda x: -x[0]):
+        if n != saude.OK:
+            itens.append(("perigo" if n == saude.ERRO else "aviso", f'{e(t[:1].upper() + t[1:])}. <a href="/saude">Ver saúde</a>'))
+    if sf:
+        itens.append(("aviso", f'Não foi possível verificar a saúde do sistema: {e(sf)}. <a href="/saude">Ver saúde</a>'))
     for a in s.agentes():
         if a["situacao"] == "Problema":
             itens.append(("perigo", f'Agente <strong>{e(a["unidade"])}</strong> com problema: {e(a["problema"])}. '
@@ -179,7 +185,8 @@ def visao_geral(h):
     if not ok_aud:
         itens.append(("perigo", e(msg_aud)))
     if not itens:
-        itens.append(("ok", "Tudo em ordem: nenhum agente com problema e nenhum robô sem bloqueio."))
+        itens.append(("ok", "Tudo em ordem: proxy, certificados e sistemas funcionando; nenhum agente com problema e nenhum "
+                            "robô sem bloqueio." if sd is not None else "Verificando a saúde do sistema..."))
     ic = {"perigo": "alerta", "aviso": "alerta", "ok": "ok"}
     atencao = '<ul class="lista-atencao">' + "".join(
         f'<li class="t-{t}">{icone(ic[t])}<p>{txt}</p></li>' for t, txt in itens[:12]) + "</ul>"
@@ -710,30 +717,106 @@ def clientes(h):
 
 
 # ======================================================================== diagnóstico
-def diagnostico(h, saida=None, ok=True):
+# ======================================================================== saúde do sistema
+TITULO_ESTADO = {saude.OK: "Operando normalmente", saude.AVISO: "Atenção", saude.ERRO: "Fora do normal"}
+CLASSE_ESTADO = {saude.OK: "s-ok", saude.AVISO: "s-aviso", saude.ERRO: "s-erro"}
+ICONE_ESTADO = {saude.OK: "ok", saude.AVISO: "alerta", saude.ERRO: "alerta"}
+
+
+def _todos_itens(h):
+    sd, quando, falha = h.painel.saude.obter()
+    painel = saude.itens_painel(_srv(h))
+    return (None if sd is None else sd + painel), quando, falha
+
+
+def faixa_saude(h):
+    """Faixa no topo de todas as telas: verde (normal), amarela (atenção), vermelha (fora do normal)."""
+    itens, quando, falha = _todos_itens(h)
+    if itens is None:
+        return (f'<a class="faixa-saude s-neutro" href="/saude">{icone("relogio")}'
+                f'<span><strong>Verificando o sistema...</strong> o resultado aparece em instantes</span></a>')
+    nivel, erros, avisos = saude.estado(itens, falha)
+    ruins = sorted([x for x in itens if x[0] != saude.OK], key=lambda x: -x[0])
+    if nivel == saude.OK:
+        txt = f'<strong>Operando normalmente</strong> · verificado {e(saude.ha_quanto(quando))}'
+    elif ruins:
+        n, t = ruins[0]
+        mais = f' <span class="faixa-mais">+{len(ruins) - 1}</span>' if len(ruins) > 1 else ""
+        txt = f'<strong>{TITULO_ESTADO[n]}:</strong> {e(t)}{mais}'
+    else:
+        txt = f'<strong>Atenção:</strong> não foi possível verificar o sistema ({e(falha)})'
+    destino = "/config/aplicar" if ruins and "esperando confirmação" in ruins[0][1] else "/saude"
+    return f'<a class="faixa-saude {CLASSE_ESTADO[nivel]}" href="{destino}">{icone(ICONE_ESTADO[nivel])}<span>{txt}</span></a>'
+
+
+def _lista_saude(itens):
+    grupos = {}
+    for n, t in itens:
+        grupos.setdefault(saude.area(t), []).append((n, t))
+    ordem = [a for a, _ in saude.AREAS] + ["Outros"]
+    blocos = []
+    for a in sorted(grupos, key=lambda x: (-max(n for n, _ in grupos[x]), ordem.index(x))):
+        pior = max(n for n, _ in grupos[a])
+        lis = "".join(f'<li class="{CLASSE_ESTADO[n]}">{icone(ICONE_ESTADO[n])}<p>{e(t[:1].upper() + t[1:])}</p></li>'
+                      for n, t in sorted(grupos[a], key=lambda x: -x[0]))
+        blocos.append(f'<section class="grupo-saude {CLASSE_ESTADO[pior]}"><h3>{e(a)}</h3><ul class="lista-saude">{lis}</ul></section>')
+    return f'<div class="grade-saude">{"".join(blocos)}</div>'
+
+
+def saude_get(h, diag=None):
     cs = h.sessao["csrf"]
+    itens, quando, falha = _todos_itens(h)
+    if itens is None:
+        topo = cartao("", f'<div class="estado-saude s-neutro">{icone("relogio")}<div><h2>Verificando o sistema...</h2>'
+                          f'<p>A primeira verificação leva alguns segundos. Recarregue a página.</p></div></div>')
+        lista = ""
+    else:
+        nivel, erros, avisos = saude.estado(itens, falha)
+        partes = ([f"{erros} problema(s)"] if erros else []) + ([f"{avisos} aviso(s)"] if avisos else [])
+        resumo = ("Proxy, certificados, sistemas e agentes funcionando." if nivel == saude.OK
+                  else "Encontrado: " + ", ".join(partes) + ". Veja abaixo o que fazer.")
+        quando_txt = time.strftime("%d/%m/%Y %H:%M:%S", time.localtime(quando))
+        falha_html = (f'<div class="msg msg-aviso">{icone("alerta")}<p>Não foi possível verificar pela ferramenta: {e(falha)}</p></div>'
+                      if falha else "")
+        topo = cartao("", f'<div class="estado-saude {CLASSE_ESTADO[nivel]}">{icone(ICONE_ESTADO[nivel])}<div>'
+                          f'<h2>{TITULO_ESTADO[nivel]}</h2><p>{e(resumo)}</p>'
+                          f'<p class="miudo">Verificado em {e(quando_txt)} · repete sozinho a cada minuto enquanto o painel está aberto</p>'
+                          f'</div>{form("/saude", cs, "", "Verificar agora", "estado-acao", botao_classe="azul")}</div>{falha_html}')
+        lista = _lista_saude(itens)
+    res = ""
+    if diag is not None:
+        di = saude.ler(diag.saida)
+        res = cartao("Resultado do diagnóstico completo",
+                     (_lista_saude(di) if di else "")
+                     + f'<details><summary>Saída completa</summary><pre class="saida">{e(diag.saida)}</pre></details>',
+                     acoes=selo("sem erros" if diag.ok else "com problemas", "ok" if diag.ok else "perigo"))
     ex = h.painel.executor
     modo = "demonstração (arquivos de teste)" if ex.nome == "simulado" else f"ferramenta ({getattr(ex, 'caminho', '')})"
     info = ('<dl class="info">'
             f'<dt>Pasta das listas</dt><dd class="mono">{e(_srv(h).conf)}</dd>'
             f'<dt>Executor das ações</dt><dd>{e(modo)}</dd>'
             f'<dt>Listas encontradas</dt><dd>{selo("sim", "ok") if _srv(h).instalado() else selo("não", "perigo")}</dd></dl>')
-    res = ""
-    if saida is not None:
-        res = cartao("Resultado", f'<pre class="saida">{e(saida)}</pre>',
-                     acoes=selo("sem erros" if ok else "com problemas", "ok" if ok else "perigo"))
-    corpo = (cartao("Rodar diagnóstico", '<p class="miudo">Confere se tudo o que foi instalado consegue rodar: nginx, listas, '
-                                         'ouvinte, firewall, certificados. Também roda sozinho todo dia.</p>'
-                    + form("/diagnostico", cs, "", "Rodar agora"))
-             + res + cartao("Este painel", info))
-    _pagina(h, "Diagnóstico", corpo, "/diagnostico", subtitulo="Saúde da instalação")
+    corpo = (topo + lista + res
+             + '<div class="grade-2"><div>'
+             + cartao("Diagnóstico completo", '<p class="miudo">Inclui o que precisa de internet (avisos de segurança do nginx.org) '
+                                              'e espera mais pelos sistemas. Pode levar alguns minutos. Também roda sozinho todo dia.</p>'
+                      + form("/diagnostico", cs, "", "Rodar diagnóstico completo"))
+             + '</div><div>' + cartao("Este painel", info) + '</div></div>')
+    _pagina(h, "Saúde do sistema", corpo, "/saude", subtitulo="Está tudo funcionando? O que fazer quando não está")
+
+
+def saude_post(h):
+    h.painel.saude.verificar()
+    h.audit("verificar-saude", "ok")
+    h.ir("/saude")
 
 
 def diagnostico_post(h):
     r = _executar(h, "diagnostico", {})
     if r is None:
-        return h.ir("/diagnostico")
-    diagnostico(h, r.saida, r.ok)
+        return h.ir("/saude")
+    h.painel.saude.verificar()   # aproveita: a faixa também fica atualizada
+    saude_get(h, r)
 
 
 ROTAS = {
@@ -751,9 +834,11 @@ ROTAS = {
     ("POST", "/agentes/revogar"): (agentes_revogar, "ok"),
     ("POST", "/agentes/desvincular"): (agentes_desvincular, "ok"),
     ("GET", "/registros"): (registros, "ok"),
+    ("GET", "/saude"): (lambda h: saude_get(h), "ok"),
+    ("POST", "/saude"): (saude_post, "ok"),
     ("GET", "/sistemas"): (sistemas, "ok"),
     ("GET", "/clientes"): (clientes, "ok"),
     ("GET", "/origem"): (origem_get, "ok"),
-    ("GET", "/diagnostico"): (lambda h: diagnostico(h), "ok"),
+    ("GET", "/diagnostico"): (lambda h: h.ir("/saude"), "ok"),   # endereço antigo
     ("POST", "/diagnostico"): (diagnostico_post, "ok"),
 }

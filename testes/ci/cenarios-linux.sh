@@ -124,6 +124,11 @@ vcampo() { sed -n "s/^$1=//p" "$VS" 2>/dev/null; }
 confere "versão gravada (guiado = nova; mudar configuração = reinstalação)" "$V reinstalacao $V" "$(vcampo VERSAO) $(vcampo INSTALACAO) $(vcampo VERSAO_ANTERIOR)"
 confere "histórico de versões tem a instalação nova" sim "$(grep -qF "nova${TAB}- -> $V" "$HV" && echo sim || echo nao)"
 confere "diagnóstico mostra a versão" sim "$(grep -qF "[OK] Sentinela Lite $V" "$TRAB/diag.txt" && echo sim || echo nao)"
+# saúde (faixa "operando normalmente" do painel): rápida, sem internet, sempre sai com 0
+acesso-restrito saude > "$TRAB/saude.txt" 2>&1; r=$?
+confere "saúde: responde (código 0)" 0 "$r"
+confere "saúde: nginx válido e em execução" sim "$(grep -q '^\[OK\] configuração do nginx válida' "$TRAB/saude.txt" && grep -q '^\[OK\] nginx em execução' "$TRAB/saude.txt" && echo sim || echo nao)"
+confere "saúde: usa o diagnóstico diário (sem internet)" sim "$(grep -q 'diagnóstico diário' "$TRAB/saude.txt" && echo sim || echo nao)"
 
 secao "1b. Versões: atualização, rollback (a versão volta junto) e downgrade (só de propósito)"
 sed -i 's/^VERSAO=.*/VERSAO=1.0.0/' "$VS"    # como se estivesse instalada a 1.0.0
@@ -457,6 +462,8 @@ c="$(cod 127.0.0.10 /)"; confere "zona SEM cliente não entra no sistema do clie
 sed -i '/^127\.0\.0\.10 /d' "$LC/zonas.conf"; printf '127.0.0.10             MUNA__UBS_A;   # CI\n' >> "$LC/zonas.conf"; recarrega
 c="$(cod 127.0.0.10 /)"; confere "zona do cliente (MUNA__UBS_A) entra" 200 "$c"
 c="$(cod 127.0.0.10 /reset)"; confere "zona do cliente: /reset continua só da rede interna" 404 "$c"
+s="$(acesso-restrito bloquear 127.0.0.9 "teste" </dev/null 2>&1)"; r=$?
+confere "bloquear a rede interna de um cliente pede confirmação" "1 sim nao" "$r $(grep -q 'rede interna do cliente MUNA' <<<"$s" && echo sim || echo nao) $(grep -q '^127\.0\.0\.9 ' "$LC/bloqueados.conf" && echo sim || echo nao)"
 confere "lista de bloqueio do cliente criada pelo instalador" sim "$([ -f "$LC/bloqueados-MUNA.conf" ] && echo sim || echo nao)"
 printf '127.0.0.10             1;   # CI\n' >> "$LC/bloqueados-MUNA.conf"; recarrega
 c="$(cod 127.0.0.10 /)"; confere "lista de bloqueio do cliente vale" 404 "$c"

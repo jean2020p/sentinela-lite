@@ -21,6 +21,7 @@
 #   acesso-restrito agente revogar <UNIDADE>         corta o acesso da unidade na hora
 #   acesso-restrito agente desvincular <UNIDADE>     a UBS trocou de computador (vincula o próximo)
 #   acesso-restrito config mostrar|situacao|aplicar <arq>|confirmar <id>|reverter <id>   (usado pelo painel)
+#   acesso-restrito saude                            verificação rápida (painel: "operando normalmente?")
 #   --cliente <C>  (com CLIENTES no .env): liberar, bloquear, desbloquear, remover e agente
 #                  agem no cliente C: zona C__<ZONA>, lista de bloqueio do cliente, unidade C__<UNIDADE>
 #
@@ -57,6 +58,8 @@ valida_ip() { # IP ou faixa válida, sem /0
   local ip="$1"
   eh_v4 "$ip" || eh_v6 "$ip" || { erro "IP ou faixa inválida: '$ip' (ex.: 200.10.20.30 ou 200.10.20.0/24)"; return 1; }
   case "$ip" in */0) erro "faixa /0 (a internet inteira) não é permitida"; return 1;; esac
+  # zero à esquerda (010.0.0.1): a conta da proteção leria em octal, o nginx em decimal
+  if eh_v4 "$ip" && [[ "${ip%/*}" =~ (^|\.)0[0-9] ]]; then erro "IP com zero à esquerda: '$ip' (escreva sem os zeros, ex.: 10.0.0.1)"; return 1; fi
   # a proxy usa 127.0.0.1 (e ::1) por dentro: entrada que os inclua quebraria a proxy.
   # Outros 127.x (ex.: 127.0.0.2) não são usados e podem ser cadastrados (os testes usam).
   if contem "$ip" 127.0.0.1 || [[ "$ip" =~ ^::1(/128)?$ ]] || [ "$ip" = ::/0 ]; then
@@ -64,7 +67,7 @@ valida_ip() { # IP ou faixa válida, sem /0
   fi
 }
 num4() { local IFS=.; set -- $1; echo $(( ($1<<24) + ($2<<16) + ($3<<8) + $4 )); }
-# contem <rede[/n]> <ip> : 0 se o IP está na rede (IPv4 por máscara; IPv6 só exato)
+# contem <rede[/n]> <ip> : 0 se o IP está na rede (IPv4 por máscara; IPv6 pela faixa, com python3)
 contem() {
   local rede="${1%/*}" n=32 ip="$2"
   if eh_v4 "$ip" && eh_v4 "$rede"; then
@@ -72,6 +75,13 @@ contem() {
     local m=$(( n == 0 ? 0 : (0xFFFFFFFF << (32 - n)) & 0xFFFFFFFF ))
     [ $(( $(num4 "$rede") & m )) -eq $(( $(num4 "$ip") & m )) ]
   else
+    if command -v python3 >/dev/null 2>&1; then
+      python3 -c 'import ipaddress, sys
+try:
+    print(1 if ipaddress.ip_address(sys.argv[2].split("/")[0]) in ipaddress.ip_network(sys.argv[1], strict=False) else 0)
+except ValueError:
+    print(0)' "$1" "$ip" 2>/dev/null | grep -qx 1 && return 0
+    fi
     [ "${1,,}" = "${ip,,}" ] || [ "${rede,,}" = "${ip,,}" ]
   fi
 }
@@ -141,6 +151,11 @@ protegidos() {
   [ -f "$DIN" ] && while read -r r v; do echo "C|$r|o IP atual do agente $v (bloquear corta o acesso de toda a unidade)"; done < <(entradas "$DIN")
   while read -r r v; do echo "C|$r|a zona $v (liberada para os sistemas dela)"; done < <(entradas "$ZON")
   while read -r r _; do echo "C|$r|a rede interna/gestão (IPS_LIBERADOS ou IPS_GESTAO)"; done < <(entradas "$CONF_DIR/ips-liberados.conf" 2>/dev/null)
+  local fc cc
+  for fc in "$CONF_DIR"/clientes/*-ips.conf; do   # rede interna de cada cliente (município)
+    [ -f "$fc" ] || continue; cc="$(basename "$fc" -ips.conf | tr 'a-z' 'A-Z')"
+    while read -r r _; do echo "C|$r|a rede interna do cliente $cc"; done < <(entradas "$fc")
+  done
   echo "FIM||"   # marca de que a conferência rodou até o fim
 }
 # conflitos <ip/faixa> -> as linhas de protegidos() que se cruzam com o bloqueio.
@@ -614,8 +629,9 @@ PY
 # Confere se tudo o que foi instalado consegue rodar. --registrar: grava em
 # /var/log/nginx-acesso-restrito-diagnostico.log e avisa no journal (logger) se houver problema.
 cmd_diagnostico() {
-  local reg=0 erros=0 avisos=0 saida="" k v f d c dias up
+  local reg=0 rapido=0 erros=0 avisos=0 saida="" k v f d c dias up tmo=10
   [ "${1:-}" = --registrar ] && reg=1
+  [ "${1:-}" = --rapido ] && { rapido=1; tmo=3; }   # saúde para o painel: sem internet, respostas curtas
   [ -f "$CONF_DIR/instalacao.env" ] && . "$CONF_DIR/instalacao.env"
   r() { saida+="[$1] $2"$'\n'; echo "[$1] $2"; [ "$1" = ERRO ] && erros=$((erros+1)); [ "$1" = AVISO ] && avisos=$((avisos+1)); return 0; }
   echo "== Diagnóstico da máquina principal ($(date '+%d/%m/%Y %H:%M:%S')) =="
@@ -627,7 +643,18 @@ cmd_diagnostico() {
   else r AVISO "versão instalada desconhecida (instalada pela 1.0.0; reinstale para registrar)"; fi
   if nginx -t >/dev/null 2>&1; then r OK "configuração do nginx válida"; else r ERRO "nginx -t FALHOU: $(nginx -t 2>&1 | grep -m1 emerg)"; fi
   if systemctl is-active --quiet nginx; then r OK "nginx em execução"; else r ERRO "nginx PARADO (systemctl status nginx)"; fi
-  if "$CONF_DIR/verificar-nginx.sh" >/dev/null 2>&1; then r OK "nginx sem vulnerabilidades conhecidas"; else r ERRO "nginx com vulnerabilidade conhecida: $CONF_DIR/verificar-nginx.sh"; fi
+  local DL=/var/log/nginx-acesso-restrito-diagnostico.log
+  if [ "$rapido" = 0 ]; then
+    if "$CONF_DIR/verificar-nginx.sh" >/dev/null 2>&1; then r OK "nginx sem vulnerabilidades conhecidas"; else r ERRO "nginx com vulnerabilidade conhecida: $CONF_DIR/verificar-nginx.sh"; fi
+  elif [ -f "$DL" ]; then
+    # o que precisa de internet (avisos do nginx.org) vem do diagnóstico diário
+    local ultimo idade; ultimo="$(awk '/^== [0-9]/{b=""} {b=b $0 "\n"} END{printf "%s", b}' "$DL")"
+    idade=$(( ( $(date +%s) - $(stat -c %Y "$DL") ) / 3600 ))
+    if [ "$idade" -gt 26 ]; then r AVISO "o diagnóstico diário não roda há $idade h: systemctl status acesso-restrito-verificar.timer"
+    else r OK "diagnóstico diário em dia ($(printf '%s' "$ultimo" | sed -n '1s/^== //p'))"; fi
+    if printf '%s' "$ultimo" | grep -q 'nginx com vulnerabilidade'; then r ERRO "nginx com vulnerabilidade conhecida (diagnóstico diário): atualize o nginx"
+    else r OK "nginx sem vulnerabilidades conhecidas (diagnóstico diário)"; fi
+  else r AVISO "o diagnóstico diário ainda não rodou (roda sozinho todo dia)"; fi
   for f in "$CONF_DIR"/sistemas/*.conf; do
     d="$(grep -m1 -oE 'server_name [^_][^;]*' "$f" | awk '{print $2}')"
     c="$(sed -n 's/^[[:space:]]*ssl_certificate[[:space:]]\{1,\}\([^;]*\);.*/\1/p' "$f" | head -1)"
@@ -641,7 +668,7 @@ cmd_diagnostico() {
     else r ERRO "certificado de $d não encontrado ($c)"; fi
     up="$(grep -m1 -oE 'proxy_pass https?://[^;]+' "$f" | grep -v "127.0.0.1:${INSPECAO_PORTA:-18089}" | awk '{print $2}')"
     [ -z "$up" ] && up="$(grep -oE 'proxy_pass https?://[^;]+' "$f" | grep -v "127.0.0.1:${INSPECAO_PORTA:-18089}" | head -1 | awk '{print $2}')"
-    c="$(curl -sk -m 10 -o /dev/null -w '%{http_code}' "$up/" 2>/dev/null)"
+    c="$(curl -sk -m "$tmo" -o /dev/null -w '%{http_code}' "$up/" 2>/dev/null)"
     if [ -n "$c" ] && [ "$c" != 000 ]; then r OK "sistema de $d responde ($up, HTTP $c)"; else r ERRO "sistema de $d NÃO responde em $up (serviço parado?)"; fi
   done
   if [ "${BLOQUEAR_ACESSO_DIRETO:-1}" = 1 ] && [ -s "$CONF_DIR/portas-internas.conf" ]; then
@@ -655,7 +682,7 @@ cmd_diagnostico() {
   fi
   if [ "${OUVINTE:-0}" = 1 ]; then
     command -v python3 >/dev/null || r ERRO "python3 ausente (o ouvinte precisa dele)"
-    c="$(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${OUVINTE_PORTA:-18090}/__ar/sinal" 2>/dev/null)"
+    c="$(curl -s -m "$tmo" -o /dev/null -w '%{http_code}' "http://127.0.0.1:${OUVINTE_PORTA:-18090}/__ar/sinal" 2>/dev/null)"
     systemctl is-active --quiet acesso-restrito-ouvinte && [ "$c" = 404 ] && r OK "ouvinte dos agentes em execução (127.0.0.1:${OUVINTE_PORTA:-18090})" || r ERRO "ouvinte dos agentes PARADO ou sem resposta (systemctl status acesso-restrito-ouvinte)"
     [ "$(stat -c %a "$AGT" 2>/dev/null)" = 600 ] && r OK "tokens dos agentes protegidos (600)" || r AVISO "permissão do arquivo de tokens não é 600: chmod 600 $AGT"
   fi
@@ -665,6 +692,20 @@ cmd_diagnostico() {
   fi
   if [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = yes ]; then r OK "relógio sincronizado (NTP)"
   else r "$([ "${OUVINTE:-0}" = 1 ] && echo ERRO || echo AVISO)" "relógio NÃO sincronizado: os sinais dos agentes podem ser recusados (timedatectl set-ntp true)"; fi
+  if [ "${GEOBLOQUEIO:-0}" = 1 ]; then
+    local db="$CONF_DIR/listas/paises.db" ida
+    if [ ! -s "$db" ]; then r ERRO "bloqueio por país ligado, mas a lista de países ainda não foi baixada: ninguém está sendo bloqueado por país (systemctl status acesso-restrito-geo)"
+    else
+      ida=$(( ( $(date +%s) - $(stat -c %Y "$db") ) / 86400 ))
+      if [ "$ida" -gt 7 ]; then r ERRO "lista de países desatualizada há $ida dias (systemctl status acesso-restrito-geo)"
+      elif [ "$ida" -gt 3 ]; then r AVISO "lista de países sem atualizar há $ida dias (systemctl status acesso-restrito-geo)"
+      else r OK "bloqueio por país ativo: só ${GEO_PAISES:-BR} chega aos sistemas"; fi
+    fi
+  fi
+  if [ -f "$SL/pendente" ]; then
+    local ate; ate="$(sed -n 's/^ATE=//p' "$SL/pendente")"
+    r AVISO "alteração da configuração esperando confirmação até $(date -d "@${ate:-0}" '+%H:%M' 2>/dev/null): sem confirmar, volta sozinha"
+  fi
   local livre; livre=$(df -Pm /var | awk 'NR==2{print $4}')
   [ "${livre:-0}" -ge 500 ] && r OK "espaço livre em /var: ${livre} MB" || r AVISO "pouco espaço livre em /var: ${livre} MB"
   local resumo="Diagnóstico: $erros erro(s), $avisos aviso(s)."; echo "== $resumo"
@@ -750,6 +791,7 @@ case "${1:-}" in
   falso-positivo) com_trava cmd_falso_positivo "${2:-listar}" "${3:-}" ;;
   listar)    cmd_listar ;;
   diagnostico) com_trava cmd_expirar >/dev/null 2>&1; cmd_diagnostico "${2:-}" ;;
+  saude)     cmd_diagnostico --rapido || true ;;
   agente)    cmd_agente "${2:-listar}" "${3:-}" ;;
   agentes)   cmd_agente listar "" ;;
   config)    mkdir -p "$SL" 2>/dev/null; com_trava_config cmd_config "${2:-situacao}" "${3:-}" ;;

@@ -339,6 +339,47 @@ form.centro { text-align: center; margin-top: 12px; }
   .app { display: block; } .conteudo { padding: 0; } .cartao { box-shadow: none; border: 0; }
   body { background: #fff; color: #000; }
 }
+/* saúde do sistema: faixa no topo de todas as telas e a tela /saude */
+.faixa-saude { display: flex; align-items: center; gap: 10px; padding: 10px 14px; margin: 0 0 18px; border-radius: var(--raio-p);
+  border: 1px solid var(--borda); text-decoration: none; color: var(--texto); font-size: 14px; line-height: 1.4; }
+.faixa-saude span { min-width: 0; overflow-wrap: anywhere; }
+.faixa-saude .ic { flex: none; width: 18px; height: 18px; }
+.faixa-saude:hover { filter: brightness(.98); }
+.faixa-saude.s-ok { background: var(--ok-suave); border-color: color-mix(in srgb, var(--ok) 30%, transparent); }
+.faixa-saude.s-ok .ic { color: var(--ok); }
+.faixa-saude.s-aviso { background: var(--aviso-suave); border-color: color-mix(in srgb, var(--aviso) 40%, transparent); }
+.faixa-saude.s-aviso .ic { color: var(--aviso); }
+.faixa-saude.s-erro { background: var(--perigo-suave); border-color: color-mix(in srgb, var(--perigo) 45%, transparent); }
+.faixa-saude.s-erro .ic { color: var(--perigo); }
+.faixa-saude.s-neutro { background: var(--neutro-suave); }
+.faixa-saude.s-neutro .ic { color: var(--neutro); }
+.faixa-mais { display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: 999px; background: var(--superficie); font-size: 12px; font-weight: 600; }
+.estado-saude { display: flex; gap: 16px; align-items: flex-start; }
+.estado-saude > .ic { flex: none; width: 40px; height: 40px; padding: 8px; border-radius: 12px; }
+.estado-saude h2 { margin: 0 0 4px; font-size: 20px; }
+.estado-saude > div { flex: 1; min-width: 0; }
+.estado-saude .estado-acao { flex: none; margin: 0; }
+@media (max-width: 640px) { .estado-saude { flex-wrap: wrap; } .estado-saude .estado-acao { width: 100%; } }
+.estado-saude p { margin: 0 0 4px; }
+.estado-saude.s-ok > .ic { background: var(--ok-suave); color: var(--ok); }
+.estado-saude.s-aviso > .ic { background: var(--aviso-suave); color: var(--aviso); }
+.estado-saude.s-erro > .ic { background: var(--perigo-suave); color: var(--perigo); }
+.estado-saude.s-neutro > .ic { background: var(--neutro-suave); color: var(--neutro); }
+.grade-saude { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-bottom: 18px; }
+.grupo-saude { background: var(--superficie); border: 1px solid var(--borda); border-left-width: 4px; border-radius: var(--raio); padding: 14px 18px; }
+.grupo-saude.s-ok { border-left-color: var(--ok); }
+.grupo-saude.s-aviso { border-left-color: var(--aviso); }
+.grupo-saude.s-erro { border-left-color: var(--perigo); }
+.grupo-saude h3 { margin: 0 0 8px; font-size: 15px; }
+.lista-saude { list-style: none; margin: 0; padding: 0; }
+.lista-saude li { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; font-size: 14px; }
+.lista-saude li p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.lista-saude .ic { flex: none; width: 17px; height: 17px; margin-top: 2px; }
+.lista-saude li.s-ok .ic { color: var(--ok); }
+.lista-saude li.s-aviso .ic { color: var(--aviso); }
+.lista-saude li.s-erro .ic { color: var(--perigo); }
+.lista-saude li.s-erro p { font-weight: 600; }
+details summary { cursor: pointer; color: var(--texto-2); font-size: 14px; margin-top: 10px; }
 hr { border: 0; border-top: 1px solid var(--borda); margin: 18px 0; }
 
 /* ---- tabelas que se adaptam: se a tabela não cabe na largura (o script mede), cada linha vira um

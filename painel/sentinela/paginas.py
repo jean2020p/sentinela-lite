@@ -185,8 +185,8 @@ MENU = [
     ("Configuração", [("/config/hosts", "Hosts", "sistema"), ("/config/rede", "Rede e acesso", "rede"),
                       ("/config/recursos", "Recursos", "ajustes"), ("/config/pagina", "Página de bloqueio", "pagina"),
                       ("/config/aplicar", "Aplicar alterações", "enviar")]),
-    ("Monitoramento", [("/origem", "Origem dos acessos", "rede"), ("/registros", "Registros", "registro"),
-                       ("/diagnostico", "Diagnóstico", "diagnostico")]),
+    ("Monitoramento", [("/saude", "Saúde do sistema", "diagnostico"), ("/origem", "Origem dos acessos", "rede"),
+                       ("/registros", "Registros", "registro")]),
     ("Administração", [("/auditoria", "Auditoria", "auditoria"), ("/conta", "Minha conta", "conta")]),
 ]
 
@@ -197,6 +197,9 @@ def _seletor_tema(volta):
     return ('<div class="tema" role="group" aria-label="Tema">' + "".join(
         f'<a href="/tema?v={k}&amp;volta={v}" data-tema-op="{k}" title="{e(t)}" aria-label="Tema {e(t)}">{icone(i)}</a>'
         for k, t, i in ops) + "</div>")
+
+
+MARCA_SAUDE = "<!--faixa-saude-->"   # o servidor troca pela faixa "operando normalmente" (só logado)
 
 
 def layout(titulo, corpo, usuario=None, csrf="", aviso="", erro="", ativo="", subtitulo="", acoes="", volta=""):
@@ -233,7 +236,7 @@ def layout(titulo, corpo, usuario=None, csrf="", aviso="", erro="", ativo="", su
 <link rel="stylesheet" href="/estatico/painel.css">
 <script src="/estatico/painel.js" defer></script>
 </head><body><div class="{classe}">{lateral}
-<main class="conteudo">{demo}{marca_solo}{cab}{msg}{corpo}
+<main class="conteudo">{demo}{MARCA_SAUDE if usuario else ""}{marca_solo}{cab}{msg}{corpo}
 <footer>Sentinela Lite · painel administrativo</footer></main></div>
 </body></html>"""
 

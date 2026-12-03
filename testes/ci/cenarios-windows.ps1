@@ -126,6 +126,10 @@ $ve = Get-VersaoEnv "$N\versao.env"
 Confere 'versao gravada (instalacao nova)' "$V nova" "$($ve['VERSAO']) $($ve['INSTALACAO'])"
 Confere 'historico de versoes registrado' 'True' ([bool](Select-String -Path $HW -SimpleMatch "nova`t- -> $V" -Quiet -ErrorAction SilentlyContinue))
 Confere 'diagnostico mostra a versao' 'True' ($d -match [regex]::Escape("[OK] Sentinela Lite $V"))
+# saude (faixa "operando normalmente" do painel): rapida, sem internet
+$s = Invoke-Ferramenta @('saude')
+Confere 'saude: nginx valido e servico no ar' 'True' (($s -match '\[OK\] configuracao do nginx valida') -and ($s -match '\[OK\] servico nginx-acesso-restrito em execucao'))
+Confere 'saude: usa o diagnostico diario (sem internet)' 'True' ($s -match 'diagnostico diario')
 
 Secao '1b. Versoes: reinstalar, downgrade recusado e downgrade de proposito'
 $reg = 'HKLM:\SOFTWARE\nginx-acesso-restrito-ip'
@@ -428,6 +432,8 @@ Set-EnvVal 'CLIENTES' 'MUNA'; Set-EnvVal 'MUNA_IPS_LIBERADOS' '127.0.0.9'; Set-E
 $r = Invoke-Reaplicar; Confere 'reaplicar com um cliente' 'True' ($r -in 0, 2)
 if ($r -notin 0, 2) { Write-Anotacao 'error' 'cliente: configurar.log' ((Get-Content (Join-Path $Trab 'configurar.log') -Tail 25 -ErrorAction SilentlyContinue) -join "`n") }
 Confere 'rede interna do cliente: /reset liberado' '200' (Get-Cod '127.0.0.9' '/reset')
+$s = Invoke-Ferramenta @('bloquear', '127.0.0.9', 'teste')
+Confere 'bloquear a rede interna de um cliente pede confirmacao' 'True False' "$($s -match 'rede interna do cliente MUNA') $([bool](Select-String -Path "$L\bloqueados.conf" -Pattern '^127\.0\.0\.9 ' -Quiet))"
 Confere 'fora do cliente: sistema bloqueado' '404' (Get-Cod '127.0.0.10' '/')
 Invoke-Ferramenta @('liberar', '127.0.0.10', 'UBS_A', 'zona do cliente', '--cliente', 'MUNA') | Out-Null; Start-Sleep 2
 Confere 'liberar --cliente grava a zona MUNA__UBS_A' 'True' ([bool](Select-String -Path "$L\zonas.conf" -Pattern '^127\.0\.0\.10\s+MUNA__UBS_A;' -Quiet))

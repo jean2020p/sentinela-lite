@@ -31,6 +31,9 @@ $utf8 = New-Object Text.UTF8Encoding($false)
 
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) {
+    if ($env:AR_QUEM) {   # chamado pelo painel (sem tela): nada de UAC; erro claro em vez de "concluido" falso
+        Write-Host 'ERRO: a ferramenta precisa rodar como Administrador ou SYSTEM (a conta do painel nao tem esse privilegio).'; exit 1
+    }
     $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-NoExit', '-File', "`"$PSCommandPath`"") + @($Acao, $Ip, $Arg3) + $Resto | Where-Object { $_ -ne '' }
     Start-Process powershell.exe -Verb RunAs -ArgumentList $a; exit 0
 }
@@ -171,6 +174,10 @@ function Get-Protegidos {
     foreach ($e in Get-Entradas $ZON) { Add-P 'C' $e.Rede "a zona $($e.Valor) (liberada para os sistemas dela)" }
     $il = Join-Path $cfg 'ips-liberados.conf'
     if (Test-Path $il) { foreach ($e in Get-Entradas $il) { Add-P 'C' $e.Rede 'a rede interna/gestao (IPS_LIBERADOS ou IPS_GESTAO)' } }
+    foreach ($fc in (Get-ChildItem (Join-Path $cfg 'clientes\*-ips.conf') -ErrorAction SilentlyContinue)) {   # rede interna de cada cliente
+        $cc = ($fc.BaseName -replace '-ips$', '').ToUpper()
+        foreach ($e in Get-Entradas $fc.FullName) { Add-P 'C' $e.Rede "a rede interna do cliente $cc" }
+    }
     return $s
 }
 function Get-Duracao([string]$t) {   # 30m|24h|7d|segundos -> segundos; $null se invalido
@@ -209,7 +216,7 @@ function Invoke-Bloquear([string]$ip, [string]$com) {
     if ($cfm.Count -and -not $script:Confirmar) {
         Write-Host "ATENCAO: $ip inclui:"; $cfm | ForEach-Object { Write-Host "  - $_" }
         $x = $(if ($script:Interativo) { Read-Host 'Bloquear mesmo assim? Digite SIM para confirmar' } else { '' })   # so no menu
-        if ($x -cne 'SIM') { Write-Host "Nada foi alterado. Para bloquear mesmo assim: acesso-restrito.bat bloquear $ip `"motivo`" --confirmar"; $script:rc = 1; return }
+        if ($x -cne 'SIM') { Write-Host "ERRO: bloqueio nao confirmado (nada foi alterado). Para bloquear mesmo assim: acesso-restrito.bat bloquear $ip `"motivo`" --confirmar"; $script:rc = 1; return }
     }
     $com = Get-Limpo $com; if (-not $com) { $com = 'sem motivo' }
     if ($cfm.Count) { $c1 = $cfm[0]; if ($c1.Length -gt 60) { $c1 = $c1.Substring(0, 60) }; $com = Get-Limpo "$com (confirmado apesar de: $c1)" }
@@ -640,7 +647,8 @@ function Invoke-Config([string]$sub, [string]$arg) {
 }
 
 # ---- autodiagnostico da maquina principal (Windows) --------------------------------------
-function Show-Diagnostico([switch]$SemSair) {
+function Show-Diagnostico([switch]$SemSair, [switch]$Rapido) {
+    $tmo = $(if ($Rapido) { 3 } else { 10 })   # Rapido: saude para o painel (sem internet, respostas curtas, nao grava)
     $res = New-Object System.Collections.Generic.List[string]; $script:dErros = 0; $script:dAvisos = 0
     function Add-Resultado([string]$n, [string]$m) { $res.Add("[$n] $m"); Write-Host "[$n] $m"; if ($n -eq 'ERRO') { $script:dErros++ }; if ($n -eq 'AVISO') { $script:dAvisos++ } }
     $env_ = @{}   # .env e, por cima, o painel.env
@@ -657,8 +665,18 @@ function Show-Diagnostico([switch]$SemSair) {
     $t = Invoke-ArNginx $Pasta @('-t'); if ($t[0] -eq 0) { Add-Resultado 'OK' 'configuracao do nginx valida' } else { Add-Resultado 'ERRO' "nginx -t FALHOU: $(($t[1] -split "`n" | Select-String 'emerg' | Select-Object -First 1))" }
     $s = Get-CimInstance Win32_Service | Where-Object { $_.Name -eq 'nginx-acesso-restrito' }
     if ($s -and $s.State -eq 'Running') { Add-Resultado 'OK' "servico nginx-acesso-restrito em execucao (conta $($s.StartName))" } else { Add-Resultado 'ERRO' 'servico nginx-acesso-restrito PARADO ou ausente' }
-    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Pasta 'verificar-nginx.ps1') -Nginx (Join-Path $Pasta 'nginx.exe') | Out-Null
-    if ($LASTEXITCODE -eq 0) { Add-Resultado 'OK' 'nginx sem vulnerabilidades conhecidas' } else { Add-Resultado 'ERRO' 'nginx com vulnerabilidade conhecida: .\atualizar-nginx.ps1' }
+    $dl = Join-Path $Pasta 'logs\diagnostico.txt'
+    if (-not $Rapido) {
+        & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Pasta 'verificar-nginx.ps1') -Nginx (Join-Path $Pasta 'nginx.exe') | Out-Null
+        if ($LASTEXITCODE -eq 0) { Add-Resultado 'OK' 'nginx sem vulnerabilidades conhecidas' } else { Add-Resultado 'ERRO' 'nginx com vulnerabilidade conhecida: .\atualizar-nginx.ps1' }
+    } elseif (Test-Path $dl) {
+        # o que precisa de internet (avisos do nginx.org) vem do ultimo diagnostico completo (diario)
+        $ultimo = [IO.File]::ReadAllText($dl, $utf8); $idade = [int]((Get-Date) - (Get-Item $dl).LastWriteTime).TotalHours
+        if ($idade -gt 26) { Add-Resultado 'AVISO' "o diagnostico diario nao roda ha $idade h (tarefa agendada nginx-acesso-restrito-verificar)" }
+        else { Add-Resultado 'OK' "diagnostico diario em dia ($((($ultimo -split "`n")[0] -replace '^== ', '').Trim()))" }
+        if ($ultimo -match 'nginx com vulnerabilidade') { Add-Resultado 'ERRO' 'nginx com vulnerabilidade conhecida (diagnostico diario): .\atualizar-nginx.ps1' }
+        else { Add-Resultado 'OK' 'nginx sem vulnerabilidades conhecidas (diagnostico diario)' }
+    } else { Add-Resultado 'AVISO' 'o diagnostico diario ainda nao rodou (roda sozinho todo dia)' }
     foreach ($f in Get-ChildItem (Join-Path $cfg 'sistemas\*.conf')) {
         $txt = [IO.File]::ReadAllText($f.FullName, $utf8)
         $dom = $(if ($txt -match 'server_name ([^_;][^;]*);') { $Matches[1] } else { $f.BaseName })
@@ -670,7 +688,7 @@ function Show-Diagnostico([switch]$SemSair) {
             catch { Add-Resultado 'ERRO' "certificado de $dom ilegivel ($cp)" }
         }
         $up = @([regex]::Matches($txt, 'proxy_pass (https?://[^;]+);') | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -notmatch '127\.0\.0\.1:18089' }) | Select-Object -First 1
-        if ($up) { try { $null = Invoke-WebRequest -UseBasicParsing "$up/" -TimeoutSec 10; Add-Resultado 'OK' "sistema de $dom responde ($up)" } catch { if ($_.Exception.Response) { Add-Resultado 'OK' "sistema de $dom responde ($up)" } else { Add-Resultado 'ERRO' "sistema de $dom NAO responde em $up (servico parado?)" } } }
+        if ($up) { try { $null = Invoke-WebRequest -UseBasicParsing "$up/" -TimeoutSec $tmo; Add-Resultado 'OK' "sistema de $dom responde ($up)" } catch { if ($_.Exception.Response) { Add-Resultado 'OK' "sistema de $dom responde ($up)" } else { Add-Resultado 'ERRO' "sistema de $dom NAO responde em $up (servico parado?)" } } }
     }
     $perfis = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue | ForEach-Object { switch ($_.NetworkCategory.ToString()) { 'DomainAuthenticated' { 'Domain' } 'Private' { 'Private' } default { 'Public' } } } | Sort-Object -Unique)
     $off = @($perfis | Where-Object { -not (Get-NetFirewallProfile -Profile $_).Enabled })
@@ -682,7 +700,7 @@ function Show-Diagnostico([switch]$SemSair) {
     if ($env_['OUVINTE'] -eq '1') {
         $p = $(if ($env_['OUVINTE_PORTA']) { $env_['OUVINTE_PORTA'] } else { '18090' })
         $so = Get-Service 'nginx-acesso-restrito-ouvinte' -ErrorAction SilentlyContinue
-        $vivo = $false; try { Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$p/__ar/sinal" -TimeoutSec 5 | Out-Null } catch { if ($_.Exception.Response) { $vivo = $true } }
+        $vivo = $false; try { Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$p/__ar/sinal" -TimeoutSec $tmo | Out-Null } catch { if ($_.Exception.Response) { $vivo = $true } }
         if ($so -and $so.Status -eq 'Running' -and $vivo) { Add-Resultado 'OK' "ouvinte dos agentes em execucao (127.0.0.1:$p)" } else { Add-Resultado 'ERRO' 'ouvinte dos agentes PARADO ou sem resposta (servico nginx-acesso-restrito-ouvinte)' }
     }
     if ($env_['FIREWALL_RESTRITO'] -eq '1') {
@@ -697,9 +715,25 @@ function Show-Diagnostico([switch]$SemSair) {
     catch { Add-Resultado 'AVISO' 'antivirus: nao foi possivel consultar o Defender (outro antivirus?): confira se ele nao bloqueia nginx.exe/PowerShell' }
     $pol = Get-ExecutionPolicy -List | Where-Object { $_.Scope -in 'MachinePolicy', 'UserPolicy' -and $_.ExecutionPolicy -in 'AllSigned', 'RemoteSigned', 'Restricted' }
     if ($pol) { Add-Resultado 'ERRO' "politica de execucao imposta por GPO ($($pol.Scope): $($pol.ExecutionPolicy)): os scripts da proxy podem ser bloqueados" } else { Add-Resultado 'OK' 'politica de execucao: nenhuma GPO bloqueando os scripts' }
+    if ($env_['GEOBLOQUEIO'] -eq '1') {
+        $db = Join-Path $cfg 'listas\paises.db'
+        if (-not (Test-Path $db) -or (Get-Item $db).Length -eq 0) { Add-Resultado 'ERRO' 'bloqueio por pais ligado, mas a lista de paises ainda nao foi baixada: ninguem esta sendo bloqueado por pais (tarefa nginx-acesso-restrito-geo)' }
+        else {
+            $ida = [int]((Get-Date) - (Get-Item $db).LastWriteTime).TotalDays
+            if ($ida -gt 7) { Add-Resultado 'ERRO' "lista de paises desatualizada ha $ida dias (tarefa nginx-acesso-restrito-geo)" }
+            elseif ($ida -gt 3) { Add-Resultado 'AVISO' "lista de paises sem atualizar ha $ida dias (tarefa nginx-acesso-restrito-geo)" }
+            else { Add-Resultado 'OK' "bloqueio por pais ativo: so $(if ($env_['GEO_PAISES']) { $env_['GEO_PAISES'] } else { 'BR' }) chega aos sistemas" }
+        }
+    }
+    $pend = Join-Path $Pasta 'proxy\painel-pendente.env'
+    if (Test-Path $pend) {
+        $ate = 0; foreach ($l in [IO.File]::ReadAllLines($pend, $utf8)) { if ($l -match '^ATE=(\d+)') { $ate = [long]$Matches[1] } }
+        Add-Resultado 'AVISO' "alteracao da configuracao esperando confirmacao ate $([DateTimeOffset]::FromUnixTimeSeconds($ate).ToLocalTime().ToString('HH:mm')): sem confirmar, volta sozinha"
+    }
     $livre = [int]((Get-PSDrive ($Pasta.Substring(0, 1))).Free / 1MB)
     if ($livre -ge 500) { Add-Resultado 'OK' "espaco livre no disco: $livre MB" } else { Add-Resultado 'AVISO' "pouco espaco livre no disco: $livre MB" }
     $resumo = "Diagnostico: $($script:dErros) erro(s), $($script:dAvisos) aviso(s)."; Write-Host "== $resumo"
+    if ($Rapido) { return }
     try { [IO.File]::WriteAllText((Join-Path $Pasta 'logs\diagnostico.txt'), "== $(Get-Date -Format 'dd/MM/yyyy HH:mm:ss')`r`n" + ($res -join "`r`n") + "`r`n== $resumo`r`n", $utf8) } catch { }
     try { if (-not [Diagnostics.EventLog]::SourceExists('nginx-acesso-restrito')) { New-EventLog -LogName Application -Source 'nginx-acesso-restrito' }
           Write-EventLog -LogName Application -Source 'nginx-acesso-restrito' -EventId 1010 -EntryType $(if ($script:dErros) { 'Error' } elseif ($script:dAvisos) { 'Warning' } else { 'Information' }) -Message ($resumo + "`n" + ($res -join "`n")) } catch { }
@@ -754,5 +788,6 @@ switch ($Acao) {
     'agentes'   { Invoke-Agente 'listar' '' }
     'config'    { [Console]::OutputEncoding = $utf8; Invoke-ComTravaAgentes { Invoke-Config $(if ($Ip) { $Ip } else { 'situacao' }) $Arg3 } 'config'; exit $script:rc }
     'diagnostico' { try { Invoke-ComTravaListas { Invoke-Expirar } | Out-Null } catch { }; Show-Diagnostico }
+    'saude'     { [Console]::OutputEncoding = $utf8; Show-Diagnostico -SemSair -Rapido; exit 0 }
     default     { Write-Host "Acao desconhecida: $Acao (use: consultar | liberar | bloquear | desbloquear | bloqueios | remover | listar | agente | diagnostico)"; exit 1 }
 }

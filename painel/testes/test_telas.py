@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from sentinela import auditoria, contas, executor, paginas, servidor, web  # noqa: E402
+from sentinela import auditoria, contas, executor, paginas, saude, servidor, web  # noqa: E402
 from test_web import SENHA, Cliente  # noqa: E402
 
 
@@ -204,13 +204,34 @@ class Telas(unittest.TestCase):
                                 ("/bloqueios", "Foi engano"), ("/bloqueios?filtro=auto", "185.220.101.47"),
                                 ("/agentes", "Nunca conectou"), ("/registros", "Exceção criada"),
                                 ("/registros?aba=eventos&cat=ALERTA", "NOTEBOOK-JOAO"), ("/sistemas", "Todas as zonas"),
-                                ("/diagnostico", "demonstração"), ("/auditoria", "Auditoria"), ("/conta", "Minha conta"),
+                                ("/saude", "demonstração"), ("/auditoria", "Auditoria"), ("/conta", "Minha conta"),
                                 ("/clientes", "Prefeitura Municipal de Itabuna"), ("/sistemas", "9443"),
                                 ("/origem", "Rússia"), ("/origem?periodo=7d", "Barrados por país"),
                                 ("/consultar?ip=45.155.205.9", "Rússia (RU)"),
                                 ("/excecoes", "Vale para"), ("/agentes", "selo-info\">ITABUNA")]:
             self.assertIn(trecho, self.get(caminho), caminho)
         self.assertIn("Modo de demonstração", self.get("/"))
+
+    def test_saude(self):
+        itens = saude.ler("lixo\n[OK] nginx em execução\n[AVISO] certificado de a.b vence em 20 dias\n[ERRO] sistema de a.b NÃO responde")
+        self.assertEqual([n for n, _ in itens], [saude.OK, saude.AVISO, saude.ERRO])
+        self.assertEqual(saude.estado(itens)[:3], (saude.ERRO, 1, 1))
+        self.assertEqual(saude.area(itens[1][1]), "Certificados (HTTPS)")
+        web.Handler.painel.saude.verificar()                     # a 1ª verificação, sem esperar a thread
+        t = self.get("/bloqueios")
+        self.assertIn('class="faixa-saude', t)                    # faixa em todas as telas (logado)
+        t = self.get("/saude")
+        for trecho in ("Nginx em execução", "Certificados (HTTPS)", "Diagnóstico completo"):
+            self.assertIn(trecho, t)
+        with mock.patch.dict(os.environ, {"PAINEL_DEMO_SAUDE": "erro"}):
+            r = self.post("/saude", {})
+            self.assertEqual((r.status, r.headers["Location"]), (303, "/saude"))
+        t = self.get("/saude")
+        self.assertIn("Fora do normal", t)
+        self.assertIn("faixa-saude s-erro", t)
+        self.assertNotIn("faixa-saude", Cliente(self.porta).req("GET", "/login").texto)   # sem login: sem faixa
+        web.Handler.painel.saude.verificar()                     # volta ao normal para os outros testes
+        self.assertEqual(self.cl.req("GET", "/diagnostico").headers["Location"], "/saude")   # endereço antigo
 
     def test_escape(self):
         t = self.get('/consultar?ip=<script>alert(1)</script>')

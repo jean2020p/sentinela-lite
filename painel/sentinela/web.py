@@ -19,7 +19,7 @@ import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import auditoria, cifra, contas, executor, identidade, origem, paginas, qr, servidor, telas, telas_config, totp
+from . import auditoria, cifra, contas, executor, identidade, origem, paginas, qr, saude, servidor, telas, telas_config, totp
 from .banco import Banco
 from .paginas import e
 
@@ -78,6 +78,7 @@ class Painel:
             paginas.DEMO = True
         else:
             self.executor = executor.Ferramenta(cfg.ferramenta)
+        self.saude = saude.Saude(self.executor)   # "operando normalmente?" (em segundo plano)
 
 
 def _segredo_arquivo(caminho):
@@ -233,6 +234,9 @@ class Handler(BaseHTTPRequestHandler):
         tema = self.cookies.get("tema", "")
         if tema in paginas.TEMAS and tema != "auto":
             corpo = corpo.replace('<html lang="pt-BR" data-tema="auto">', f'<html lang="pt-BR" data-tema="{tema}">', 1)
+        if paginas.MARCA_SAUDE in corpo:
+            logado = getattr(self, "sessao", None) and self.sessao["etapa"] == "ok"
+            corpo = corpo.replace(paginas.MARCA_SAUDE, telas.faixa_saude(self) if logado else "", 1)
         b = corpo.encode("utf-8")
         self._cabecalhos(cod, "text/html; charset=utf-8", len(b))
         if self.command != "HEAD":

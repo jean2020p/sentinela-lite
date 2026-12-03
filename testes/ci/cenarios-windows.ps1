@@ -647,7 +647,19 @@ $det = Invoke-Ferramenta @('sistemas', 'detectar')
 Confere 'sistemas detectar: SAIS encontrado, precisa de ajuste' 'True' (($det -match 'SAIS_ENCONTRADO=1') -and ($det -match 'SAIS_PRONTO=0') -and ($det -match 'SAIS_DOMINIO=sais.teste.local'))
 Remove-Item 'C:\sais', "$env:ProgramData\nginx-acesso-restrito-ip\sais" -Recurse -Force -ErrorAction SilentlyContinue
 [void](Invoke-Ferramenta @('painel', 'setup'))
-Confere 'nova: o painel leva a configuracao inicial' '303 http://127.0.0.1:8090/setup' (& curl.exe -s -m 15 -o NUL -w '%{http_code} %{redirect_url}' 'http://127.0.0.1:8090/login' 2>$null)
+$cNova = (& curl.exe -s -m 15 -o NUL -w '%{http_code} %{redirect_url}' 'http://127.0.0.1:8090/login' 2>$null)
+Confere 'nova: o painel leva a configuracao inicial' '303 http://127.0.0.1:8090/setup' $cNova
+if ($cNova -notmatch '^303') {   # diagnostico (sem mostrar segredo nenhum): de onde vem a recusa?
+    function Get-H12([string]$t) { if (-not $t) { return '(vazio)' }; -join ([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($t.Trim())) | ForEach-Object { $_.ToString('x2') }) | ForEach-Object { $_.Substring(0, 12) } }
+    $sPd = try { [IO.File]::ReadAllText("$env:ProgramData\nginx-acesso-restrito-ip\painel-segredo") } catch { "ERRO $($_.Exception.Message)" }
+    $sNg = try { $t = [IO.File]::ReadAllText("$N\conf\acesso-restrito\painel-segredo.conf"); if ($t -match 'X-AR-Proxy\s+"([^"]*)"') { $Matches[1] } else { "SEM CABECALHO: $($t.Length) bytes" } } catch { "ERRO $($_.Exception.Message)" }
+    $amb = @((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\nginx-acesso-restrito-painel\Parameters' -ErrorAction SilentlyContinue).AppEnvironmentExtra)
+    $sSv = (@($amb | Where-Object { $_ -like 'PAINEL_SEGREDO_PROXY=*' }) -join '') -replace '^PAINEL_SEGREDO_PROXY=', ''
+    $donos = @(Get-NetTCPConnection -State Listen -LocalPort 18091 -ErrorAction SilentlyContinue | ForEach-Object { $pp = Get-CimInstance Win32_Process -Filter "ProcessId=$($_.OwningProcess)"; "$($pp.Name) pid=$($pp.ProcessId) pai=$($pp.ParentProcessId) $($pp.CreationDate)" })
+    Write-Anotacao 'error' 'diagnostico do 403 (instalacao nova)' (@("segredo ProgramData: $(Get-H12 $sPd)", "segredo nginx: $(Get-H12 $sNg)", "segredo servico: $(Get-H12 $sSv)",
+        "18091: $($donos -join ' | ')", "servico painel: $((Get-CimInstance Win32_Service -Filter "Name='nginx-acesso-restrito-painel'").ProcessId)",
+        "ambiente: $(($amb | Where-Object { $_ -notlike 'PAINEL_SEGREDO_PROXY=*' }) -join '; ')", '--- painel.log:') + @(Get-Content "$N\logs\painel.log" -Tail 15 -ErrorAction SilentlyContinue) -join "`n")
+}
 Confere 'nova: localhost em IPv6 (::1) tambem abre o painel' '303' (& curl.exe -s -g -m 15 -o NUL -w '%{http_code}' 'http://[::1]:8090/login' 2>$null)
 # o primeiro sistema, pelo mesmo caminho do assistente do painel (config aplicar)
 $prim = Join-Path $env:TEMP 'sentinela-primeiro.env'

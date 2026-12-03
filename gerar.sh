@@ -137,14 +137,12 @@ if [ "$TEMPO_LIMITE_CLIENTE" != 0 ]; then
 fi
 
 # ---- IPs liberados e Cloudflare ------------------------------------------
-geo="127.0.0.1 1;"$'
-'"::1 1;"   # o próprio servidor (localhost em IPv6 também)
+geo="127.0.0.1 1;"$'\n'"::1 1;"   # o próprio servidor (localhost em IPv6 também)
 while read -r ip; do
   exige IPS_LIBERADOS "$ip" "$RX_IP"
   [ "$ip" = "127.0.0.1" ] || [ "$ip" = "::1" ] || geo+=$'\n'"$ip 1;"
 done < <(lista "$(val IPS_LIBERADOS)")
-[ "$geo" != "127.0.0.1 1;"$'
-'"::1 1;" ] || [ "$PAINEL" = 1 ] || falha "Defina IPS_LIBERADOS (IP público da rede interna)."
+[ "$geo" != "127.0.0.1 1;"$'\n'"::1 1;" ] || [ "$PAINEL" = 1 ] || falha "Defina IPS_LIBERADOS (IP público da rede interna)."
 
 # ---- clientes: vários municípios/empresas isolados no mesmo servidor -------------
 # Cada cliente tem rede interna própria (<C>_IPS_LIBERADOS, somada à IPS_LIBERADOS geral)

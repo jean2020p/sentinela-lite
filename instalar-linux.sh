@@ -42,15 +42,13 @@ grava_env() { # chave valor  (troca a 1a linha "CHAVE=" ou "#CHAVE=" do .env)
   python3 - "$1" "$2" <<'PY'
 import sys
 k, v = sys.argv[1], sys.argv[2]
-linhas = open('.env', encoding='utf-8').read().split('
-')
+linhas = open('.env', encoding='utf-8').read().split('\n')
 for i, l in enumerate(linhas):
     if l.startswith(k + '=') or l.startswith('#' + k + '='):
         linhas[i] = f'{k}={v}'; break
 else:
     linhas.append(f'{k}={v}')
-open('.env', 'w', encoding='utf-8').write('
-'.join(linhas))
+open('.env', 'w', encoding='utf-8').write('\n'.join(linhas))
 PY
 }
 

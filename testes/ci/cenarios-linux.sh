@@ -98,6 +98,9 @@ kill "$pid_80" 2>/dev/null; wait "$pid_80" 2>/dev/null
 confere "porta 80 de outro programa: instalação aborta na verificação" sim "$([ "$r" != 0 ] && grep -q 'porta 80 ocupada por: python3' "$TRAB/req-guiado.log" && echo sim || echo nao)"
 confere "abortou sem mexer em nada (nginx, pacotes, configuração)" "$nginx_antes $pac_antes nao nao" \
   "$(command -v nginx || echo nenhum) $(dpkg -l 2>/dev/null | wc -l) $([ -e /etc/nginx/acesso-restrito ] && echo sim || echo nao) $([ -e "$TRAB/repo/.env" ] && echo sim || echo nao)"
+# um SAIS neste servidor (só o .env, com HTTPS próprio na 443): o instalador detecta, guarda o backup e NÃO mexe
+mkdir -p /opt/sais && printf 'APP_PORT=443\nHTTPS_ENABLED=true\nSSL_DOMAIN=sais.teste.local\nDB_PASS=segredo-de-teste\n' > /opt/sais/.env
+sais_antes="$(sha256sum /opt/sais/.env | cut -c1-16)"
 # instalação nova: o instalador só instala (nenhuma pergunta). Sobe só o painel; nenhum sistema ainda
 (cd "$TRAB/repo" && ./instalar-linux.sh </dev/null >"$TRAB/guiado.log" 2>&1); r=$?
 confere "instalação nova (instalar-linux.sh, sem perguntas) sem erro" 0 "$r"
@@ -108,6 +111,14 @@ confere "nova: o nginx não ocupa a 80 nem a 443" 0 "$(ss -ltnpH 2>/dev/null | g
 confere "nova: painel na porta da rede interna (8090)" 1 "$(ss -ltnpH 2>/dev/null | grep nginx | grep -cE '0\.0\.0\.0:8090 ')"
 confere "nova: o e-SUS segue como estava (8080 direto)" 200 "$(curl -s -m 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/ 2>/dev/null)"
 confere "nova: o instalador explica o próximo passo (painel)" sim "$(grep -q 'ainda não protege nenhum sistema' "$TRAB/guiado.log" && echo sim || echo nao)"
+confere "nova: SAIS encontrado e informado (nada alterado)" sim "$(grep -q 'SAIS encontrado em /opt/sais' "$TRAB/guiado.log" && grep -q 'Nada foi alterado' "$TRAB/guiado.log" && echo sim || echo nao)"
+confere "nova: .env do SAIS intocado" "$sais_antes" "$(sha256sum /opt/sais/.env | cut -c1-16)"
+confere "nova: backup da configuração do SAIS (original)" sim "$([ -f /var/backups/acesso-restrito/sais/original/sais.env ] && echo sim || echo nao)"
+d="$(sudo -u sentinela-painel sudo -n /usr/local/sbin/acesso-restrito sistemas detectar 2>&1)"
+confere "sistemas detectar pela conta do painel (sudo restrito)" "1 0 0" \
+  "$(sed -n 's/^SAIS_ENCONTRADO=//p' <<<"$d") $(sed -n 's/^SAIS_PRONTO=//p' <<<"$d") $(sed -n 's/^ESUS_ENCONTRADO=//p' <<<"$d")"
+confere "painel não consegue outra ação de sistemas (sudo)" 1 "$(sudo -u sentinela-painel sudo -n /usr/local/sbin/acesso-restrito sistemas ajustar outro >/dev/null 2>&1; echo $?)"
+rm -rf /opt/sais /var/backups/acesso-restrito/sais
 acesso-restrito diagnostico > "$TRAB/diag-nova.txt" 2>&1; r=$?
 confere "nova: diagnóstico sem erros (sem sistema)" 0 "$r"; [ "$r" = 0 ] || anota error "diagnóstico (nova)" "$(grep ERRO "$TRAB/diag-nova.txt")"
 s="$(acesso-restrito painel setup 2>&1)"; chave_n="$(sed -n 's/^CHAVE DE INSTALAÇÃO: //p' <<<"$s")"

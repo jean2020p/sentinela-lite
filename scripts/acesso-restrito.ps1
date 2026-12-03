@@ -13,6 +13,8 @@
 #   .\acesso-restrito.ps1 agente novo|listar|revogar|desvincular [UNIDADE]   (OUVINTE=1)
 #   .\acesso-restrito.ps1 diagnostico      confere se tudo consegue rodar (tambem diario)
 #   .\acesso-restrito.ps1 config mostrar|situacao|aplicar <arq>|confirmar <id>|reverter <id>   (usado pelo painel)
+#   .\acesso-restrito.ps1 sistemas detectar [--backup] | ajustar esus|sais | reverter esus|sais
+#                                          e-SUS e SAIS deste servidor (detectar so le; o resto a pedido)
 #   --cliente <C>  (com CLIENTES no .env): liberar, bloquear, desbloquear, remover e agente agem
 #                  no cliente C: zona C__<ZONA>, lista de bloqueio do cliente, unidade C__<UNIDADE>
 # Cada alteracao: guarda as listas anteriores em listas\historico\, roda
@@ -816,6 +818,26 @@ switch ($Acao) {
         [Console]::OutputEncoding = $utf8; $sub = $(if ($Ip) { $Ip } else { 'situacao' })
         # so leitura nao espera a trava: durante uma aplicacao (minutos) o painel continua lendo
         if ($sub -in 'mostrar', 'situacao') { Invoke-Config $sub '' } else { Invoke-ComTravaAgentes { Invoke-Config $sub $Arg3 } 'config' }
+        exit $script:rc
+    }
+    'sistemas'  {   # e-SUS e SAIS deste servidor: detectar so le; ajustar e reverter so a pedido (com backup)
+        [Console]::OutputEncoding = $utf8; $sub = $(if ($Ip) { $Ip } else { 'detectar' })
+        $dirScr = Join-Path $Pasta 'proxy\scripts'
+        if ($sub -eq 'detectar') {
+            if ($Arg3 -and $Arg3 -ne '--backup') { Write-Host 'Uso: acesso-restrito.ps1 sistemas detectar [--backup]'; exit 1 }
+            foreach ($s in 'esus', 'sais') {
+                $scr = Join-Path $dirScr "$s-preparar.ps1"
+                if (-not (Test-Path $scr)) { Write-Output "$($s.ToUpper())_ENCONTRADO=0"; continue }
+                $a = @('detectar'); if ($Arg3 -eq '--backup') { $a += '-GuardarBackup' }
+                & powershell -NoProfile -ExecutionPolicy Bypass -File $scr @a 2>$null
+            }
+            exit 0
+        }
+        if ($sub -notin 'ajustar', 'reverter' -or $Arg3 -notin 'esus', 'sais') { Write-Host 'Uso: acesso-restrito.ps1 sistemas detectar [--backup] | ajustar esus|sais | reverter esus|sais'; exit 1 }
+        $scr = Join-Path $dirScr "$Arg3-preparar.ps1"
+        if (-not (Test-Path $scr)) { Write-Host "ERRO: $scr nao encontrado (reinstale)."; exit 1 }
+        $a = $(if ($sub -eq 'ajustar') { @('aplicar') } else { @('reverter', 'original') })
+        Invoke-ComTravaAgentes { & powershell -NoProfile -ExecutionPolicy Bypass -File $scr @a; $script:rc = $LASTEXITCODE } 'config'
         exit $script:rc
     }
     'diagnostico' { try { Invoke-ComTravaListas { Invoke-Expirar } | Out-Null } catch { }; Show-Diagnostico }

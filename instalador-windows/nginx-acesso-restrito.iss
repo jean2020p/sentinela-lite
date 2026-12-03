@@ -133,7 +133,7 @@ var
   PagRede, PagSistema, PagEmail, PagPagina, PagGestao: TInputQueryWizardPage;
   PagExtras, PagPainel: TInputOptionWizardPage;
   PagAcesso: TOutputMsgMemoWizardPage;   { painel: endereço e chave de instalação (uso único), mostrados uma vez }
-  AcessoPainel, UrlSetup: string;
+  AcessoPainel, UrlSetup, DetectadoTxt: string;   { DetectadoTxt: e-SUS/SAIS encontrados (so leitura) }
   ChkRedeLocal: TNewCheckBox;
 
 { ---- Versão / instalação existente ------------------------------------------ }
@@ -846,6 +846,7 @@ begin
   if chave = '' then exit;
   UrlSetup := 'http://localhost:' + ValorEnv('PAINEL_PORTA_REDE', '8090') + '/setup#chave=' + chave;
   AcessoPainel :=
+    DetectadoTxt +
     'Endereço (neste computador):' + #13#10 +
     '    ' + UrlSetup + #13#10#13#10 +
     'De outro computador da rede interna, troque "localhost" pelo IP deste servidor.' + #13#10#13#10 +
@@ -856,6 +857,49 @@ begin
     'Recomendado: ligue a verificação em duas etapas em "Minha conta" (é ela que permite entrar de fora da rede interna).' + #13#10#13#10 +
     'Atalho do painel: menu Iniciar > Sentinela Lite > Painel administrativo.';
   PagAcesso.RichEditViewer.Lines.Text := AcessoPainel;
+end;
+
+{ e-SUS e SAIS deste servidor: só detecta e guarda o backup da configuração (NADA é alterado).
+  O ajuste (sair da 80/443, desligar o HTTPS próprio) é decisão de quem configura, pelo painel. }
+function ValLinhas(linhas: TArrayOfString; chave: string): string;
+var
+  j: Integer;
+begin
+  Result := '';
+  for j := 0 to GetArrayLength(linhas) - 1 do
+    if Pos(chave + '=', linhas[j]) = 1 then Result := Trim(Copy(linhas[j], Length(chave) + 2, 500));
+end;
+
+function ResumoSistemas(): string;
+var
+  arq, nome, pre, v: string;
+  linhas: TArrayOfString;
+  k, rc: Integer;
+begin
+  Result := '';
+  arq := ExpandConstant('{tmp}\sistemas.txt');
+  DeleteFile(arq);
+  { UTF-8 sem BOM: com BOM a primeira linha nao seria reconhecida }
+  RunHidden(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "[IO.File]::WriteAllLines(''' + arq + ''', [string[]](& ''' +
+    ExpandConstant('{app}\acesso-restrito.ps1') + ''' sistemas detectar --backup))"', rc);
+  if not LoadStringsFromFile(arq, linhas) then exit;
+  for k := 0 to 1 do
+  begin
+    if k = 0 then begin pre := 'ESUS'; nome := 'e-SUS PEC'; end else begin pre := 'SAIS'; nome := 'SAIS'; end;
+    if ValLinhas(linhas, pre + '_ENCONTRADO') = '1' then
+    begin
+      v := '';
+      if ValLinhas(linhas, pre + '_SSL') = '1' then v := ', com HTTPS próprio';
+      Result := Result + nome + ' encontrado em ' + ValLinhas(linhas, pre + '_PASTA') + ' (porta ' + ValLinhas(linhas, pre + '_PORTA') + v + ').' + #13#10 +
+        '    Nada foi alterado. Backup da configuração: ' + ValLinhas(linhas, pre + '_BACKUP') + #13#10;
+      if ValLinhas(linhas, pre + '_PRONTO') = '1' then
+        Result := Result + '    Já pode ficar atrás da proxy: endereço interno http://127.0.0.1:' + ValLinhas(linhas, pre + '_PORTA_PROXY') + '.' + #13#10#13#10
+      else
+        Result := Result + '    Para ficar atrás da proxy, ele precisa sair das portas 80/443 e desligar o HTTPS próprio. ' +
+          'O painel mostra o passo a passo, ou faz o ajuste por você (com backup e volta automática).' + #13#10#13#10;
+    end;
+  end;
 end;
 
 function TemSetup(): Boolean;
@@ -895,7 +939,7 @@ begin
     sem ocupar a 80/443, e o e-SUS fica como está); a rede local deste servidor abre o painel. }
   if (not FileExists(ExpandConstant('{app}\proxy\.env'))) and not ModoAutomatico() then
   begin
-    SetArrayLength(linhas, 8);
+    SetArrayLength(linhas, 9);
     linhas[0] := 'IPS_LIBERADOS=';
     linhas[1] := 'LIBERAR_REDE_LOCAL=' + ExpandConstant('{param:REDELOCAL|1}');
     linhas[2] := 'SISTEMAS=ESUS';
@@ -904,6 +948,7 @@ begin
     linhas[5] := 'SAIS_ATIVO=0';
     linhas[6] := 'PAINEL=1';
     linhas[7] := 'LETSENCRYPT_EMAIL=';
+    linhas[8] := 'ESUS_PREPARAR=0';   { o e-SUS so e ajustado a pedido, pelo painel ("Ajustar para mim") }
     resp := ExpandConstant('{app}\proxy\respostas.tmp');
     SaveStringsToUTF8File(resp, linhas, False);
     params := params + ' -Respostas "' + resp + '"';
@@ -959,6 +1004,8 @@ begin
     end;
     rc := 0;
   end;
+  { e-SUS e SAIS: detecta e guarda o backup (também na silenciosa); o resumo vai para a página final }
+  if rc = 0 then DetectadoTxt := ResumoSistemas();
   { Painel sem administrador: chave de instalação e endereço do setup na página final (nunca na silenciosa) }
   if (rc = 0) and not EhSilencioso() and PainelLigado() then
   begin

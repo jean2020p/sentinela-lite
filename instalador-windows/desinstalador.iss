@@ -167,6 +167,14 @@ begin
     RunHidden(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
       '-NoProfile -ExecutionPolicy Bypass -File "' + Pasta + '\proxy\scripts\esus-preparar.ps1" reverter original');
   end;
+  { o mesmo para o SAIS, se ele foi ajustado pelo painel ("Ajustar para mim") }
+  if FileExists(ExpandConstant('{commonappdata}\nginx-acesso-restrito-ip\sais\estado.env')) and
+     (ExpandConstant('{param:MANTER_ESUS|0}') <> '1') and FileExists(Pasta + '\proxy\scripts\sais-preparar.ps1') then
+  begin
+    WizardForm.StatusLabel.Caption := 'Devolvendo o SAIS ao estado original...';
+    RunHidden(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -ExecutionPolicy Bypass -File "' + Pasta + '\proxy\scripts\sais-preparar.ps1" reverter original');
+  end;
 
   { 3c) cópia REDUNDANTE dos backups (inclusive o desta desinstalação e o do e-SUS) na
     área de trabalho de quem desinstala: se alguém apagar o ProgramData, sobra esta.

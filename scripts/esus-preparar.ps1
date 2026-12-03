@@ -16,9 +16,11 @@
 #                                              (se nao subir, volta sozinho)
 #   .\esus-preparar.ps1 reverter [original|<backup>]   devolve os arquivos e reinicia
 #   .\esus-preparar.ps1 listar
+#   .\esus-preparar.ps1 detectar [-GuardarBackup]   so le (CHAVE=valor para o painel); com -GuardarBackup
+#                                              guarda a configuracao. NUNCA muda o e-SUS
 # Saida: 0 = ok; 1 = falhou (e foi revertido); 3 = e-SUS nao encontrado neste servidor.
 param([string]$Acao = 'verificar', [string]$Backup = 'original', [string]$EsusDir = '',
-      [string]$Servico = 'e-SUS-PEC', [switch]$EscutarLocal, [int]$Espera = 600)
+      [string]$Servico = 'e-SUS-PEC', [switch]$EscutarLocal, [int]$Espera = 600, [switch]$GuardarBackup)
 $ErrorActionPreference = 'Stop'
 $B = Join-Path $env:ProgramData 'nginx-acesso-restrito-ip\esus'
 
@@ -141,6 +143,22 @@ switch ($Acao) {
         Write-Host "ATENCAO: os arquivos foram restaurados, mas o e-SUS nao respondeu no tempo. Verifique o servico $Servico."
         Write-Host '(se ele usa a porta 80/443 de novo, a proxy precisa ter sido parada/removida antes)'; exit 1
     }
+    'detectar' {
+        # o que o painel mostra: onde esta, como roda e o que falta para ficar atras da proxy (sem mudar nada)
+        if (-not (Test-Path (Join-Path $W 'standalone.bat')) -and -not (Test-Path $AP)) { Write-Output 'ESUS_ENCONTRADO=0'; exit 0 }
+        $e = Get-Estado; $n = Get-NovaPorta $e; $s = Get-Service $Servico -ErrorAction SilentlyContinue
+        if ($GuardarBackup) { [void](New-EsusBackup 'deteccao') }
+        $ult = @(Get-ChildItem $B -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'original' } | Sort-Object Name | Select-Object -Last 1)
+        if (-not $ult -and (Test-Path (Join-Path $B 'original'))) { $ult = @(Get-Item (Join-Path $B 'original')) }
+        $pronto = (-not $e.Ssl) -and ($e.Porta -notin '80', '443')
+        @("ESUS_ENCONTRADO=1", "ESUS_PASTA=$W", "ESUS_SERVICO=$Servico",
+          "ESUS_EXECUTANDO=$(if ($s -and $s.Status -eq 'Running') { 1 } else { 0 })",
+          "ESUS_SSL=$(if ($e.Ssl) { 1 } else { 0 })", "ESUS_DOMINIO=$(if ($e.Ssl) { Get-Prop $SSLP 'certmgr.domain' } else { '' })",
+          "ESUS_PORTA=$($e.Porta)", "ESUS_ENDERECO=$($e.Endereco)", "ESUS_PORTA_PROXY=$n", "ESUS_PRONTO=$(if ($pronto) { 1 } else { 0 })",
+          "ESUS_AJUSTADO=$(if (Test-Path (Join-Path $B 'estado.env')) { 1 } else { 0 })",
+          "ESUS_BACKUP=$(if ($ult) { $ult[0].FullName } else { '' })") | Write-Output
+        exit 0
+    }
     'listar' {
         Write-Host "Backups do e-SUS em ${B}:"
         foreach ($d in @(Get-ChildItem $B -Directory -ErrorAction SilentlyContinue | Sort-Object Name)) {
@@ -148,5 +166,5 @@ switch ($Acao) {
             Write-Host ('  {0,-34} {1}  SSL {2,-3} porta {3}' -f $d.Name, (Get-Info $i 'data'), (Get-Info $i 'ssl'), (Get-Info $i 'porta'))
         }
     }
-    default { Write-Host 'Uso: esus-preparar.ps1 verificar | aplicar | reverter [original|<backup>] | listar'; exit 1 }
+    default { Write-Host 'Uso: esus-preparar.ps1 verificar | aplicar | reverter [original|<backup>] | listar | detectar [-GuardarBackup]'; exit 1 }
 }

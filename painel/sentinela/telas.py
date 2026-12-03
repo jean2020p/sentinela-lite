@@ -207,10 +207,16 @@ def visao_geral(h):
                 + f'<button type="submit">{icone("busca")}Consultar</button></form>')
     implantacao = ""
     if implantar.sem_sistema(h):   # instalação nova: ainda não protege nenhum sistema
-        implantacao = cartao("Nenhum sistema protegido ainda",
-                             '<p>A proxy está instalada, mas ainda não atende nenhum sistema: o e-SUS segue como estava. '
-                             'Informe o domínio e o endereço interno do sistema para começar.</p>'
-                             '<p><a class="botao azul" href="/implantar">Implantar o primeiro sistema</a></p>', classe="destaque")
+        det = implantar.detectados(h)
+        achou = "".join(f'<li><strong>{e(d["nome"])}</strong> em <span class="mono">{e(d.get("pasta"))}</span>: '
+                        + ("pronto para ficar atrás da proxy" if d.get("pronto") == "1" else "precisa de ajuste (veja como)")
+                        + (f'; backup da configuração em <span class="mono">{e(d.get("backup"))}</span>' if d.get("backup") else "")
+                        + "</li>" for d in det)
+        implantacao = cartao("Nenhum sistema configurado ainda",
+                             '<p>A proxy está instalada, mas ainda não protege nenhum sistema: o que roda neste servidor '
+                             'segue exatamente como estava. Nada foi alterado.</p>'
+                             + (f"<p>Encontrado neste servidor:</p><ul>{achou}</ul>" if det else "")
+                             + '<p><a class="botao azul" href="/implantar">Configurar o primeiro sistema</a></p>', classe="destaque")
     corpo = (_nao_instalado(h) + implantacao + f'<div class="numeros">{nums}</div>'
              + '<div class="grade-2"><div>'
              + cartao("Precisa de atenção", atencao)

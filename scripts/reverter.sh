@@ -77,6 +77,11 @@ if ar_restaurar "$alvo"; then
     echo "Revertendo o e-SUS ao estado original (antes da proxy)..."
     "$DIR/esus-preparar.sh" reverter original || { echo "ATENÇÃO: veja o e-SUS: sudo $DIR/esus-preparar.sh listar" >&2; exit 1; }
   fi
+  # o mesmo para o SAIS, se ele foi ajustado pelo painel ("Ajustar para mim")
+  if { [ "${1:-}" = --remover ] || [ "${1:-}" = --original ]; } && [ -f "$AR_BACKUPS/sais/estado.env" ] && [[ " $* " != *" --manter-esus "* ]] && [ -x "$DIR/sais-preparar.sh" ]; then
+    echo "Revertendo o SAIS ao estado original (antes da proxy)..."
+    "$DIR/sais-preparar.sh" reverter original || { echo "ATENÇÃO: veja o SAIS: sudo $DIR/sais-preparar.sh listar" >&2; exit 1; }
+  fi
   ar_espelhar
   exit 0
 fi

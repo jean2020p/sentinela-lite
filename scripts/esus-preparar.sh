@@ -18,6 +18,8 @@
 #                                         devolve os arquivos e reinicia (padrão: original,
 #                                         o estado de antes da primeira preparação)
 #   esus-preparar.sh listar               lista os backups do e-SUS
+#   esus-preparar.sh detectar [--backup]  só lê (CHAVE=valor, para o painel); com --backup guarda
+#                                         a configuração. NUNCA muda o e-SUS
 # Variáveis: ESUS_DIR (/opt/e-SUS/webserver), ESUS_SERVICO (e-SUS-PEC),
 #   ESUS_ESCUTAR_LOCAL (0), ESPERA_ESUS (600 segundos), AR_BACKUPS (/var/backups/acesso-restrito)
 # Saída: 0 = ok; 1 = falhou (e foi revertido); 3 = e-SUS não encontrado neste servidor.
@@ -123,6 +125,22 @@ cmd_reverter() {
   echo "(se ele usa a porta 80/443 de novo, a proxy precisa ter sido removida antes: reverter.sh --remover)" >&2
   exit 1
 }
+cmd_detectar() { # [--backup]: o que o painel mostra (onde está, como roda, o que falta), sem mudar nada
+  if [ ! -f "$W/standalone.sh" ] && [ ! -f "$AP" ]; then echo "ESUS_ENCONTRADO=0"; exit 0; fi
+  estado
+  local nova="${PORTA_APP:-8080}" ult pronto=0; case "$nova" in 80|443) nova=8080;; esac
+  [ "${1:-}" = --backup ] && backup deteccao >/dev/null
+  ult="$(ls -1d "$B"/2*/ 2>/dev/null | sort | tail -1)"; ult="${ult%/}"
+  [ -z "$ult" ] && [ -d "$B/original" ] && ult="$B/original"
+  [ "$SSL" = nao ] && [ "$PORTA" != 80 ] && [ "$PORTA" != 443 ] && pronto=1
+  local ativo=0 ajustado=0 ssl1=0 dom=""
+  systemctl is-active --quiet "$SVC" 2>/dev/null && ativo=1
+  [ -f "$B/estado.env" ] && ajustado=1
+  [ "$SSL" = sim ] && { ssl1=1; dom="$(prop "$SSLP" 'certmgr\.domain')"; }
+  printf '%s\n' "ESUS_ENCONTRADO=1" "ESUS_PASTA=$W" "ESUS_SERVICO=$SVC" "ESUS_EXECUTANDO=$ativo" \
+    "ESUS_SSL=$ssl1" "ESUS_DOMINIO=$dom" "ESUS_PORTA=$PORTA" "ESUS_ENDERECO=$END" \
+    "ESUS_PORTA_PROXY=$nova" "ESUS_PRONTO=$pronto" "ESUS_AJUSTADO=$ajustado" "ESUS_BACKUP=$ult"
+}
 cmd_listar() {
   echo "Backups do e-SUS em $B:"
   local d; for d in "$B"/original "$B"/2*/; do d="${d%/}"; [ -f "$d/info.txt" ] || continue
@@ -134,5 +152,6 @@ case "${1:-verificar}" in
   aplicar)   cmd_aplicar ;;
   reverter)  cmd_reverter "${2:-original}" ;;
   listar)    cmd_listar ;;
-  *) echo "Uso: esus-preparar.sh verificar | aplicar | reverter [original|<backup>] | listar"; exit 1 ;;
+  detectar)  cmd_detectar "${2:-}" ;;
+  *) echo "Uso: esus-preparar.sh verificar | aplicar | reverter [original|<backup>] | listar | detectar [--backup]"; exit 1 ;;
 esac

@@ -36,7 +36,7 @@ RX_CHAVE_CONFIG = re.compile(
     r"[A-Z][A-Z0-9_]{0,30}_(ATIVO|NOME|DOMINIO|UPSTREAM|SSL|SSL_CERT|SSL_KEY|ROTAS_RESTRITAS|PROTEGER_GRAPHQL_RESET|ZONAS|PORTA|"
     r"CLIENTE|IPS_LIBERADOS))$")
 RX_FORA_CONFIG = re.compile(r"^(OUVINTE_PORTA|INSPECAO_PORTA|PAINEL.*)$")
-ACOES_LENTAS = ("config-aplicar", "config-reverter")   # gera e reinstala: pode levar minutos
+ACOES_LENTAS = ("config-aplicar", "config-reverter", "sistemas-ajustar", "sistemas-reverter")   # minutos (o e-SUS demora a subir)
 VALIDADES = {"": "permanente", "1h": "1 hora", "24h": "24 horas", "7d": "7 dias", "30d": "30 dias"}
 SEGUNDOS = {"1h": 3600, "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400}
 
@@ -141,6 +141,12 @@ def _montar(acao, p):
         if not re.fullmatch(r"[0-9]{1,4}", seg):
             raise ErroAcao("tempo de confirmação inválido")
         return ["config", "aplicar", "<ARQUIVO>"] + (["--confirmar-em", seg] if int(seg) else [])
+    if acao == "sistemas-detectar":   # e-SUS e SAIS deste servidor (só lê)
+        return ["sistemas", "detectar"]
+    if acao in ("sistemas-ajustar", "sistemas-reverter"):   # a pedido, com backup e volta automática
+        if p.get("sistema") not in ("esus", "sais"):
+            raise ErroAcao("sistema inválido")
+        return ["sistemas", acao.split("-", 1)[1], p["sistema"]]
     raise ErroAcao("ação desconhecida")
 
 
@@ -307,6 +313,35 @@ class Simulado:
                 return Resultado(0, getattr(self, "_" + args[0].replace("-", "_"))(args, quem, _ip_admin(ip_admin)))
             except ErroAcao as x:
                 return Resultado(1, f"ERRO: {x}")
+
+    # ---- e-SUS e SAIS deste servidor (demonstração: um arquivo no lugar da detecção) ----------
+    def _sistemas(self, a, quem, _adm):
+        arq = self._c("sistemas-detectados.env")
+        try:
+            with open(arq, encoding="utf-8") as f:
+                txt = f.read()
+        except OSError:
+            txt = "ESUS_ENCONTRADO=0\nSAIS_ENCONTRADO=0\n"
+        if a[1] == "detectar":
+            return txt
+        pre = a[2].upper()
+        v = dict(l.split("=", 1) for l in txt.splitlines() if "=" in l)
+        if v.get(f"{pre}_ENCONTRADO") != "1":
+            raise ErroAcao(f"{a[2]} não encontrado neste servidor")
+        orig = self._c(f"sistemas-detectados-{a[2]}-original.env")
+        if a[1] == "ajustar":
+            if not os.path.isfile(orig):
+                with open(orig, "w", encoding="utf-8", newline="\n") as f:
+                    f.write("".join(f"{k}={x}\n" for k, x in v.items() if k.startswith(pre + "_")))
+            v.update({f"{pre}_SSL": "0", f"{pre}_PORTA": v.get(f"{pre}_PORTA_PROXY", ""), f"{pre}_PRONTO": "1", f"{pre}_AJUSTADO": "1"})
+        else:
+            with open(orig, encoding="utf-8") as f:
+                v.update(dict(l.split("=", 1) for l in f.read().splitlines() if "=" in l))
+            v[f"{pre}_AJUSTADO"] = "0"
+        with open(arq, "w", encoding="utf-8", newline="\n") as f:
+            f.write("".join(f"{k}={x}\n" for k, x in v.items()))
+        self._log(quem, f"sistemas-{a[1]}", "", a[2])
+        return f"OK: {a[2]} {'ajustado' if a[1] == 'ajustar' else 'revertido'} (demonstração)."
 
     def _liberar(self, a, quem, _adm):
         ip, zona, com = a[1], self._zona_cli(a[2]), a[3]

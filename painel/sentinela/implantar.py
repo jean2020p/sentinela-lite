@@ -9,12 +9,15 @@ a confirmação quando a mudança pode cortar o acesso, como qualquer outra alte
 import ipaddress
 import socket
 import ssl
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from . import configuracao as C
+from . import executor
 from .paginas import cartao, e, escolha, form, icone, oculto
-from .telas_config import _base, _pagina, _rascunho, _sem_config, area, cmp, secao
+from .telas_config import _base, _pagina, _rascunho, _sem_config, _u, area, cmp, secao
 
 ESUS = {"prefixo": "ESUS", "nome": "e-SUS PEC", "porta_interna": "8080", "rotas": "/reset", "graphql": "1"}
 ORG_PADRAO = "Sistema fornecido pela Prefeitura Municipal de "
@@ -39,13 +42,125 @@ def _municipio(cfg):
     return org[len(ORG_PADRAO):] if org.startswith(ORG_PADRAO) else ""
 
 
-def _form(h, cfg, erro="", valores=None, avisos=None):
+# ======================================================================== e-SUS e SAIS neste servidor
+# O instalador só detecta e guarda o backup da configuração; nada é alterado. Aqui o painel mostra o
+# que achou, o backup e o que falta para o sistema ficar atrás da proxy, e quem configura decide:
+# "Ajustar para mim" (com backup e volta automática) ou fazer à mão, pelo passo a passo.
+NOMES = {"esus": "e-SUS PEC", "sais": "SAIS"}
+_cache = {"quando": 0.0, "lista": None}
+
+
+def detectados(h, novo=False):
+    """[{codigo, nome, pasta, servico, executando, ssl, dominio, porta, porta_proxy, pronto, ajustado, backup}]."""
+    agora = time.monotonic()
+    if not novo and _cache["lista"] is not None and agora - _cache["quando"] < 30:
+        return _cache["lista"]
+    r = h.painel.executor.executar("sistemas-detectar", {})
+    v = dict(l.strip().split("=", 1) for l in (r.saida or "").splitlines() if "=" in l and l.strip()[:4] in ("ESUS", "SAIS"))
+    lista = []
+    for cod in ("esus", "sais"):
+        pre = cod.upper() + "_"
+        if v.get(pre + "ENCONTRADO") == "1":
+            d = {k[len(pre):].lower(): x for k, x in v.items() if k.startswith(pre)}
+            d.update(codigo=cod, nome=NOMES[cod])
+            lista.append(d)
+    _cache.update(quando=agora, lista=lista)
+    return lista
+
+
+def _falta(d):
+    itens = []
+    if d.get("ssl") == "1":
+        itens.append(f"Desligar o HTTPS próprio do {d['nome']}: a proxy passa a cuidar do HTTPS e do certificado.")
+    ocupa = {"80", "443"} & ({d.get("porta")} | set((d.get("escuta") or "").split(",")))
+    if ocupa or d.get("porta") != d.get("porta_proxy"):
+        itens.append(f"Tirar o {d['nome']} da porta {d.get('porta')} (as portas 80 e 443 passam a ser da proxy): "
+                     f"ele vai para a porta {d.get('porta_proxy')}, só por dentro.")
+    return itens
+
+
+def _a_mao(d):
+    p = d.get("pasta", "")
+    if d["codigo"] == "esus":
+        passos = [f"Pare o serviço <strong>{e(d.get('servico') or 'e-SUS-PEC')}</strong>."]
+        if d.get("ssl") == "1":
+            passos.append(f"Desligue o HTTPS próprio: mova para fora da pasta <code>{e(p)}/certmgr/config</code> os arquivos "
+                          "<code>ssl.properties</code> e <code>container.p12</code> (é o que o <code>certmgr --disable</code> faz).")
+        passos.append(f"Em <code>{e(p)}/config/application.properties</code>, deixe <code>server.port={e(d.get('porta_proxy'))}</code>.")
+    else:
+        passos = [f"No arquivo <code>{e(p)}/.env</code>, deixe: <code>SSL_DESATIVADO=true</code>, <code>HTTPS_ENABLED=false</code> e "
+                  f"<code>APP_PORT={e(d.get('porta_proxy'))}</code>."]
+    passos.append(f"Inicie o serviço de novo e confira se ele abre em <code>http://127.0.0.1:{e(d.get('porta_proxy'))}</code> "
+                  "neste servidor. Depois, clique em <strong>Conferir de novo</strong>.")
+    return "<ol>" + "".join(f"<li>{x}</li>" for x in passos) + "</ol>"
+
+
+def cartao_detectados(h, lista, protegidos=()):
+    if not lista:
+        return ""
+    cs = h.sessao["csrf"]
+    blocos = []
+    for d in lista:
+        hoje = (f"HTTPS próprio na porta {e(d.get('porta'))}" if d.get("ssl") == "1" else f"HTTP na porta {e(d.get('porta'))}")
+        linhas = [("Pasta", f'<span class="mono">{e(d.get("pasta"))}</span>'),
+                  ("Serviço", f'{e(d.get("servico") or "-")} ({"em execução" if d.get("executando") == "1" else "parado"})'),
+                  ("Como responde hoje", hoje + (f" · domínio {e(d.get('dominio'))}" if d.get("dominio") else "")),
+                  ("Backup da configuração", f'<span class="mono">{e(d.get("backup"))}</span>' if d.get("backup")
+                   else "ainda não foi feito (é feito na instalação e antes de qualquer ajuste)")]
+        corpo = "<dl class=\"info\">" + "".join(f"<dt>{t}</dt><dd>{x}</dd>" for t, x in linhas) + "</dl>"
+        cod = d["codigo"]
+        acoes = []
+        if cod in protegidos:
+            corpo += (f'<div class="msg msg-ok">{icone("ok")}<p><strong>Protegido pela proxy.</strong> Para mudar algo, '
+                      f'edite o host em <a href="/config/hosts">Hosts</a>.</p></div>')
+        elif d.get("pronto") == "1":
+            corpo += (f'<div class="msg msg-ok">{icone("ok")}<p><strong>Pronto para ficar atrás da proxy.</strong> '
+                      f'Endereço interno: <span class="mono">http://127.0.0.1:{e(d.get("porta_proxy"))}</span>.</p></div>')
+            acoes.append(f'<a class="botao azul" href="/implantar?sistema={cod}">Implantar o {e(d["nome"])}</a>')
+        else:
+            corpo += (f'<div class="msg msg-aviso">{icone("alerta")}<div><p><strong>Nada foi alterado.</strong> Para a proxy '
+                      f'proteger o {e(d["nome"])}, falta:</p><ul>' + "".join(f"<li>{e(x)}</li>" for x in _falta(d)) + "</ul></div></div>"
+                      f'<details class="recolhido"><summary>Prefiro fazer à mão</summary>{_a_mao(d)}</details>')
+            acoes.append(form("/implantar/ajustar", cs, oculto("sistema", cod), "Ajustar para mim", "",
+                              f"O {d['nome']} será ajustado e reiniciado (pode levar alguns minutos). Antes, a configuração "
+                              "dele é guardada; se ele não voltar a responder, tudo volta sozinho. Continuar?", "azul"))
+            acoes.append('<a class="botao azul-leve" href="/implantar?conferir=1">Conferir de novo</a>')
+        if d.get("ajustado") == "1" and cod not in protegidos:
+            acoes.append(form("/implantar/reverter", cs, oculto("sistema", cod), "Desfazer o ajuste", "",
+                              f"Voltar o {d['nome']} à configuração original (de antes da proxy)? Se a proxy já atende "
+                              "ele nas portas 80/443, remova-o em Hosts antes.", "perigo-leve"))
+        corpo += '<div class="acoes-linha esquerda">' + "".join(acoes) + "</div>"
+        blocos.append(cartao(f"{d['nome']} encontrado neste servidor", corpo))
+    return "".join(blocos)
+
+
+def _conflito_local(h, x):
+    """O host aponta para um e-SUS/SAIS deste servidor que ainda ocupa a 80/443 ou usa HTTPS próprio?"""
+    _, end, porta = C.destino(x["UPSTREAM"])
+    if end not in ("127.0.0.1", "localhost", "::1", "[::1]"):
+        return None
+    for d in detectados(h, novo=True):
+        alvo = (x["prefixo"] == "ESUS" and d["codigo"] == "esus") or (x["prefixo"] == "SAIS" and d["codigo"] == "sais")
+        if alvo and d.get("pronto") != "1":
+            return d
+    return None
+
+
+def _form(h, cfg, erro="", valores=None, avisos=None, sistema=""):
     primeiro = not ativos(cfg)
     esus_livre = not _esus_ativo(cfg)
+    det = detectados(h, novo=bool(h.path.endswith("conferir=1")))
     v = valores or {"tipo": "esus" if esus_livre else "outro", "protocolo": "http", "endereco": "127.0.0.1",
                     "porta_interna": ESUS["porta_interna"] if esus_livre else "", "ssl": "letsencrypt",
                     "ips": cfg.get("IPS_LIBERADOS", ""), "email": cfg.get("LETSENCRYPT_EMAIL", ""),
                     "municipio": _municipio(cfg), "setor": cfg.get("ORG_SETOR", "") or "Secretaria Municipal de Saúde"}
+    if not valores:   # já vem preenchido com o que foi encontrado neste servidor
+        alvo = next((d for d in det if d["codigo"] == (sistema or ("esus" if esus_livre else ""))), None)
+        if alvo and alvo["codigo"] == "esus" and esus_livre:
+            v.update(tipo="esus", porta_interna=alvo.get("porta_proxy") or "8080", dominio=alvo.get("dominio", ""))
+        elif alvo and alvo["codigo"] == "sais":
+            v.update(tipo="outro", prefixo="SAIS", nome="SAIS Relatórios", porta_interna=alvo.get("porta_proxy") or "3000",
+                     dominio=alvo.get("dominio", ""))
     tipos = ([("esus", "e-SUS PEC")] if esus_livre else []) + [("outro", "Outro sistema (SAIS, regulação, site...)")]
     n = iter(range(1, 10))
     passos = (
@@ -62,8 +177,7 @@ def _form(h, cfg, erro="", valores=None, avisos=None):
                       extra='required maxlength=253 placeholder="ex.: esus.seumunicipio.ba.gov.br"',
                       ajuda="O endereço que os profissionais digitam, sem https://. Precisa apontar para este servidor.")
                 + "</div>",
-                "Depois de aplicar, a proxy passa a atender esse domínio nas portas 80 e 443. Se o e-SUS estiver nessas "
-                "portas neste servidor, o instalador o muda para a 8080, com backup.")
+                "Depois de aplicar, a proxy passa a atender esse domínio nas portas 80 e 443 (o sistema fica atrás dela).")
         + secao(f"{next(n)}. Onde o sistema roda", '<div class="linha-form">'
                 + escolha("protocolo", "Protocolo", [("http", "http"), ("https", "https")], v.get("protocolo", "http"))
                 + cmp("endereco", "Endereço (IP ou nome)", v.get("endereco", ""), extra='required maxlength=253 placeholder="127.0.0.1"',
@@ -100,10 +214,22 @@ def _form(h, cfg, erro="", valores=None, avisos=None):
                  + "".join(f"<li>{e(a)}</li>" for a in avisos)
                  + '</ul><p>Se estiver tudo certo (por exemplo, o domínio ainda vai ser apontado), clique de novo em '
                    '<strong>Revisar e aplicar</strong>.</p></div></div>') + oculto("mesmo_assim", "1")
+    topo = ""
+    if primeiro:
+        achou = ", ".join(d["nome"] for d in det)
+        topo = cartao("Nenhum sistema configurado ainda",
+                      "<p>A proxy está instalada, mas ainda não protege nenhum sistema: o que roda neste servidor segue "
+                      "exatamente como estava.</p>"
+                      + (f"<p>Encontrado neste servidor: <strong>{e(achou)}</strong>. Veja abaixo o que foi encontrado, o "
+                         "backup da configuração e o que falta para cada um ficar atrás da proxy.</p>" if det
+                         else "<p>Nenhum e-SUS ou SAIS foi encontrado neste servidor. Se o sistema roda em outra máquina, "
+                              "informe o endereço dela no formulário.</p>"), classe="destaque")
     intro = ('<p>Informe o sistema que a proxy vai proteger. Nada muda no servidor agora: na próxima tela você '
              'revisa tudo e aplica.</p>')
-    corpo = cartao("", intro + form("/implantar", h.sessao["csrf"], aviso + passos + '<div class="linha-form"></div>',
-                                    "Revisar e aplicar", botao_classe="azul"))
+    protegidos = {c for c, pre in (("esus", "ESUS"), ("sais", "SAIS")) if any(x["prefixo"] == pre and x["ATIVO"] == "1" for x in C.hosts(cfg))}
+    corpo = topo + cartao_detectados(h, det, protegidos) + cartao(
+        "Dados do sistema", intro + form("/implantar", h.sessao["csrf"], aviso + passos + '<div class="linha-form"></div>',
+                                         "Revisar e aplicar", botao_classe="azul"))
     titulo = "Implantar o primeiro sistema" if primeiro else "Implantar um sistema"
     _pagina(h, titulo, corpo, "/config/hosts", erro=erro, cod=400 if erro else 200,
             subtitulo="Domínio, endereço interno, rede interna e certificado")
@@ -113,7 +239,44 @@ def implantar_get(h):
     cfg = _base(h)
     if cfg is None:
         return _sem_config(h)
-    _form(h, cfg)
+    sistema = urllib.parse.parse_qs(urllib.parse.urlsplit(h.path).query).get("sistema", [""])[0]
+    _form(h, cfg, sistema=sistema if sistema in NOMES else "")
+
+
+def _ajuste(h, acao):
+    cod = h.f.get("sistema", "")
+    if cod not in NOMES:
+        return h.ir("/implantar")
+    u = _u(h)
+    try:
+        r = h.painel.executor.executar(f"sistemas-{acao}", {"sistema": cod}, quem=u["login"] if u["login_tipo"] == "nome" else "admin",
+                                       ip_admin=h.ip)
+    except executor.ErroAcao as x:
+        h.avisar(erro=str(x))
+        return h.ir("/implantar")
+    _cache["lista"] = None
+    h.audit(f"sistema-{acao}", "ok" if r.ok else "erro", cod, {"saida": r.mensagem()[:300]})
+    if r.ok:
+        h.avisar(aviso=(f"{NOMES[cod]} ajustado: agora responde só por dentro, pronto para ficar atrás da proxy. "
+                        "Backup da configuração anterior guardado." if acao == "ajustar"
+                        else f"{NOMES[cod]} voltou à configuração original (de antes da proxy)."))
+    else:
+        h.avisar(erro=(f"O ajuste do {NOMES[cod]} não deu certo e tudo voltou ao que era. "
+                       if acao == "ajustar" else f"Não foi possível voltar o {NOMES[cod]}. ") + _ultima(r.mensagem()))
+    h.ir("/implantar?conferir=1")
+
+
+def _ultima(msg):
+    linhas = [l.strip() for l in (msg or "").splitlines() if l.strip()]
+    return ("Detalhe: " + linhas[-1][:200]) if linhas else ""
+
+
+def ajustar_post(h):
+    _ajuste(h, "ajustar")
+
+
+def reverter_post(h):
+    _ajuste(h, "reverter")
 
 
 def _conferir(dominio, upstream):
@@ -169,6 +332,10 @@ def implantar_post(h):
         novo = C.gerais_do_formulario(gerais, novo, chaves)
     except C.ErroConfig as err:
         return _form(h, cfg, str(err), dict(f))
+    conflito = _conflito_local(h, x)
+    if conflito:   # aplicar agora derrubaria a proxy: o sistema ainda ocupa a 80/443 (ou usa HTTPS próprio)
+        return _form(h, cfg, f"O {conflito['nome']} deste servidor ainda não está pronto para ficar atrás da proxy: "
+                             "use \"Ajustar para mim\" ou o passo a passo no quadro dele, acima, e depois implante.", dict(f))
     if f.get("mesmo_assim") != "1":
         avisos = _conferir(x["DOMINIO"], x["UPSTREAM"])
         if avisos:
@@ -182,4 +349,6 @@ def implantar_post(h):
 ROTAS = {
     ("GET", "/implantar"): (implantar_get, "ok"),
     ("POST", "/implantar"): (implantar_post, "ok"),
+    ("POST", "/implantar/ajustar"): (ajustar_post, "ok"),
+    ("POST", "/implantar/reverter"): (reverter_post, "ok"),
 }

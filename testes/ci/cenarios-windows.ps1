@@ -627,6 +627,10 @@ Confere 'reinstalar depois de desinstalar: versao anterior vem do historico' "re
 Secao '12. Instalacao nova sem perguntas: so o painel; o primeiro sistema vem depois'
 $p = Start-Process "$N\nginx-acesso-restrito-desinstalar.exe" -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES') -PassThru; [void]$p.WaitForExit(300000); Start-Sleep 10
 Remove-Item "$env:ProgramData\nginx-acesso-restrito-ip\painel" -Recurse -Force -ErrorAction SilentlyContinue   # maquina limpa: sem administrador
+# um SAIS neste servidor (so o .env, com HTTPS proprio na 443): o instalador detecta, guarda o backup e NAO mexe
+New-Item -ItemType Directory -Force 'C:\sais' | Out-Null; Set-Content 'C:\sais\sais.exe' 'x'
+[IO.File]::WriteAllText('C:\sais\.env', "APP_PORT=443`r`nHTTPS_ENABLED=true`r`nSSL_DOMAIN=sais.teste.local`r`nDB_PASS=segredo-de-teste`r`n")
+$saisAntes = (Get-FileHash 'C:\sais\.env').Hash
 $p = Start-Process $Instalador -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -PassThru; [void]$p.WaitForExit(900000)
 Confere 'nova: instalador sem parametros, sem erro' '0' $p.ExitCode
 if ($p.ExitCode -ne 0) { Write-Anotacao 'error' 'instalacao nova' ((@(Get-Content "$N\logs\instalacao.log" -Tail 25 -ErrorAction SilentlyContinue)) -join "`n") }
@@ -637,6 +641,11 @@ $portasNgx = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue 
 Confere 'nova: o nginx nao ocupa a 80 nem a 443' 'False' ([bool](@($portasNgx | Where-Object { $_ -in 80, 443 }).Count))
 Confere 'nova: painel na porta da rede interna (8090)' 'True' ($portasNgx -contains 8090)
 Confere 'nova: o e-SUS segue como estava (8080 direto)' '200' (& curl.exe -s -m 10 -o NUL -w '%{http_code}' http://127.0.0.1:8080/ 2>$null)
+Confere 'nova: .env do SAIS intocado' $saisAntes (Get-FileHash 'C:\sais\.env').Hash
+Confere 'nova: backup da configuracao do SAIS (original)' 'True' (Test-Path "$env:ProgramData\nginx-acesso-restrito-ip\sais\original\sais.env")
+$det = Invoke-Ferramenta @('sistemas', 'detectar')
+Confere 'sistemas detectar: SAIS encontrado, precisa de ajuste' 'True' (($det -match 'SAIS_ENCONTRADO=1') -and ($det -match 'SAIS_PRONTO=0') -and ($det -match 'SAIS_DOMINIO=sais.teste.local'))
+Remove-Item 'C:\sais', "$env:ProgramData\nginx-acesso-restrito-ip\sais" -Recurse -Force -ErrorAction SilentlyContinue
 [void](Invoke-Ferramenta @('painel', 'setup'))
 Confere 'nova: o painel leva a configuracao inicial' '303 http://127.0.0.1:8090/setup' (& curl.exe -s -m 15 -o NUL -w '%{http_code} %{redirect_url}' 'http://127.0.0.1:8090/login' 2>$null)
 Confere 'nova: localhost em IPv6 (::1) tambem abre o painel' '303' (& curl.exe -s -g -m 15 -o NUL -w '%{http_code}' 'http://[::1]:8090/login' 2>$null)

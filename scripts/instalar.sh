@@ -108,7 +108,7 @@ fi
 ar_caminhos_validos || exit 1
 ar_estado_original   # 1ª vez: fotografia do servidor antes da proxy (nunca apagada)
 BK="$(ar_backup antes-da-instalacao)"
-install -m 755 acesso-restrito-backup.sh reverter.sh esus-preparar.sh "$AR_BACKUPS/"
+install -m 755 acesso-restrito-backup.sh reverter.sh esus-preparar.sh sais-preparar.sh "$AR_BACKUPS/"
 ESUS_MEXIDO=""   # backup do e-SUS feito NESTA instalação (para reverter se algo falhar)
 echo "Backup em $BK"
 falhou() {
@@ -476,7 +476,8 @@ Defaults!$F env_keep += "AR_QUEM AR_IP_ADMIN"
 sentinela-painel ALL=(root) NOPASSWD: $F liberar *, $F bloquear *, $F remover *, $F desbloquear *, \\
     $F falso-positivo remover *, $F agente novo *, $F agente revogar *, $F agente desvincular *, \\
     $F diagnostico, $F saude, $F config mostrar, $F config situacao, $F config aplicar *, \\
-    $F config confirmar *, $F config reverter *
+    $F config confirmar *, $F config reverter *, $F sistemas detectar, \\
+    $F sistemas ajustar esus, $F sistemas ajustar sais, $F sistemas reverter esus, $F sistemas reverter sais
 EOF
       if visudo -cf "$sudo_tmp" >/dev/null; then install -m 440 -o root -g root "$sudo_tmp" "$PSUDO"
       else echo "AVISO: a regra do sudo do painel foi recusada pelo visudo; as ações pelo painel não vão funcionar."; fi

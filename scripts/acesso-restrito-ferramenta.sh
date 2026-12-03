@@ -23,6 +23,9 @@
 #   acesso-restrito agente desvincular <UNIDADE>     a UBS trocou de computador (vincula o próximo)
 #   acesso-restrito config mostrar|situacao|aplicar <arq>|confirmar <id>|reverter <id>   (usado pelo painel)
 #   acesso-restrito saude                            verificação rápida (painel: "operando normalmente?")
+#   acesso-restrito sistemas detectar [--backup]     e-SUS e SAIS deste servidor: onde estão, como rodam e o
+#                                                    que falta para ficar atrás da proxy (só lê; --backup guarda)
+#   acesso-restrito sistemas ajustar|reverter esus|sais   a pedido (painel): ajusta com backup / volta ao original
 #   acesso-restrito painel setup                     chave de instalação: cria o administrador pelo navegador (/setup)
 #   acesso-restrito painel criar-admin|redefinir-senha|redefinir-2fa|desbloquear|mostrar|conferir-auditoria
 #                                                    administrador do painel (PAINEL=1), na conta do painel
@@ -843,6 +846,22 @@ case "${1:-}" in
     shift; cd /
     exec runuser -u sentinela-painel -- env PAINEL_DADOS=/var/lib/sentinela-painel SUDO_USER="${SUDO_USER:-root}" python3 "$PNL/sentinela-painel.py" "$@" ;;
   agentes)   cmd_agente listar "" ;;
+  sistemas)  # e-SUS e SAIS deste servidor: detectar só lê; ajustar e reverter só a pedido (com backup)
+    case "${2:-detectar}" in
+      detectar) case "${3:-}" in ""|--backup) ;; *) echo "Uso: acesso-restrito sistemas detectar [--backup]"; exit 1 ;; esac
+                for s in esus sais; do
+                  if [ -x "$AR_BACKUPS/$s-preparar.sh" ]; then "$AR_BACKUPS/$s-preparar.sh" detectar ${3:+"$3"} 2>/dev/null || true
+                  else echo "$(echo "$s" | tr a-z A-Z)_ENCONTRADO=0"; fi
+                done ;;
+      ajustar|reverter)
+                case "${3:-}" in esus|sais) ;; *) echo "Uso: acesso-restrito sistemas ajustar|reverter esus|sais"; exit 1 ;; esac
+                [ -x "$AR_BACKUPS/$3-preparar.sh" ] || { echo "ERRO: $AR_BACKUPS/$3-preparar.sh não encontrado (reinstale)." >&2; exit 1; }
+                mkdir -p "$SL" 2>/dev/null
+                a=aplicar; [ "$2" = reverter ] && a="reverter original"
+                # shellcheck disable=SC2086
+                com_trava_config "$AR_BACKUPS/$3-preparar.sh" $a ;;
+      *) echo "Uso: acesso-restrito sistemas detectar [--backup] | ajustar esus|sais | reverter esus|sais"; exit 1 ;;
+    esac ;;
   config)    mkdir -p "$SL" 2>/dev/null
              # só leitura não espera a trava: durante uma aplicação (minutos) o painel continua lendo
              case "${2:-situacao}" in mostrar|situacao) cmd_config "${2:-situacao}" "" ;; *) com_trava_config cmd_config "${2:-situacao}" "${3:-}" ;; esac ;;

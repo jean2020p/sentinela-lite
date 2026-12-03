@@ -70,6 +70,7 @@ else
   grava_env ESUS_DOMINIO ""
   grava_env SAIS_ATIVO 0
   grava_env PAINEL 1
+  grava_env ESUS_PREPARAR 0   # o e-SUS só é ajustado a pedido, pelo painel ("Ajustar para mim")
   chmod 600 .env
   echo "Instalação nova: os sistemas (e-SUS e outros) são cadastrados depois, pelo painel administrativo."
   if [ -n "$locais" ]; then echo "Rede local deste servidor (abre o painel): $locais"
@@ -82,6 +83,24 @@ echo; echo "== Gerando a configuração..."
 ./gerar.sh .env
 echo; echo "== Instalando (com backup de tudo; se algo falhar, volta ao estado anterior)..."
 ./saida/linux/instalar.sh
+# ---- e-SUS e SAIS deste servidor: só detecta e guarda o backup da configuração (NADA é alterado) ----
+# O ajuste (sair da 80/443, desligar o HTTPS próprio) é decisão de quem configura, pelo painel.
+det="$(/usr/local/sbin/acesso-restrito sistemas detectar --backup 2>/dev/null)" || true
+dv() { sed -n "s/^$1=//p" <<<"$det" | head -1; }
+for s in ESUS SAIS; do
+  [ "$(dv "${s}_ENCONTRADO")" = 1 ] || continue
+  nome="e-SUS PEC"; [ "$s" = SAIS ] && nome="SAIS"
+  echo
+  echo "$nome encontrado em $(dv "${s}_PASTA") (porta $(dv "${s}_PORTA")$([ "$(dv "${s}_SSL")" = 1 ] && echo ', com HTTPS próprio'))."
+  echo "  Nada foi alterado. Backup da configuração: $(dv "${s}_BACKUP")"
+  if [ "$(dv "${s}_PRONTO")" = 1 ]; then
+    echo "  Já pode ficar atrás da proxy: endereço interno http://127.0.0.1:$(dv "${s}_PORTA_PROXY")."
+  else
+    echo "  Para ficar atrás da proxy, ele precisa sair das portas 80/443 e desligar o HTTPS próprio."
+    echo "  O painel mostra o passo a passo, ou faz o ajuste por você (com backup e volta automática)."
+  fi
+done
+
 # ---- Painel: o administrador é criado pelo navegador, na tela de setup, com uma chave de uso único ----
 # A chave aparece só no terminal (nunca num arquivo de log) e vale 24 h. No endereço, ela vem depois do
 # "#": o navegador não manda essa parte ao servidor, então ela também não fica no log do nginx.

@@ -115,7 +115,7 @@ class Servidor:
         quando, v = self._expira_cache
         if time.time() - quando < 60:
             return v
-        base = os.path.dirname(os.path.dirname(self.conf))   # Windows: <pasta>\confcesso-restrito
+        base = os.path.dirname(os.path.dirname(self.conf))   # Windows: <pasta>/conf/acesso-restrito
         v = self._expira_padrao
         for arq in (os.path.join(self.conf, "instalacao.env"),                  # Linux (gravado pelo instalador)
                     os.path.join(base, "proxy", "painel.env"), os.path.join(base, "proxy", ".env"),   # Windows

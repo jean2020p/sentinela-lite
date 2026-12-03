@@ -531,8 +531,7 @@ for ($i = 0; $i -lt 30; $i++) { try { if ((Invoke-WebRequest -UseBasicParsing 'h
 $sp = Get-Service 'nginx-acesso-restrito-painel' -ErrorAction SilentlyContinue
 Confere 'servico do painel em execucao' 'Running' "$($sp.Status)"
 if ("$($sp.Status)" -ne 'Running') { Write-Anotacao 'error' 'painel: logs\painel.log' ((Get-Content "$N\logs\painel.log" -Tail 20 -ErrorAction SilentlyContinue) -join "`n") }
-$env:PAINEL_DADOS = "$env:ProgramData
-ginx-acesso-restrito-ip\painel"
+$env:PAINEL_DADOS = Join-Path $env:ProgramData 'nginx-acesso-restrito-ip\painel'
 $o = 'cavalo-bateria-grampo-9' | & "$N\python\python.exe" "$N\proxy\painel\sentinela-painel.py" criar-admin --login admin --senha-stdin 2>&1 | Out-String; $rcPnl = $LASTEXITCODE
 Confere 'criar o administrador (Python embutido)' '0' "$rcPnl"
 if ($rcPnl -ne 0) { Write-Anotacao 'error' 'painel: criar-admin' $o }

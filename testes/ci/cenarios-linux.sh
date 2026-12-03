@@ -30,7 +30,7 @@ cod() { # origem caminho [extra curl...] -> código HTTP (corpo em $TRAB/corpo)
   curl -sk -m 15 -o "$TRAB/corpo" -w '%{http_code}' --interface "$o" --resolve "$DOM:443:127.0.0.1" "$@" "https://$DOM$p" 2>/dev/null || true
 }
 generica() { grep -q 'Solicitação não concluída' "$TRAB/corpo" && ! grep -qi nginx "$TRAB/corpo" && echo sim || echo nao; }
-hash_nginx() { find /etc/nginx -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16; }
+hash_nginx() { find /etc/nginx -type f ! -name 'paises*' -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16; }   # as faixas por país se atualizam sozinhas (em segundo plano)
 env_set() { # chave valor  (no .env de teste)
   python3 - "$TRAB/.env" "$1" "$2" <<'PY'
 import sys

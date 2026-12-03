@@ -304,6 +304,69 @@ try {
         Write-Passo 'OUVINTE=0: servico do ouvinte removido.'
     }
 
+    # 8b) painel administrativo (PAINEL=1): servico NSSM so em 127.0.0.1, com o Python embutido.
+    #     So reinicia se algo do painel mudou: o "aplicar" feito PELO painel roda este script
+    #     dentro do proprio servico (reiniciar ali interromperia a aplicacao no meio).
+    $svcPnl = "$Servico-painel"
+    if ((Get-EnvVal 'PAINEL' '0') -eq '1') {
+        $py = Join-Path $Pasta 'python\python.exe'
+        if (-not (Test-Path $py)) {
+            $cmdPy = Get-Command python.exe -ErrorAction SilentlyContinue | Where-Object { $_.Source -notmatch 'WindowsApps' } | Select-Object -First 1
+            $py = $(if ($cmdPy) { $cmdPy.Source } else { '' })
+        }
+        $pnlPy = Join-Path $proxy 'painel\sentinela-painel.py'
+        if (-not $py -or -not (Test-Path $pnlPy)) { Write-Passo 'AVISO: painel NAO instalado (falta o Python embutido ou o codigo do painel; reinstale). O resto segue normal.' }
+        else {
+            $dadosPnl = Join-Path $env:ProgramData 'nginx-acesso-restrito-ip\painel'
+            New-Item -ItemType Directory -Force $dadosPnl | Out-Null
+            & icacls $dadosPnl /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' | Out-Null
+            $segPnl = ([IO.File]::ReadAllText((Join-Path $env:ProgramData 'nginx-acesso-restrito-ip\painel-segredo'))).Trim()
+            $portaPnl = Get-EnvVal 'PAINEL_PORTA' '18091'
+            $amb = @("PAINEL_PORTA=$portaPnl", "PAINEL_DADOS=$dadosPnl", "PAINEL_CONF_DIR=$Pasta\conf\acesso-restrito",
+                     "PAINEL_FERRAMENTA=$Pasta\acesso-restrito.ps1", "PAINEL_LOG_ACESSO=$Pasta\logs\acesso-restrito-access.log",
+                     "PAINEL_DOMINIO=$((Get-EnvVal 'PAINEL_DOMINIO' '').ToLower())", "PAINEL_SEGREDO_PROXY=$segPnl",
+                     "PAINEL_2FA=$(Get-EnvVal 'PAINEL_2FA' '0')", "PAINEL_SESSAO_MIN=$(Get-EnvVal 'PAINEL_SESSAO_MIN' '15')",
+                     "PAINEL_IPINFO_TOKEN=$(Get-EnvVal 'PAINEL_IPINFO_TOKEN' '')", "AGENTE_EXPIRA=$(Get-EnvVal 'AGENTE_EXPIRA' '1800')")
+            $novoPnl = -not (Get-Service $svcPnl -ErrorAction SilentlyContinue)
+            if ($novoPnl) {
+                Write-Passo "Criando o servico $svcPnl (painel administrativo)..."
+                & $nssm install $svcPnl $py | Out-Null
+                & $nssm set $svcPnl DisplayName 'Sentinela Lite - painel administrativo' | Out-Null
+                & $nssm set $svcPnl Description 'Painel administrativo da proxy (so em 127.0.0.1; de fora, pelo nginx com HTTPS).' | Out-Null
+                & $nssm set $svcPnl Start SERVICE_AUTO_START | Out-Null
+                & $nssm set $svcPnl AppExit Default Restart | Out-Null
+                & $nssm set $svcPnl AppStdout (Join-Path $Pasta 'logs\painel.log') | Out-Null
+                & $nssm set $svcPnl AppStderr (Join-Path $Pasta 'logs\painel.log') | Out-Null
+            }
+            $chavePnl = "HKLM:\SYSTEM\CurrentControlSet\Services\$svcPnl\Parameters"
+            $codigoPnl = (@(Get-ChildItem (Join-Path $proxy 'painel\sentinela') -Recurse -File | Sort-Object FullName | Get-FileHash | ForEach-Object Hash) -join '')
+            $assinaturaNova = "$py|`"$pnlPy`" servir|$($amb -join ';')|$codigoPnl"
+            $assinaturaArq = Join-Path $dadosPnl 'servico.assinatura'
+            $assinaturaVelha = $(if (Test-Path $assinaturaArq) { [IO.File]::ReadAllText($assinaturaArq) } else { '' })
+            & $nssm set $svcPnl Application $py | Out-Null
+            & $nssm set $svcPnl AppDirectory $dadosPnl | Out-Null
+            # direto no registro: pelo "nssm set" o PowerShell 5.1 tira as aspas internas
+            Set-ItemProperty $chavePnl -Name AppParameters -Value "`"$pnlPy`" servir"
+            Set-ItemProperty $chavePnl -Name AppEnvironmentExtra -Value $amb -Type MultiString
+            if ($novoPnl -or $assinaturaNova -ne $assinaturaVelha -or (Get-Service $svcPnl).Status -ne 'Running') {
+                Stop-Service $svcPnl -Force -ErrorAction SilentlyContinue; Start-Service $svcPnl -ErrorAction SilentlyContinue; Start-Sleep 3
+                [IO.File]::WriteAllText($assinaturaArq, $assinaturaNova, $utf8)
+            }
+            if ((Get-Service $svcPnl).Status -ne 'Running') { Write-Passo "AVISO: o servico $svcPnl nao ficou em execucao (veja $Pasta\logs\painel.log). O resto segue normal." }
+            else {
+                $domPnl = Get-EnvVal 'PAINEL_DOMINIO' ''
+                Write-Passo "Painel administrativo em execucao (127.0.0.1:$portaPnl)$(if ($domPnl) { ": https://$domPnl/" })."
+                $env:PAINEL_DADOS = $dadosPnl
+                & $py $pnlPy mostrar *> $null
+                if ($LASTEXITCODE -ne 0) { Write-Passo 'Crie o administrador do painel: menu Iniciar > Sentinela Lite > Painel: criar administrador.' }
+                Remove-Item Env:\PAINEL_DADOS -ErrorAction SilentlyContinue
+            }
+        }
+    } elseif (Get-Service $svcPnl -ErrorAction SilentlyContinue) {
+        Stop-Service $svcPnl -Force -ErrorAction SilentlyContinue; & $nssm remove $svcPnl confirm | Out-Null
+        Write-Passo 'PAINEL=0: servico do painel removido (a configuracao feita por ele continua valendo).'
+    }
+
     # 9) firewall restrito as redes confiaveis (FIREWALL_RESTRITO=1; com 0 remove a restricao)
     #    Sem -Automatico: com as travas (exige IPS_GESTAO e recusa se a sessao remota
     #    atual ficaria de fora). Com FIREWALL_RESTRITO=0, remove a restricao.
@@ -318,7 +381,7 @@ try {
     #     agora, sozinho (win-acme embutido). Falhou? A proxy segue no ar com o provisorio e
     #     o instalador explica o que conferir (logs\certificado-pendente.txt).
     $provisorio = $false
-    foreach ($f in Get-ChildItem (Join-Path $Pasta 'conf\acesso-restrito\sistemas\*.conf') -ErrorAction SilentlyContinue) {
+    foreach ($f in @(Get-ChildItem (Join-Path $Pasta 'conf\acesso-restrito\sistemas\*.conf') -ErrorAction SilentlyContinue) + @(Get-ChildItem (Join-Path $Pasta 'conf\acesso-restrito\painel\*.conf') -ErrorAction SilentlyContinue)) {
         $txt = [IO.File]::ReadAllText($f.FullName, $utf8)
         if ($txt -match '(?m)^\s*ssl_certificate\s+([^;]+);') {
             $cp = $Matches[1].Trim(); if (-not [IO.Path]::IsPathRooted($cp)) { $cp = [IO.Path]::GetFullPath((Join-Path (Join-Path $Pasta 'conf') $cp)) }

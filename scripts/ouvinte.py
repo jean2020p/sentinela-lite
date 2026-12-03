@@ -36,6 +36,20 @@ CONF_DIR = os.environ.get("CONF_DIR", "/etc/nginx/acesso-restrito")
 L = os.path.join(CONF_DIR, "listas")
 PORTA = int(os.environ.get("OUVINTE_PORTA", "18090"))
 EXPIRA = int(os.environ.get("AGENTE_EXPIRA", "1800"))
+try:   # o painel administrativo (conta sentinela-painel) lê o estado dos agentes; os tokens, nunca
+    import grp
+    GID_PAINEL = grp.getgrnam("sentinela-painel").gr_gid
+except (ImportError, KeyError):
+    GID_PAINEL = -1
+
+
+def _grupo_painel(alvo):
+    """Arquivo (caminho ou descritor) legível pelo grupo do painel, se o painel estiver instalado."""
+    if GID_PAINEL >= 0:
+        try:
+            (os.fchown if isinstance(alvo, int) else os.chown)(alvo, -1, GID_PAINEL)
+        except OSError:
+            pass
 AGENTES, DIN = os.path.join(L, "agentes.conf"), os.path.join(L, "zonas-dinamicas.conf")
 ESTADO, LOG, TRAVA = os.path.join(L, "agentes-estado.json"), os.path.join(L, "agentes.log"), os.path.join(L, ".trava")
 VINCULOS = os.path.join(L, "agentes-maquinas.json")   # unidade -> máquina vinculada
@@ -163,6 +177,7 @@ def _gravar_evento(reg):
         if os.path.exists(EVENTOS) and os.path.getsize(EVENTOS) > EVENTOS_MAX:
             os.replace(EVENTOS, EVENTOS + ".1")
         fd = os.open(EVENTOS, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o640)
+        _grupo_painel(fd)
         with os.fdopen(fd, "a", encoding="ascii") as f:
             f.write(linha)
     except OSError:
@@ -233,7 +248,7 @@ def ler_estado():
 def gravar(arq, texto):
     tmp = arq + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f: f.write(texto)
-    os.chmod(tmp, 0o640); os.replace(tmp, arq)
+    os.chmod(tmp, 0o640); _grupo_painel(tmp); os.replace(tmp, arq)
 
 
 def montar_din(est):

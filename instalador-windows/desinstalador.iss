@@ -136,9 +136,13 @@ begin
     RunHidden(Pasta + '\nssm.exe', 'remove {#Servico} confirm');
     RunHidden(Pasta + '\nssm.exe', 'stop {#Servico}-ouvinte');
     RunHidden(Pasta + '\nssm.exe', 'remove {#Servico}-ouvinte confirm');
+    RunHidden(Pasta + '\nssm.exe', 'stop {#Servico}-painel');
+    RunHidden(Pasta + '\nssm.exe', 'remove {#Servico}-painel confirm');
   end;
   RunHidden(ExpandConstant('{sys}\sc.exe'), 'stop {#Servico}');
   RunHidden(ExpandConstant('{sys}\sc.exe'), 'delete {#Servico}');
+  RunHidden(ExpandConstant('{sys}\sc.exe'), 'stop {#Servico}-painel');
+  RunHidden(ExpandConstant('{sys}\sc.exe'), 'delete {#Servico}-painel');
   RunHidden(ExpandConstant('{sys}\sc.exe'), 'stop {#Servico}-ouvinte');
   RunHidden(ExpandConstant('{sys}\sc.exe'), 'delete {#Servico}-ouvinte');
 

@@ -24,6 +24,11 @@ $nssmExeSha = 'f689ee9af94b00e9e3f0bb072b34caaf207f32dcb4f5782fc9ca351df9a06c97'
 $wacsVersao = '2.4.1.2444'
 $wacsUrl = 'https://github.com/win-acme/win-acme/releases/download/v2.4.1/win-acme.v2.4.1.2444.x64.pluggable.zip'
 $wacsZipSha = '2faa095ea5264191a219b6935d56e59e2ef6153ab651d919e009ecfe72371630'
+# Python oficial "embeddable" (PSF License): roda o painel administrativo, sem instalar Python
+# no servidor. SHA-256 publicado pelo python.org (api/v2/downloads/release_file), fixado aqui.
+$pyVersao = '3.14.10'
+$pyUrl = "https://www.python.org/ftp/python/$pyVersao/python-$pyVersao-embed-amd64.zip"
+$pyZipSha = '90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159'
 # Chaves PGP de quem assina o nginx (nginx.org/en/pgp_keys.html), FIXADAS pela impressao
 # digital (chave principal e subchaves). Uma chave que nao esteja aqui NAO e empacotada,
 # e a assinatura do nginx precisa vir de uma destas. Se o nginx.org trocar de chave, a
@@ -108,6 +113,13 @@ Get-Arquivo $wacsUrl $wz
 if ((Get-Sha $wz) -ne $wacsZipSha) { Remove-Item $wz -Force; throw 'SHA-256 do win-acme nao confere' }
 Write-Host 'SHA-256: OK'
 
+# ---- Python embutido (painel administrativo) com hash fixado -------------------------
+Write-Etapa "Python $pyVersao (embeddable)"
+$pz = Join-Path $cache "python-$pyVersao-embed-amd64.zip"
+Get-Arquivo $pyUrl $pz
+if ((Get-Sha $pz) -ne $pyZipSha) { Remove-Item $pz -Force; throw "SHA-256 do python-$pyVersao-embed-amd64.zip nao confere" }
+Write-Host 'SHA-256: OK'
+
 # ---- staging --------------------------------------------------------------------
 Write-Etapa 'montando o pacote'
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
@@ -118,13 +130,15 @@ Move-Item (Join-Path $tmp "nginx-$NginxVersao") (Join-Path $stage 'nginx')
 Expand-Archive $nz -DestinationPath $tmp
 Copy-Item (Join-Path $tmp 'nssm-2.24\win64\nssm.exe') (Join-Path $stage 'nssm.exe')
 Expand-Archive $wz -DestinationPath (Join-Path $stage 'nginx\win-acme')   # vai para {app}\win-acme
+Expand-Archive $pz -DestinationPath (Join-Path $stage 'python')            # vai para {app}\python
 Copy-Item $chavesDir (Join-Path $stage 'nginx') -Recurse   # vai para {app}\chaves-nginx (atualizacao automatica)
 Remove-Item $tmp -Recurse -Force
 if ((Get-Sha (Join-Path $stage 'nssm.exe')) -ne $nssmExeSha) { throw 'SHA-256 do nssm.exe nao confere' }
 $proxy = Join-Path $stage 'proxy'; New-Item -ItemType Directory $proxy | Out-Null
-foreach ($i in 'gerar.ps1', 'gerar.sh', 'templates', 'scripts', 'testes', 'versoes-seguras.conf', '.env.example', 'README.md', 'docs', 'LICENSE', 'VERSION') {
+foreach ($i in 'gerar.ps1', 'gerar.sh', 'templates', 'scripts', 'testes', 'painel', 'versoes-seguras.conf', '.env.example', 'README.md', 'docs', 'LICENSE', 'VERSION') {
     Copy-Item (Join-Path $raiz $i) $proxy -Recurse
 }
+Get-ChildItem (Join-Path $proxy 'painel') -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force
 # a lista local de versoes seguras precisa aceitar o nginx empacotado
 $vs = Get-Content (Join-Path $raiz 'versoes-seguras.conf') | Where-Object { $_ -match '^NGINX_MINIMO_STABLE=' }
 $min = ($vs -split '=')[1].Trim()
@@ -150,5 +164,5 @@ $sha = Get-Sha $exe
 Write-Host "Agente da UBS: $agente"
 Write-Etapa 'pronto'
 Write-Host "$exe"
-Write-Host "nginx $NginxVersao | NSSM 2.24 | versao do projeto $versao"
+Write-Host "nginx $NginxVersao | NSSM 2.24 | Python $pyVersao | versao do projeto $versao"
 Write-Host "SHA-256: $sha"

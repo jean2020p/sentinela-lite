@@ -517,6 +517,35 @@ Set-EnvVal 'GEOBLOQUEIO' '0'; $r = Invoke-Reaplicar; Confere 'desligar o bloquei
 Confere 'desligado: outro pais acessa' '200' (Get-Cod '127.0.0.25' '/')
 Remove-Item Env:\GEO_FONTE
 
+Secao '9f. Painel administrativo (PAINEL=1): servico, Python embutido e nginx na frente'
+$PD = 'painel.teste.local'
+function Get-CodPainel([string]$origem, [string]$caminho) {
+    $c = & curl.exe -sk -m 15 -o $Corpo -w '%{http_code}' --interface $origem --resolve "${PD}:443:127.0.0.1" "https://$PD$caminho" 2>$null
+    if (-not $c) { '000' } else { $c }
+}
+Confere 'Python embutido instalado' 'True' (Test-Path "$N\python\python.exe")
+Set-EnvVal 'PAINEL' '1'; Set-EnvVal 'PAINEL_DOMINIO' $PD; Set-EnvVal 'PAINEL_EXTERNO' '0'
+$r = Invoke-Reaplicar; Confere 'reaplicar com o painel' 'True' ($r -in 0, 2)
+if ($r -notin 0, 2) { Write-Anotacao 'error' 'painel: configurar.log' ((Get-Content (Join-Path $Trab 'configurar.log') -Tail 25 -ErrorAction SilentlyContinue) -join "`n") }
+for ($i = 0; $i -lt 30; $i++) { try { if ((Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:18091/login' -TimeoutSec 3).StatusCode -eq 200) { break } } catch { }; Start-Sleep 1 }
+$sp = Get-Service 'nginx-acesso-restrito-painel' -ErrorAction SilentlyContinue
+Confere 'servico do painel em execucao' 'Running' "$($sp.Status)"
+if ("$($sp.Status)" -ne 'Running') { Write-Anotacao 'error' 'painel: logs\painel.log' ((Get-Content "$N\logs\painel.log" -Tail 20 -ErrorAction SilentlyContinue) -join "`n") }
+$env:PAINEL_DADOS = "$env:ProgramData
+ginx-acesso-restrito-ip\painel"
+'cavalo-bateria-grampo-9' | & "$N\python\python.exe" "$N\proxy\painel\sentinela-painel.py" criar-admin --login admin --senha-stdin | Out-Null
+Confere 'criar o administrador (Python embutido)' '0' "$LASTEXITCODE"
+Remove-Item Env:\PAINEL_DADOS
+Confere 'painel pelo dominio, da rede interna' '200' (Get-CodPainel '127.0.0.1' '/login')
+Confere 'de fora com PAINEL_EXTERNO=0: pagina generica' '404 sim' "$(Get-CodPainel $Fora '/login') $(Test-Generica)"
+$c = & curl.exe -s -m 5 -o NUL -w '%{http_code}' -H 'X-Real-IP: 8.8.8.8' -H 'X-AR-Interna: 1' 'http://127.0.0.1:18091/login' 2>$null
+Confere 'cabecalho de proxy forjado direto no painel: recusado' '403' "$c"
+Confere 'saude confere o painel' 'True' ((Invoke-Ferramenta @('saude')) -match '\[OK\] painel administrativo em execucao')
+Confere 'acesso-restrito painel mostrar' 'True' ((Invoke-Ferramenta @('painel', 'mostrar')) -match 'Login:\s+admin')
+Set-EnvVal 'PAINEL' '0'; $r = Invoke-Reaplicar; Confere 'desligar o painel (PAINEL=0)' 'True' ($r -in 0, 2)
+Confere 'servico do painel removido' 'False' ([bool](Get-Service 'nginx-acesso-restrito-painel' -ErrorAction SilentlyContinue))
+Set-EnvVal 'PAINEL_DOMINIO' ''
+
 Secao '10. Assinatura do nginx sem gpg'
 if ($CacheNginx -and (Test-Path "$CacheNginx.asc")) {
     . "$N\assinatura-pgp.ps1"

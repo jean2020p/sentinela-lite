@@ -22,6 +22,8 @@
 #   acesso-restrito agente desvincular <UNIDADE>     a UBS trocou de computador (vincula o próximo)
 #   acesso-restrito config mostrar|situacao|aplicar <arq>|confirmar <id>|reverter <id>   (usado pelo painel)
 #   acesso-restrito saude                            verificação rápida (painel: "operando normalmente?")
+#   acesso-restrito painel criar-admin|redefinir-senha|redefinir-2fa|desbloquear|mostrar|conferir-auditoria
+#                                                    administrador do painel (PAINEL=1), na conta do painel
 #   --cliente <C>  (com CLIENTES no .env): liberar, bloquear, desbloquear, remover e agente
 #                  agem no cliente C: zona C__<ZONA>, lista de bloqueio do cliente, unidade C__<UNIDADE>
 #
@@ -74,6 +76,8 @@ contem() {
     [ "$1" != "$rede" ] && n="${1#*/}"
     local m=$(( n == 0 ? 0 : (0xFFFFFFFF << (32 - n)) & 0xFFFFFFFF ))
     [ $(( $(num4 "$rede") & m )) -eq $(( $(num4 "$ip") & m )) ]
+  elif eh_v4 "$ip" || eh_v4 "$rede"; then
+    return 1   # IPv4 e IPv6 nunca se contêm
   else
     if command -v python3 >/dev/null 2>&1; then
       python3 -c 'import ipaddress, sys
@@ -655,7 +659,8 @@ cmd_diagnostico() {
     if printf '%s' "$ultimo" | grep -q 'nginx com vulnerabilidade'; then r ERRO "nginx com vulnerabilidade conhecida (diagnóstico diário): atualize o nginx"
     else r OK "nginx sem vulnerabilidades conhecidas (diagnóstico diário)"; fi
   else r AVISO "o diagnóstico diário ainda não rodou (roda sozinho todo dia)"; fi
-  for f in "$CONF_DIR"/sistemas/*.conf; do
+  for f in "$CONF_DIR"/sistemas/*.conf "$CONF_DIR"/painel/*.conf; do
+    [ -f "$f" ] || continue
     d="$(grep -m1 -oE 'server_name [^_][^;]*' "$f" | awk '{print $2}')"
     c="$(sed -n 's/^[[:space:]]*ssl_certificate[[:space:]]\{1,\}\([^;]*\);.*/\1/p' "$f" | head -1)"
     if [ -n "$c" ] && [ -r "$c" ]; then
@@ -686,6 +691,11 @@ cmd_diagnostico() {
     systemctl is-active --quiet acesso-restrito-ouvinte && [ "$c" = 404 ] && r OK "ouvinte dos agentes em execução (127.0.0.1:${OUVINTE_PORTA:-18090})" || r ERRO "ouvinte dos agentes PARADO ou sem resposta (systemctl status acesso-restrito-ouvinte)"
     [ "$(stat -c %a "$AGT" 2>/dev/null)" = 600 ] && r OK "tokens dos agentes protegidos (600)" || r AVISO "permissão do arquivo de tokens não é 600: chmod 600 $AGT"
   fi
+  if [ "${PAINEL:-0}" = 1 ]; then
+    c="$(curl -s -m "$tmo" -o /dev/null -w '%{http_code}' "http://127.0.0.1:${PAINEL_PORTA:-18091}/login" 2>/dev/null)"
+    if systemctl is-active --quiet sentinela-painel && [ "$c" = 200 ]; then r OK "painel administrativo em execução (127.0.0.1:${PAINEL_PORTA:-18091})"
+    else r ERRO "painel administrativo PARADO ou sem resposta (systemctl status sentinela-painel)"; fi
+  fi
   if [ "${FIREWALL_RESTRITO:-0}" = 1 ]; then
     nft list table inet ar_redes >/dev/null 2>&1 && r OK "firewall restrito às redes confiáveis ativo" || r ERRO "firewall restrito NÃO está ativo (FIREWALL_RESTRITO=1): $CONF_DIR/redes-confiaveis.sh aplicar"
     [ -n "${IPS_GESTAO:-}" ] || r AVISO "IPS_GESTAO vazio: defina o IP fixo da equipe de TI"
@@ -714,6 +724,14 @@ cmd_diagnostico() {
     [ "$erros" -gt 0 ] && logger -p user.err -t nginx-acesso-restrito "$resumo Veja: sudo acesso-restrito diagnostico"
   fi
   [ "$erros" = 0 ]
+}
+
+# lista das unidades SEM os tokens: o painel lê esta (agentes.conf é só do root)
+publicar_unidades() {
+  [ -f "$AGT" ] || return 0
+  sed -E 's/[0-9a-f]{64}/-/g' "$AGT" > "$L/agentes-unidades.conf.tmp" && mv -f "$L/agentes-unidades.conf.tmp" "$L/agentes-unidades.conf"
+  if getent group sentinela-painel >/dev/null 2>&1; then chgrp sentinela-painel "$L/agentes-unidades.conf"; chmod 640 "$L/agentes-unidades.conf"; fi
+  return 0
 }
 
 menu() {
@@ -792,9 +810,16 @@ case "${1:-}" in
   listar)    cmd_listar ;;
   diagnostico) com_trava cmd_expirar >/dev/null 2>&1; cmd_diagnostico "${2:-}" ;;
   saude)     cmd_diagnostico --rapido || true ;;
-  agente)    cmd_agente "${2:-listar}" "${3:-}" ;;
+  agente)    r=0; cmd_agente "${2:-listar}" "${3:-}" || r=$?; publicar_unidades; exit "$r" ;;
+  painel)    # administrador do painel: roda na conta do painel (o banco é dela), nunca como root
+    PNL=/usr/local/lib/sentinela-lite/painel
+    case "${2:-}" in criar-admin|redefinir-senha|redefinir-2fa|desbloquear|mostrar|conferir-auditoria) ;;
+      *) echo "Uso: acesso-restrito painel criar-admin|redefinir-senha|redefinir-2fa|desbloquear|mostrar|conferir-auditoria"; exit 1 ;; esac
+    { [ -f "$PNL/sentinela-painel.py" ] && id sentinela-painel >/dev/null 2>&1; } || { echo "ERRO: o painel não está instalado (PAINEL=1 no .env e reinstale)." >&2; exit 1; }
+    shift; cd /
+    exec runuser -u sentinela-painel -- env PAINEL_DADOS=/var/lib/sentinela-painel SUDO_USER="${SUDO_USER:-root}" python3 "$PNL/sentinela-painel.py" "$@" ;;
   agentes)   cmd_agente listar "" ;;
   config)    mkdir -p "$SL" 2>/dev/null; com_trava_config cmd_config "${2:-situacao}" "${3:-}" ;;
-  -h|--help|ajuda) sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//' ;;
+  -h|--help|ajuda) awk 'NR>1 && /^#/ {print; next} NR>1 {exit}' "$0" | sed 's/^# \{0,1\}//' ;;
   *) echo "Ação desconhecida: $1 (use: consultar | liberar | bloquear | desbloquear | bloqueios | remover | listar)"; exit 1 ;;
 esac

@@ -261,6 +261,7 @@ confere "robô (200 pedidos): no máximo 2 linhas de DESCONHECIDO" sim "$([ "$(t
 BL=$L/bloqueados.conf
 for _ in $(seq 20); do grep -q '^127\.0\.0\.5 .*automático' $BL 2>/dev/null && break; sleep 1; done
 confere "robô bloqueado automaticamente" sim "$(grep -q '^127\.0\.0\.5 .*automático: robô na rota dos agentes.*exp=' $BL && echo sim || echo nao)"
+for _ in $(seq 20); do grep -q '"cat":"BLOQUEADO_AUTO","ip":"127.0.0.5"' $E 2>/dev/null && break; sleep 1; done   # o ouvinte registra depois da ferramenta
 confere "evento BLOQUEADO_AUTO registrado" sim "$(grep -q '"cat":"BLOQUEADO_AUTO","ip":"127.0.0.5"' $E && echo sim || echo nao)"
 sleep 2; c="$(curl -sk -m 5 -o /dev/null -w '%{http_code}' --interface 127.0.0.5 --resolve "$DOM:443:127.0.0.1" "https://$DOM/__ar/ip")"
 confere "robô bloqueado não chega mais à rota dos agentes" 404 "$c"
@@ -572,6 +573,45 @@ confere "registro de acesso marca o país (pais=0)" sim "$(grep -q '^127\.0\.0\.
 env_set GEOBLOQUEIO 0; instala; confere "desligar o bloqueio por país" 0 $?
 c="$(cod 127.0.0.25 /)"; confere "desligado: outro país acessa" 200 "$c"
 unset GEO_FONTE
+
+secao "9f. Painel administrativo (PAINEL=1): conta própria, sudo restrito e nginx na frente"
+PD=painel.teste.local; J="$TRAB/painel.cookies"; rm -f "$J"
+pcod() { curl -sk -m 15 -o "$TRAB/corpo" -w '%{http_code}' --interface "$1" --resolve "$PD:443:127.0.0.1" "https://$PD$2" 2>/dev/null || true; }
+pc() { curl -sk -m 30 -c "$J" -b "$J" --resolve "$PD:443:127.0.0.1" "$@" 2>/dev/null || true; }
+env_set PAINEL 1; env_set PAINEL_DOMINIO "$PD"; env_set PAINEL_EXTERNO 0; instala; r=$?
+confere "instalar com o painel" 0 "$r"; [ "$r" = 0 ] || anota error "painel: instalar.log" "$(tail -25 "$TRAB/instalar.log")"
+for _ in $(seq 30); do curl -s -o /dev/null "http://127.0.0.1:18091/login" && break; sleep 1; done
+pid="$(systemctl show -p MainPID --value sentinela-painel 2>/dev/null)"
+confere "serviço do painel no ar, na conta própria" "active sentinela-painel" "$(systemctl is-active sentinela-painel 2>/dev/null) $(stat -c %U "/proc/${pid:-0}" 2>/dev/null)"
+[ "$(systemctl is-active sentinela-painel 2>/dev/null)" = active ] || anota error "painel: journal" "$(journalctl -u sentinela-painel --no-pager 2>&1 | tail -15)"
+confere "painel escuta só em 127.0.0.1" sim "$(ss -ltn | grep -q '127.0.0.1:18091 ' && ! ss -ltn | grep -qE '(0\.0\.0\.0|\*|\[::\]):18091 ' && echo sim || echo nao)"
+printf '%s\n' 'cavalo-bateria-grampo-9' | acesso-restrito painel criar-admin --login admin --senha-stdin >/dev/null 2>&1
+confere "criar o administrador (acesso-restrito painel criar-admin)" 0 $?
+confere "banco do painel é da conta do painel" sentinela-painel "$(stat -c %U /var/lib/sentinela-painel/painel.db 2>/dev/null)"
+c="$(pcod 127.0.0.1 /login)"; confere "painel pelo domínio, da rede interna" 200 "$c"
+c="$(pcod "$FORA" /login)"; confere "de fora com PAINEL_EXTERNO=0: página genérica" "404 sim" "$c $(generica)"
+c="$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H 'X-Real-IP: 8.8.8.8' -H 'X-AR-Interna: 1' http://127.0.0.1:18091/login 2>/dev/null || true)"
+confere "cabeçalho de proxy forjado direto no painel: recusado" 403 "$c"
+pre="$(pc "https://$PD/login" | grep -oE 'name="pre" value="[0-9a-f]+"' | sed 's/.*value="//; s/"$//')"
+c="$(pc -o /dev/null -w '%{http_code} %{redirect_url}' -H "Origin: https://$PD" --data-urlencode "pre=$pre" \
+     --data-urlencode login=admin --data-urlencode senha=cavalo-bateria-grampo-9 "https://$PD/login")"
+confere "entrar pelo nginx (segredo, Host e Origin conferidos)" "303 https://$PD/" "$c"
+cs="$(pc "https://$PD/excecoes" | grep -oE 'name="csrf" value="[0-9a-f]+"' | head -1 | sed 's/.*value="//; s/"$//')"
+pc -o /dev/null -H "Origin: https://$PD" --data-urlencode "csrf=$cs" --data-urlencode ip=127.0.0.30 \
+   --data-urlencode zona=UBS_PAINEL --data-urlencode comentario=teste "https://$PD/excecoes/liberar" >/dev/null
+confere "ação pelo painel chega à ferramenta (sudo restrito)" sim "$(grep -qE '^127\.0\.0\.30 +UBS_PAINEL;' "$LC/zonas.conf" && echo sim || echo nao)"
+confere "registro diz quem foi (painel/admin)" sim "$(grep 'UBS_PAINEL' "$LC/alteracoes.log" | grep -q 'painel/admin' && echo sim || echo nao)"
+acesso-restrito remover 127.0.0.30 >/dev/null 2>&1
+s="$(pc "https://$PD/saude")"; confere "tela de saúde pelo painel" sim "$(grep -q 'Saúde do sistema' <<<"$s" && echo sim || echo nao)"
+confere "conta do painel: só as ações da lista (saude sim, listar não)" "0 1" \
+  "$(sudo -u sentinela-painel sudo -n /usr/local/sbin/acesso-restrito saude >/dev/null 2>&1; echo $?) $(sudo -u sentinela-painel sudo -n /usr/local/sbin/acesso-restrito listar >/dev/null 2>&1; echo $?)"
+confere "conta do painel não lê os tokens dos agentes" 1 "$(sudo -u sentinela-painel cat "$LC/agentes.conf" >/dev/null 2>&1; echo $?)"
+confere "saúde confere o painel" sim "$(acesso-restrito saude | grep -q '^\[OK\] painel administrativo em execução' && echo sim || echo nao)"
+env_set PAINEL 0; instala; confere "desligar o painel (PAINEL=0)" 0 $?
+confere "serviço e sudo do painel removidos" "inactive nao" "$(systemctl is-active sentinela-painel 2>/dev/null) $([ -f /etc/sudoers.d/sentinela-painel ] && echo sim || echo nao)"
+confere "domínio do painel sai do nginx" nao "$([ -f /etc/nginx/acesso-restrito/painel/painel.conf ] && echo sim || echo nao)"
+confere "dados do painel guardados para religar" sim "$([ -f /var/lib/sentinela-painel/painel.db ] && echo sim || echo nao)"
+env_set PAINEL_DOMINIO ""
 
 secao "10. Reversão (backup e rollback)"
 antes="$(hash_nginx)"

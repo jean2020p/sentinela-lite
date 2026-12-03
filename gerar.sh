@@ -90,6 +90,18 @@ if [ "$PROXY_RESTRITA" = 1 ]; then
   [ "$(val USAR_CLOUDFLARE 0)" != 1 ] || falha "FIREWALL_PROXY_RESTRITA=1 não funciona com USAR_CLOUDFLARE=1 (o firewall veria só os IPs da Cloudflare)."
   case "$PORTA_AGENTES" in 80|443|"$OUVINTE_PORTA"|"$INSPECAO_PORTA") falha "PORTA_AGENTES não pode ser $PORTA_AGENTES (use outra, ex.: 8443).";; esac
 fi
+# ---- painel administrativo (PAINEL=1): serviço em 127.0.0.1 e, com PAINEL_DOMINIO, pelo nginx
+RX_DOM_ESTRITO='^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$'
+PAINEL="$(val PAINEL 0)"; exige PAINEL "$PAINEL" '^[01]$'
+PAINEL_PORTA="$(val PAINEL_PORTA 18091)"; exige PAINEL_PORTA "$PAINEL_PORTA" '^[1-9][0-9]{3,4}$'
+[ "$PAINEL_PORTA" -le 65535 ] || falha "PAINEL_PORTA inválida: $PAINEL_PORTA (a maior porta é 65535)."
+[ "$PAINEL" = 0 ] || case "$PAINEL_PORTA" in "$OUVINTE_PORTA"|"$INSPECAO_PORTA") falha "PAINEL_PORTA não pode ser $PAINEL_PORTA (já é a porta do ouvinte ou da inspeção).";; esac
+PAINEL_DOMINIO="$(val PAINEL_DOMINIO | tr 'A-Z' 'a-z')"; [ -z "$PAINEL_DOMINIO" ] || exige PAINEL_DOMINIO "$PAINEL_DOMINIO" "$RX_DOM_ESTRITO"
+PAINEL_EXTERNO="$(val PAINEL_EXTERNO 0)"; exige PAINEL_EXTERNO "$PAINEL_EXTERNO" '^[01]$'
+PAINEL_SSL="$(val PAINEL_SSL letsencrypt)"; exige PAINEL_SSL "$PAINEL_SSL" '^(letsencrypt|arquivo)$'
+exige PAINEL_2FA "$(val PAINEL_2FA 0)" '^[01]$'
+exige PAINEL_SESSAO_MIN "$(val PAINEL_SESSAO_MIN 15)" '^[0-9]{1,3}$'
+[ -z "$(val PAINEL_IPINFO_TOKEN)" ] || exige PAINEL_IPINFO_TOKEN "$(val PAINEL_IPINFO_TOKEN)" '^[A-Za-z0-9]{6,64}$'
 ouv_zona="# ouvinte dos agentes das UBS desativado (OUVINTE=0)"; ouv_loc=""; ouv_exc=""
 if [ "$OUVINTE" = 1 ]; then
   ouv_zona="# --- Ouvinte dos agentes das UBS (OUVINTE=1) ---------------------"$'\n'"limit_req_zone \$binary_remote_addr zone=ar_sinal:1m rate=30r/m;"
@@ -210,7 +222,8 @@ gera_alvo() { # linux | windows
     grava "$base/conf.d/acesso-restrito.conf" "# GERADO - inclui a proxy de acesso restrito no contexto http
 include $conf_dir/comum.conf;
 include $conf_dir/apenas-dominio.conf;
-include $conf_dir/sistemas/*.conf;"
+include $conf_dir/sistemas/*.conf;
+include $conf_dir/painel/*.conf;"
   else
     base="$SAIDA/windows"; conf_dir="acesso-restrito"; acme_root="html/acme"; log_dir="logs"
     ssl_ref="../ssl"; ssl_out="$base/ssl"; local cfg_out="$base/conf/acesso-restrito"
@@ -265,7 +278,7 @@ geo \$ar_pais_ok { default 1; }")"
   grava "$cfg_out/ips-liberados.conf" "$geo"
   grava "$cfg_out/real-ip.conf" "$real_ip"
 
-  local le_lista="" guardas=0 ativos=0 portas="" portas_sis=""
+  local le_lista="" guardas=0 ativos=0 portas="" portas_sis="" doms_sis=""
   while read -r P; do
     exige SISTEMAS "$P" '^[A-Z][A-Z0-9_]*$'
     [ "$(val "${P}_ATIVO" 0)" = "1" ] || { [ "$alvo" = linux ] && echo "  - $P: inativo"; continue; }
@@ -273,7 +286,7 @@ geo \$ar_pais_ok { default 1; }")"
     local nome dom ups modo cert key
     nome="$(val "${P}_NOME" "$P")"; dom="$(val "${P}_DOMINIO")"; ups="$(val "${P}_UPSTREAM")"
     modo="$(val "${P}_SSL" letsencrypt)"; sem_quebra "${P}_NOME" "$nome"
-    exige "${P}_DOMINIO" "$dom" "$RX_DOM"; exige "${P}_UPSTREAM" "$ups" "$RX_UPS"; ups="${ups%/}"
+    exige "${P}_DOMINIO" "$dom" "$RX_DOM"; exige "${P}_UPSTREAM" "$ups" "$RX_UPS"; ups="${ups%/}"; doms_sis+=" $dom"
     # porta interna local (ex.: e-SUS :8080) -> bloqueada para acesso direto de fora
     local hp="${ups#*://}" h pt; h="${hp%:*}"; pt="${hp##*:}"
     if [ "$h" = "$hp" ]; then h="$hp"; case "$ups" in https:*) pt=443;; *) pt=80;; esac; fi
@@ -379,6 +392,47 @@ geo \$ar_pais_ok { default 1; }")"
     [ "$alvo" = linux ] && echo "  + $P: $nome  https://$dom$porta_url -> $ups  (ssl=$modo, rotas restritas: $(val "${P}_ROTAS_RESTRITAS" nenhuma), graphql-reset=$(val "${P}_PROTEGER_GRAPHQL_RESET" 0)${cli:+, cliente: $cli})"
   done < <(lista "$(val SISTEMAS ESUS,SAIS)")
   [ "$ativos" -gt 0 ] || falha "Nenhum sistema ativo (defina <SISTEMA>_ATIVO=1)."
+  # painel administrativo pelo domínio próprio (PAINEL=1 + PAINEL_DOMINIO)
+  rm -rf "$cfg_out/painel"
+  grava "$cfg_out/painel-proxy.conf" "$(troca "$(<"$T/painel-proxy.conf.template")" CONF_DIR "$conf_dir")"
+  if [ "$PAINEL" = 1 ] && [ -n "$PAINEL_DOMINIO" ]; then
+    local pcert pkey prest pc
+    case " $doms_sis " in *" $PAINEL_DOMINIO "*) falha "PAINEL_DOMINIO=$PAINEL_DOMINIO já é o domínio de um sistema; use um domínio só para o painel.";; esac
+    if [ "$PAINEL_SSL" = letsencrypt ]; then
+      [ -n "$LE_EMAIL" ] || falha "Defina LETSENCRYPT_EMAIL (PAINEL_SSL=letsencrypt)."
+      le_lista+="$PAINEL_DOMINIO"$'\n'
+      if [ "$alvo" = windows ]; then
+        pcert="$ssl_ref/$PAINEL_DOMINIO/$PAINEL_DOMINIO-chain.pem"; pkey="$ssl_ref/$PAINEL_DOMINIO/$PAINEL_DOMINIO-key.pem"
+        autoassinado "$PAINEL_DOMINIO" "$ssl_out/$PAINEL_DOMINIO/$PAINEL_DOMINIO-chain.pem" "$ssl_out/$PAINEL_DOMINIO/$PAINEL_DOMINIO-key.pem"
+      else
+        pcert="$ssl_ref/$PAINEL_DOMINIO/fullchain.pem"; pkey="$ssl_ref/$PAINEL_DOMINIO/privkey.pem"
+        autoassinado "$PAINEL_DOMINIO" "$ssl_out/$PAINEL_DOMINIO/fullchain.pem" "$ssl_out/$PAINEL_DOMINIO/privkey.pem"
+      fi
+    else
+      pcert="$(val PAINEL_SSL_CERT)"; pkey="$(val PAINEL_SSL_KEY)"
+      [ -n "$pcert" ] && [ -n "$pkey" ] || falha "Defina PAINEL_SSL_CERT e PAINEL_SSL_KEY (PAINEL_SSL=arquivo)."
+      exige PAINEL_SSL_CERT "$pcert" "$RX_ARQ"; exige PAINEL_SSL_KEY "$pkey" "$RX_ARQ"
+    fi
+    if [ "$PAINEL_EXTERNO" = 0 ]; then
+      prest="    # PAINEL_EXTERNO=0: só a rede interna (IPS_LIBERADOS) abre o painel"$'\n'"    if (\$rede_interna = 0) { set \$ar_negar_painel 1; }"
+    elif [ "$GEOBLOQUEIO" = 1 ]; then
+      prest="    # PAINEL_EXTERNO=1 com bloqueio por país: de fora, só dos países permitidos (e com 2FA)"$'\n'"    set \$ar_painel_ok \"\$rede_interna\$ar_pais_ok\";"$'\n'"    if (\$ar_painel_ok = \"00\") { set \$ar_negar_painel 1; }"
+    else
+      prest="    # PAINEL_EXTERNO=1: abre de fora também (o painel exige a verificação em duas etapas)"
+    fi
+    pc="$(<"$T/painel.conf.template")"; pc="$(troca "$pc" RESTRICAO "$prest")"
+    for k in DOMINIO PAINEL_PORTA ACESSO SSL_CERT SSL_KEY TLS_PROTOCOLOS TLS_SESSION_TICKETS HTTP2 LOG_DIR CONF_DIR ACME_ROOT; do
+      case $k in DOMINIO) v="$PAINEL_DOMINIO";; PAINEL_PORTA) v="$PAINEL_PORTA";; ACESSO) v="$([ "$PAINEL_EXTERNO" = 1 ] && echo externo || echo interno)";;
+                 SSL_CERT) v="$pcert";; SSL_KEY) v="$pkey";; TLS_PROTOCOLOS) v="$TLS_PROTOCOLOS";; TLS_SESSION_TICKETS) v="$TLS_SESSION_TICKETS";;
+                 HTTP2) v="$HTTP2";; LOG_DIR) v="$log_dir";; CONF_DIR) v="$conf_dir";; ACME_ROOT) v="$acme_root";; esac
+      pc="$(troca "$pc" "$k" "$v")"
+    done
+    grava "$cfg_out/painel/painel.conf" "$pc"
+    portas_sis+=" 443"
+    [ "$alvo" = linux ] && echo "  + PAINEL: https://$PAINEL_DOMINIO -> 127.0.0.1:$PAINEL_PORTA (acesso: $([ "$PAINEL_EXTERNO" = 1 ] && echo 'rede interna e de fora, com 2FA' || echo 'só rede interna'))"
+  elif [ "$PAINEL" = 1 ] && [ "$alvo" = linux ]; then
+    echo "  + PAINEL: só no próprio servidor (127.0.0.1:$PAINEL_PORTA; sem PAINEL_DOMINIO, abra por túnel SSH)"
+  fi
   # portas externas dos sistemas (443 e as altas): firewall e servidor padrão de cada uma
   portas_sis="$(printf '%s\n' $portas_sis | sort -un)"
   local pi; for pi in $portas_sis; do
@@ -422,6 +476,14 @@ PORTAS_PUBLICAS=\"\${PORTAS_PUBLICAS:-$(val PORTAS_PUBLICAS "80,$(printf '%s' "$
 PORTAS_SISTEMAS=$(printf '%s' "$portas_sis" | paste -sd, -)
 GEOBLOQUEIO=$GEOBLOQUEIO
 GEO_PAISES=$GEO_PAISES
+LOG_DIR=$log_dir
+PAINEL=$PAINEL
+PAINEL_PORTA=$PAINEL_PORTA
+PAINEL_DOMINIO=$PAINEL_DOMINIO
+PAINEL_EXTERNO=$PAINEL_EXTERNO
+PAINEL_2FA=$(val PAINEL_2FA 0)
+PAINEL_SESSAO_MIN=$(val PAINEL_SESSAO_MIN 15)
+PAINEL_IPINFO_TOKEN=$(val PAINEL_IPINFO_TOKEN)
 FIREWALL_PROXY_RESTRITA=\"\${FIREWALL_PROXY_RESTRITA:-$PROXY_RESTRITA}\"
 PORTA_AGENTES=\"\${PORTA_AGENTES:-$PORTA_AGENTES}\"
 INSPECAO_PORTA=$INSPECAO_PORTA"

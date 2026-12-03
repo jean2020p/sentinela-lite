@@ -20,4 +20,5 @@ http {
     include acesso-restrito/comum.conf;
     include acesso-restrito/apenas-dominio.conf;
     include acesso-restrito/sistemas/*.conf;
+    include acesso-restrito/painel/*.conf;
 }

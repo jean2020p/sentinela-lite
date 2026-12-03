@@ -28,7 +28,7 @@ try {
     # configuracao: nginx.conf, conf\acesso-restrito (sistemas\ e recriado), pasta acme
     Copy-Item (Join-Path $Origem 'conf\nginx.conf') (Join-Path $Pasta 'conf\nginx.conf') -Force
     $cfg = Join-Path $Pasta 'conf\acesso-restrito'
-    foreach ($d in 'sistemas', 'clientes') { if (Test-Path "$cfg\$d") { Remove-Item "$cfg\$d" -Recurse -Force } }
+    foreach ($d in 'sistemas', 'clientes', 'painel') { if (Test-Path "$cfg\$d") { Remove-Item "$cfg\$d" -Recurse -Force } }
     New-Item -ItemType Directory -Force $cfg | Out-Null
     Copy-Item (Join-Path $Origem 'conf\acesso-restrito\*') $cfg -Recurse -Force -Exclude 'listas'
     # zonas e bloqueios: as listas sao do administrador; so cria se nao existirem
@@ -52,6 +52,20 @@ try {
             if (Test-Path $fp) { & icacls $fp /inheritance:r /grant:r @soAdmArq | Out-Null }
         }
     } catch { }
+    # painel administrativo: o segredo que o nginx manda ao painel (X-AR-Proxy), igual entre
+    # reinstalacoes; o arquivo do nginx so pode ser lido pelo nginx (LocalService) e admins
+    New-Item -ItemType Directory -Force (Join-Path $cfg 'painel') | Out-Null
+    $pd = Join-Path $env:ProgramData 'nginx-acesso-restrito-ip'; New-Item -ItemType Directory -Force $pd | Out-Null
+    $pseg = Join-Path $pd 'painel-segredo'
+    $seg = $(if (Test-Path $pseg) { ([IO.File]::ReadAllText($pseg)).Trim() } else { '' })
+    if ($seg -notmatch '^[0-9a-f]{64}$') {
+        $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
+        $seg = -join ($b | ForEach-Object { $_.ToString('x2') }); [IO.File]::WriteAllText($pseg, $seg, (New-Object Text.UTF8Encoding($false)))
+        & icacls $pseg /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F' | Out-Null
+    }
+    $psc = Join-Path $cfg 'painel-segredo.conf'
+    [IO.File]::WriteAllText($psc, "# GERADO pelo instalador: prova ao painel que o pedido veio deste nginx (nao copie)`nproxy_set_header   X-AR-Proxy         `"$seg`";`n", (New-Object Text.UTF8Encoding($false)))
+    & icacls $psc /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F' '*S-1-5-19:R' | Out-Null
     New-Item -ItemType Directory -Force (Join-Path $Pasta 'html') | Out-Null
     Copy-Item (Join-Path $Origem 'html\acme') (Join-Path $Pasta 'html') -Recurse -Force
     # certificados: nao sobrescreve os existentes (ex.: Let's Encrypt ja emitido)

@@ -677,7 +677,7 @@ function Show-Diagnostico([switch]$SemSair, [switch]$Rapido) {
         if ($ultimo -match 'nginx com vulnerabilidade') { Add-Resultado 'ERRO' 'nginx com vulnerabilidade conhecida (diagnostico diario): .\atualizar-nginx.ps1' }
         else { Add-Resultado 'OK' 'nginx sem vulnerabilidades conhecidas (diagnostico diario)' }
     } else { Add-Resultado 'AVISO' 'o diagnostico diario ainda nao rodou (roda sozinho todo dia)' }
-    foreach ($f in Get-ChildItem (Join-Path $cfg 'sistemas\*.conf')) {
+    foreach ($f in @(Get-ChildItem (Join-Path $cfg 'sistemas\*.conf')) + @(Get-ChildItem (Join-Path $cfg 'painel\*.conf') -ErrorAction SilentlyContinue)) {
         $txt = [IO.File]::ReadAllText($f.FullName, $utf8)
         $dom = $(if ($txt -match 'server_name ([^_;][^;]*);') { $Matches[1] } else { $f.BaseName })
         if ($txt -match '(?m)^\s*ssl_certificate\s+([^;]+);') {
@@ -702,6 +702,13 @@ function Show-Diagnostico([switch]$SemSair, [switch]$Rapido) {
         $so = Get-Service 'nginx-acesso-restrito-ouvinte' -ErrorAction SilentlyContinue
         $vivo = $false; try { Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$p/__ar/sinal" -TimeoutSec $tmo | Out-Null } catch { if ($_.Exception.Response) { $vivo = $true } }
         if ($so -and $so.Status -eq 'Running' -and $vivo) { Add-Resultado 'OK' "ouvinte dos agentes em execucao (127.0.0.1:$p)" } else { Add-Resultado 'ERRO' 'ouvinte dos agentes PARADO ou sem resposta (servico nginx-acesso-restrito-ouvinte)' }
+    }
+    if ($env_['PAINEL'] -eq '1') {
+        $pp = $(if ($env_['PAINEL_PORTA']) { $env_['PAINEL_PORTA'] } else { '18091' })
+        $sp = Get-Service 'nginx-acesso-restrito-painel' -ErrorAction SilentlyContinue
+        $pOk = $false; try { $pOk = (Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$pp/login" -TimeoutSec $tmo).StatusCode -eq 200 } catch { }
+        if ($sp -and $sp.Status -eq 'Running' -and $pOk) { Add-Resultado 'OK' "painel administrativo em execucao (127.0.0.1:$pp)" }
+        else { Add-Resultado 'ERRO' 'painel administrativo PARADO ou sem resposta (servico nginx-acesso-restrito-painel; veja logs\painel.log)' }
     }
     if ($env_['FIREWALL_RESTRITO'] -eq '1') {
         if (Get-NetFirewallRule -DisplayName 'nginx-acesso-restrito-ip: redes nao confiaveis*' -ErrorAction SilentlyContinue) { Add-Resultado 'OK' 'firewall restrito as redes confiaveis ativo' } else { Add-Resultado 'ERRO' 'firewall restrito NAO esta ativo (.\redes-confiaveis.ps1 aplicar)' }
@@ -789,5 +796,18 @@ switch ($Acao) {
     'config'    { [Console]::OutputEncoding = $utf8; Invoke-ComTravaAgentes { Invoke-Config $(if ($Ip) { $Ip } else { 'situacao' }) $Arg3 } 'config'; exit $script:rc }
     'diagnostico' { try { Invoke-ComTravaListas { Invoke-Expirar } | Out-Null } catch { }; Show-Diagnostico }
     'saude'     { [Console]::OutputEncoding = $utf8; Show-Diagnostico -SemSair -Rapido; exit 0 }
+    'painel'    {   # administrador do painel (PAINEL=1): criar-admin, redefinir-senha, redefinir-2fa...
+        $py = Join-Path $Pasta 'python\python.exe'
+        if (-not (Test-Path $py)) { $cpy = Get-Command python.exe -ErrorAction SilentlyContinue | Where-Object { $_.Source -notmatch 'WindowsApps' } | Select-Object -First 1; $py = $(if ($cpy) { $cpy.Source } else { '' }) }
+        $pnl = Join-Path $Pasta 'proxy\painel\sentinela-painel.py'
+        if (-not $py -or -not (Test-Path $pnl)) { Write-Host 'ERRO: o painel nao esta instalado (PAINEL=1 no .env e reaplique a configuracao).'; exit 1 }
+        if ($Ip -notin @('criar-admin', 'redefinir-senha', 'redefinir-2fa', 'desbloquear', 'mostrar', 'conferir-auditoria')) {
+            Write-Host 'Uso: acesso-restrito.ps1 painel criar-admin|redefinir-senha|redefinir-2fa|desbloquear|mostrar|conferir-auditoria'; exit 1
+        }
+        $env:PAINEL_DADOS = Join-Path $env:ProgramData 'nginx-acesso-restrito-ip\painel'
+        $extra = @(@($Arg3) + $Resto | Where-Object { $_ -ne '' })
+        & $py $pnl $Ip @extra
+        exit $LASTEXITCODE
+    }
     default     { Write-Host "Acao desconhecida: $Acao (use: consultar | liberar | bloquear | desbloquear | bloqueios | remover | listar | agente | diagnostico)"; exit 1 }
 }

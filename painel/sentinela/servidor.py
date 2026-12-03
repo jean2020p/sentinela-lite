@@ -14,7 +14,7 @@ from collections import deque
 
 from . import listas
 
-RX_UN = re.compile(r"^\s*([A-Z][A-Z0-9_]{1,30})\s+[0-9a-f]{64}\b(?:.*#\s*criado em (.*?) por (.*))?")
+RX_UN = re.compile(r"^\s*([A-Z][A-Z0-9_]{1,30})\s+(?:[0-9a-f]{64}\b|-(?=\s|$))(?:.*#\s*criado em (.*?) por (.*))?")
 INTERVALO = 300            # o agente confirma a cada 5 min
 SUSPEITAS = ("DESCONHECIDO", "FALHA", "REPETIDO")
 PROBLEMAS = ("ALERTA", "FALHA", "IP_DIVERGENTE", "FORA_DA_JANELA")
@@ -204,7 +204,9 @@ class Servidor:
         agora = time.time() if agora is None else agora
         est, vin = _json(self._l("agentes-estado.json")), _json(self._l("agentes-maquinas.json"))
         uns, criado = [], {}
-        for linha in _texto(self._l("agentes.conf")).splitlines():
+        # agentes.conf tem os tokens (só root); a conta do painel lê a cópia sem eles
+        lista = _texto(self._l("agentes.conf")) or _texto(self._l("agentes-unidades.conf"))
+        for linha in lista.splitlines():
             m = RX_UN.match(linha)
             if m:
                 uns.append(m.group(1))

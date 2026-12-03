@@ -140,12 +140,23 @@ cp -r acesso-restrito/sistemas "$CONF_DIR/"
 # clientes (CLIENTES no .env): rede interna de cada um; recriada a cada instalação
 rm -rf "$CONF_DIR/clientes"; [ -d acesso-restrito/clientes ] && cp -r acesso-restrito/clientes "$CONF_DIR/"
 cp acesso-restrito/*.conf "$CONF_DIR/"
+# painel administrativo: o bloco do nginx (PAINEL=1 + PAINEL_DOMINIO) e o segredo que o nginx
+# manda ao painel (X-AR-Proxy: prova que o pedido passou por aqui). O segredo não muda entre
+# reinstalações; o painel o recebe pelo arquivo de ambiente do serviço.
+rm -rf "$CONF_DIR/painel"; mkdir -p "$CONF_DIR/painel"
+if [ -d acesso-restrito/painel ]; then cp acesso-restrito/painel/*.conf "$CONF_DIR/painel/"; fi
+mkdir -p /etc/sentinela-lite; chmod 750 /etc/sentinela-lite
+PSEG=/etc/sentinela-lite/painel-segredo
+if ! grep -qxE '[0-9a-f]{64}' "$PSEG" 2>/dev/null; then
+  ( umask 077; od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > "$PSEG" )
+fi
+( umask 077; printf '# GERADO pelo instalador: prova ao painel que o pedido veio deste nginx (não copie)\nproxy_set_header   X-AR-Proxy         "%s";\n' "$(cat "$PSEG")" > "$CONF_DIR/painel-segredo.conf" )
 # zonas e bloqueios: as listas são do administrador; só cria se não existirem
 mkdir -p "$CONF_DIR/listas"; cp -n acesso-restrito/listas/*.conf "$CONF_DIR/listas/"
 chmod 600 "$CONF_DIR/listas/agentes.conf"   # tokens dos agentes das UBS (segredo)
 install -m 755 acesso-restrito/ouvinte.py acesso-restrito/redes-confiaveis.sh acesso-restrito/geo-paises.py "$CONF_DIR/"
 # opções ligadas nesta instalação (o diagnóstico confere se cada uma está funcionando)
-{ for k in BLOQUEAR_ACESSO_DIRETO CONFINAR_NGINX ATUALIZACAO_AUTOMATICA OUVINTE OUVINTE_PORTA AGENTE_EXPIRA AUTOBLOQUEIO AUTOBLOQUEIO_LIMITE AUTOBLOQUEIO_HORAS FIREWALL_RESTRITO FIREWALL_PROXY_RESTRITA PORTA_AGENTES IPS_GESTAO INSPECAO_PORTA GEOBLOQUEIO GEO_PAISES; do
+{ for k in BLOQUEAR_ACESSO_DIRETO CONFINAR_NGINX ATUALIZACAO_AUTOMATICA OUVINTE OUVINTE_PORTA AGENTE_EXPIRA AUTOBLOQUEIO AUTOBLOQUEIO_LIMITE AUTOBLOQUEIO_HORAS FIREWALL_RESTRITO FIREWALL_PROXY_RESTRITA PORTA_AGENTES IPS_GESTAO INSPECAO_PORTA GEOBLOQUEIO GEO_PAISES PAINEL PAINEL_PORTA PAINEL_DOMINIO; do
     printf '%s=%q
 ' "$k" "${!k:-}"; done; } > "$CONF_DIR/instalacao.env"
 printf 'FIREWALL_RESTRITO=%q\nPORTAS_PUBLICAS=%q\nIPS_GESTAO=%q\nFIREWALL_PROXY_RESTRITA=%q\nPORTA_AGENTES=%q\nOUVINTE=%q\n' \
@@ -406,6 +417,107 @@ if [ -f "$RAIZ_PACOTE/gerar.sh" ] && [ -d "$RAIZ_PACOTE/templates" ]; then
     eo="${ENV_ORIGEM:-$RAIZ_PACOTE/.env}"
     if [ -f "$eo" ] && [ "$(readlink -f "$eo")" != "$SL/sentinela.env" ]; then install -m 600 "$eo" "$SL/sentinela.env"; fi
   } || echo "AVISO: não consegui guardar o gerador em $PAC (a configuração pelo painel não vai funcionar)."
+fi
+
+# ---- Painel administrativo (PAINEL=1) ------------------------------------------------
+# Conta própria sem privilégio (sentinela-painel), serviço só em 127.0.0.1 e, para as ações,
+# sudo restrito à lista fechada da ferramenta. PAINEL=0 desliga: a configuração feita pelo
+# painel (painel.env) continua valendo; os dados dele (administrador, auditoria) ficam guardados.
+PNL=/usr/local/lib/sentinela-lite/painel; PSVC=/etc/systemd/system/sentinela-painel.service
+PSUDO=/etc/sudoers.d/sentinela-painel; PENVS="$SL/painel-servico.env"; PDADOS=/var/lib/sentinela-painel
+if [ "${PAINEL:-0}" = 1 ]; then
+  command -v python3 >/dev/null || instala_pacotes python3 || true
+  command -v sudo >/dev/null || instala_pacotes sudo || true
+  if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' 2>/dev/null; then
+    echo "AVISO: o painel precisa do Python 3.8 ou mais novo (aqui: $(python3 -V 2>&1 || echo ausente)). Painel NÃO instalado; o resto segue normal."
+  elif ! command -v sudo >/dev/null || ! command -v visudo >/dev/null; then
+    echo "AVISO: o painel precisa do sudo (não consegui instalar). Painel NÃO instalado; o resto segue normal."
+  else
+    painel_mudou=0
+    # código: vem do pacote (no "aplicar" pelo painel o pacote é o guardado, sem o painel: fica o atual)
+    if [ -f "$RAIZ_PACOTE/painel/sentinela-painel.py" ] && [ "$RAIZ_PACOTE" != "$PAC" ]; then
+      rm -rf "$PNL.novo" && mkdir -p "$PNL.novo" &&
+      cp -r "$RAIZ_PACOTE/painel/sentinela" "$RAIZ_PACOTE/painel/sentinela-painel.py" "$PNL.novo/" &&
+      find "$PNL.novo" -name __pycache__ -prune -exec rm -rf {} + &&
+      chown -R root:root "$PNL.novo" && chmod -R u=rwX,go=rX "$PNL.novo"
+      if ! diff -rq "$PNL.novo" "$PNL" >/dev/null 2>&1; then rm -rf "$PNL" && mv "$PNL.novo" "$PNL"; painel_mudou=1; else rm -rf "$PNL.novo"; fi
+    fi
+    if [ ! -f "$PNL/sentinela-painel.py" ]; then
+      echo "AVISO: o código do painel não está no pacote ($RAIZ_PACOTE/painel). Painel NÃO instalado."
+    else
+      getent group sentinela-painel >/dev/null || groupadd --system sentinela-painel
+      id sentinela-painel >/dev/null 2>&1 || useradd --system --gid sentinela-painel --home-dir "$PDADOS" --no-create-home \
+        --shell /usr/sbin/nologin --comment "Sentinela Lite - painel administrativo" sentinela-painel
+      install -d -o sentinela-painel -g sentinela-painel -m 700 "$PDADOS"
+      # o painel lê (sem poder mudar) o estado dos agentes; os tokens (agentes.conf) nunca
+      for f in agentes-estado.json agentes-maquinas.json agentes-eventos.jsonl zonas-dinamicas.conf alteracoes.log; do
+        if [ -f "$CONF_DIR/listas/$f" ]; then chgrp sentinela-painel "$CONF_DIR/listas/$f"; chmod 640 "$CONF_DIR/listas/$f"; fi
+      done
+      sed -E 's/^([[:space:]]*[A-Z][A-Z0-9_]{1,30})[[:space:]]+[0-9a-f]{64}/\1 -/' "$CONF_DIR/listas/agentes.conf" > "$CONF_DIR/listas/agentes-unidades.conf" 2>/dev/null || true
+      if [ -f "$CONF_DIR/listas/agentes-unidades.conf" ]; then chgrp sentinela-painel "$CONF_DIR/listas/agentes-unidades.conf"; chmod 640 "$CONF_DIR/listas/agentes-unidades.conf"; fi
+      # ambiente do serviço (o segredo do nginx vai aqui: só root e a conta do painel leem)
+      penv_novo="$(printf '%s\n' "# GERADO pelo instalador (PAINEL_* do .env); não edite: reinstale" \
+        "PAINEL_PORTA=${PAINEL_PORTA:-18091}" "PAINEL_DADOS=$PDADOS" "PAINEL_CONF_DIR=$CONF_DIR" \
+        "PAINEL_DOMINIO=${PAINEL_DOMINIO:-}" "PAINEL_LOG_ACESSO=${LOG_DIR:-/var/log/nginx}/acesso-restrito-access.log" \
+        "PAINEL_SEGREDO_PROXY=$(cat "$PSEG")" "PAINEL_2FA=${PAINEL_2FA:-0}" "PAINEL_SESSAO_MIN=${PAINEL_SESSAO_MIN:-15}" \
+        "PAINEL_IPINFO_TOKEN=${PAINEL_IPINFO_TOKEN:-}" "AGENTE_EXPIRA=${AGENTE_EXPIRA:-1800}")"
+      [ "$(cat "$PENVS" 2>/dev/null || true)" = "$penv_novo" ] || { printf '%s\n' "$penv_novo" > "$PENVS"; painel_mudou=1; }
+      chown root:sentinela-painel "$PENVS"; chmod 640 "$PENVS"
+      # sudo: só as ações do painel (lista fechada), sem senha; AR_QUEM/AR_IP_ADMIN passam
+      # (quem fez, e a proteção contra bloquear o próprio IP). Nada mais passa do ambiente.
+      F=/usr/local/sbin/acesso-restrito
+      sudo_tmp="$(mktemp)"
+      cat > "$sudo_tmp" <<EOF
+# GERADO pelo instalador do Sentinela Lite: o painel administrativo (conta sentinela-painel)
+# roda como root SÓ estas ações da ferramenta. Não edite: reinstale.
+Defaults!$F env_keep += "AR_QUEM AR_IP_ADMIN"
+sentinela-painel ALL=(root) NOPASSWD: $F liberar *, $F bloquear *, $F remover *, $F desbloquear *, \\
+    $F falso-positivo remover *, $F agente novo *, $F agente revogar *, $F agente desvincular *, \\
+    $F diagnostico, $F saude, $F config mostrar, $F config situacao, $F config aplicar *, \\
+    $F config confirmar *, $F config reverter *
+EOF
+      if visudo -cf "$sudo_tmp" >/dev/null; then install -m 440 -o root -g root "$sudo_tmp" "$PSUDO"
+      else echo "AVISO: a regra do sudo do painel foi recusada pelo visudo; as ações pelo painel não vão funcionar."; fi
+      rm -f "$sudo_tmp"
+      grupos="$(getent group adm >/dev/null && echo adm)"   # o log de acesso do nginx (origem dos acessos)
+      unit_novo="[Unit]
+Description=Sentinela Lite - painel administrativo (127.0.0.1:${PAINEL_PORTA:-18091})
+After=network.target nginx.service
+[Service]
+User=sentinela-painel
+Group=sentinela-painel
+${grupos:+SupplementaryGroups=$grupos}
+EnvironmentFile=$PENVS
+ExecStart=/usr/bin/env python3 $PNL/sentinela-painel.py servir
+WorkingDirectory=$PDADOS
+UMask=0077
+Restart=always
+RestartSec=5
+# o sudo das ações roda neste mesmo ambiente: nada de NoNewPrivileges nem sistema só leitura
+# (as ações gravam em /etc). Isolamento que não atrapalha o root das ações:
+PrivateTmp=yes
+ProtectHome=read-only
+PrivateDevices=yes
+[Install]
+WantedBy=multi-user.target"
+      [ "$(cat "$PSVC" 2>/dev/null || true)" = "$unit_novo" ] || { printf '%s\n' "$unit_novo" > "$PSVC"; painel_mudou=1; }
+      # SELinux (AlmaLinux/RHEL): o nginx precisa conectar no painel em 127.0.0.1
+      if command -v getenforce >/dev/null && [ "$(getenforce 2>/dev/null)" = Enforcing ]; then setsebool -P httpd_can_network_connect 1 2>/dev/null || true; fi
+      systemctl daemon-reload; systemctl enable sentinela-painel.service >/dev/null 2>&1
+      # só reinicia se algo do painel mudou: o "aplicar" feito PELO painel roda este instalador
+      # dentro do próprio serviço (reiniciar ali interromperia a aplicação no meio)
+      if [ "$painel_mudou" = 1 ] || ! systemctl is-active --quiet sentinela-painel; then systemctl restart sentinela-painel.service; fi
+      echo "Painel administrativo ativo (127.0.0.1:${PAINEL_PORTA:-18091})$([ -n "${PAINEL_DOMINIO:-}" ] && echo ": https://$PAINEL_DOMINIO/")."
+      if ! runuser -u sentinela-painel -- env PAINEL_DADOS="$PDADOS" python3 "$PNL/sentinela-painel.py" mostrar >/dev/null 2>&1; then
+        echo "  Crie o administrador do painel: sudo acesso-restrito painel criar-admin"
+      fi
+      [ -n "${PAINEL_DOMINIO:-}" ] || echo "  Sem PAINEL_DOMINIO: abra por túnel SSH (ssh -L 18091:127.0.0.1:${PAINEL_PORTA:-18091} usuario@servidor) em http://127.0.0.1:18091"
+    fi
+  fi
+elif [ -f "$PSVC" ] || [ -f "$PSUDO" ]; then
+  systemctl disable --now sentinela-painel.service >/dev/null 2>&1 || true
+  rm -f "$PSVC" "$PSUDO"; systemctl daemon-reload
+  echo "Painel administrativo desligado (PAINEL=0): a configuração feita por ele continua valendo."
 fi
 
 # ---- Certificado Let's Encrypt: emite sozinho enquanto o atual for o PROVISÓRIO ----

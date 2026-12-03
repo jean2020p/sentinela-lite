@@ -90,6 +90,8 @@ Type: filesandordirs; Name: "{commonprograms}\nginx-acesso-restrito-ip"
 Source: "{#Stage}\nginx\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: "conf\nginx.conf"
 Source: "{#Stage}\nginx\conf\nginx.conf"; DestDir: "{app}\conf"; Flags: onlyifdoesntexist
 Source: "{#Stage}\nssm.exe"; DestDir: "{app}"; Flags: ignoreversion
+; Python oficial embutido: roda o painel administrativo (PAINEL=1), sem instalar Python no servidor
+Source: "{#Stage}\python\*"; DestDir: "{app}\python"; Flags: recursesubdirs createallsubdirs ignoreversion
 ; verificação prévia: extraída para a pasta temporária e rodada ANTES de qualquer mudança
 Source: "{#Stage}\proxy\scripts\verificar-requisitos.ps1"; Flags: dontcopy
 ; Projeto (gerador, templates, scripts). O .env do cliente nunca é sobrescrito.
@@ -107,6 +109,7 @@ Name: "{group}\Reaplicar configuração"; Filename: "{sys}\WindowsPowerShell\v1.
 Name: "{group}\Zonas e bloqueios de IP"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -NoExit -File ""{app}\acesso-restrito.ps1"""
 Name: "{group}\Backups e reversão"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -NoExit -File ""{app}\reverter.ps1"""
 Name: "{group}\Log da instalação"; Filename: "{win}\notepad.exe"; Parameters: """{app}\logs\instalacao.log"""
+Name: "{group}\Painel: criar administrador"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -NoExit -File ""{app}\acesso-restrito.ps1"" painel criar-admin"
 Name: "{group}\Verificar se está tudo certo"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -NoExit -File ""{app}\acesso-restrito.ps1"" diagnostico"
 Name: "{group}\Emitir certificado HTTPS"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\letsencrypt.ps1"""
 Name: "{group}\Licença (EUPL)"; Filename: "{win}\notepad.exe"; Parameters: """{app}\proxy\LICENSE"""

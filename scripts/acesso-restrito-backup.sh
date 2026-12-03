@@ -18,6 +18,7 @@ ar_caminhos() {
     /etc/systemd/system/acesso-restrito-verificar.service \
     /etc/systemd/system/acesso-restrito-verificar.timer     /etc/systemd/system/acesso-restrito-ouvinte.service     /etc/systemd/system/acesso-restrito-redes.service \
     "$AR_DROPIN" \
+    /etc/systemd/system/sentinela-painel.service /etc/sudoers.d/sentinela-painel \
     /etc/apt/apt.conf.d/52acesso-restrito-nginx \
     /usr/local/sbin/acesso-restrito
 }
@@ -132,6 +133,10 @@ ar_restaurar() {
   fi
   [ -f /etc/systemd/system/acesso-restrito-verificar.timer ] && systemctl enable --now acesso-restrito-verificar.timer >/dev/null 2>&1
   if [ -f /etc/systemd/system/acesso-restrito-ouvinte.service ]; then systemctl enable acesso-restrito-ouvinte.service >/dev/null 2>&1; systemctl restart acesso-restrito-ouvinte.service; fi
+  # painel: só liga se estiver parado (a reversão pode estar rodando DENTRO dele: reiniciar a interromperia)
+  if [ -f /etc/systemd/system/sentinela-painel.service ]; then
+    systemctl enable sentinela-painel.service >/dev/null 2>&1; systemctl is-active --quiet sentinela-painel || systemctl start sentinela-painel.service 2>/dev/null || true
+  else systemctl disable --now sentinela-painel.service >/dev/null 2>&1 || true; fi
   if [ -f /etc/systemd/system/acesso-restrito-redes.service ]; then systemctl enable acesso-restrito-redes.service >/dev/null 2>&1; systemctl restart acesso-restrito-redes.service
   else nft delete table inet ar_redes 2>/dev/null || true; fi
   # nginx: valida e aplica (reinicia se o confinamento mudou)

@@ -25,7 +25,7 @@ O Sentinela Lite **reduz riscos, mas não garante que todas as vulnerabilidades 
 - senhas fortes e acesso administrativo só para quem precisa;
 - backups do banco de dados do e-SUS, feitos e testados.
 
-**Fora do propósito desta versão** (podem ficar numa camada própria): bloqueio automático por reincidência, GeoIP, painel administrativo web e prova de trabalho (PoW).
+**Fora do propósito desta versão** (podem ficar numa camada própria): prova de trabalho (PoW). O bloqueio automático de robôs, o bloqueio por país e o [painel administrativo](10-painel.md) já fazem parte.
 
 ## Segurança do próprio nginx (CVEs)
 

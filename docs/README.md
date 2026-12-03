@@ -25,6 +25,7 @@ Para a equipe de TI e para quem quer entender por dentro. Cada página trata de 
 | 7 | **[Backup e reversão](tecnico/07-backup-e-reversao.md)** | O que entra no backup, as duas cópias e como voltar a qualquer estado |
 | 8 | **[Segurança e limites](tecnico/08-seguranca.md)** | O que a proteção garante e não garante, atualização do nginx e vulnerabilidades (CVEs) |
 | 9 | **[Testes](tecnico/09-testes.md)** | Como testar uma instalação e o que os testes automáticos conferem |
+| 10 | **[Painel administrativo](tecnico/10-painel.md)** | Ligar o painel, domínio próprio, administrador, como fica instalado (conta, sudo restrito, nginx na frente) e a faixa "operando normalmente" |
 
 A referência completa das variáveis, comentada, está no [`.env.example`](../.env.example).
 

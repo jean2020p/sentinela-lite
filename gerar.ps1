@@ -92,6 +92,18 @@ if ($proxyRestrita -eq '1') {
     if ((Get-Valor 'USAR_CLOUDFLARE' '0') -eq '1') { Stop-Erro 'FIREWALL_PROXY_RESTRITA=1 nao funciona com USAR_CLOUDFLARE=1 (o firewall veria so os IPs da Cloudflare).' }
     if ($portaAgentes -in @('80', '443', $ouvPorta, $porta)) { Stop-Erro "PORTA_AGENTES nao pode ser $portaAgentes (use outra, ex.: 8443)." }
 }
+# ---- painel administrativo (PAINEL=1): servico em 127.0.0.1 e, com PAINEL_DOMINIO, pelo nginx
+$RX_DOM_ESTRITO = '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\z'
+$painel = Get-Valor 'PAINEL' '0'; Assert-Formato 'PAINEL' $painel '^[01]$'
+$painelPorta = Get-Valor 'PAINEL_PORTA' '18091'; Assert-Formato 'PAINEL_PORTA' $painelPorta '^[1-9][0-9]{3,4}$'
+if ([int]$painelPorta -gt 65535) { Stop-Erro ("PAINEL_PORTA inv" + [char]0xE1 + "lida: $painelPorta (a maior porta " + [char]0xE9 + " 65535).") }
+if ($painel -eq '1' -and $painelPorta -in @($ouvPorta, $porta)) { Stop-Erro ("PAINEL_PORTA n" + [char]0xE3 + "o pode ser $painelPorta (j" + [char]0xE1 + " " + [char]0xE9 + " a porta do ouvinte ou da inspe" + [char]0xE7 + [char]0xE3 + "o).") }
+$painelDom = (Get-Valor 'PAINEL_DOMINIO').ToLower(); if ($painelDom) { Assert-Formato 'PAINEL_DOMINIO' $painelDom $RX_DOM_ESTRITO }
+$painelExterno = Get-Valor 'PAINEL_EXTERNO' '0'; Assert-Formato 'PAINEL_EXTERNO' $painelExterno '^[01]$'
+$painelSsl = Get-Valor 'PAINEL_SSL' 'letsencrypt'; Assert-Formato 'PAINEL_SSL' $painelSsl '^(letsencrypt|arquivo)$'
+Assert-Formato 'PAINEL_2FA' (Get-Valor 'PAINEL_2FA' '0') '^[01]$'
+Assert-Formato 'PAINEL_SESSAO_MIN' (Get-Valor 'PAINEL_SESSAO_MIN' '15') '^[0-9]{1,3}$'
+if (Get-Valor 'PAINEL_IPINFO_TOKEN') { Assert-Formato 'PAINEL_IPINFO_TOKEN' (Get-Valor 'PAINEL_IPINFO_TOKEN') '^[A-Za-z0-9]{6,64}$' }
 $ouvZona = '# ouvinte dos agentes das UBS desativado (OUVINTE=0)'; $ouvLoc = ''; $ouvExc = ''
 if ($ouvinte -eq '1') {
     $ouvZona = "# --- Ouvinte dos agentes das UBS (OUVINTE=1) ---------------------`nlimit_req_zone `$binary_remote_addr zone=ar_sinal:1m rate=30r/m;"
@@ -256,7 +268,7 @@ function New-Alvo([string]$alvo) {
         $acmeRoot = "$www/acme"; $logDir = Get-Valor 'LOG_DIR' '/var/log/nginx'
         $sslRef = "$confDir/ssl"; $sslOut = "$base\acesso-restrito\ssl"; $cfgOut = "$base\acesso-restrito"
         Write-Saida "$base\www\acme\.well-known\acme-challenge\.mantido" ''
-        Write-Saida "$base\conf.d\acesso-restrito.conf" "# GERADO - inclui a proxy de acesso restrito no contexto http`ninclude $confDir/comum.conf;`ninclude $confDir/apenas-dominio.conf;`ninclude $confDir/sistemas/*.conf;"
+        Write-Saida "$base\conf.d\acesso-restrito.conf" "# GERADO - inclui a proxy de acesso restrito no contexto http`ninclude $confDir/comum.conf;`ninclude $confDir/apenas-dominio.conf;`ninclude $confDir/sistemas/*.conf;`ninclude $confDir/painel/*.conf;"
     } else {
         $base = Join-Path $Saida 'windows'; $confDir = 'acesso-restrito'; $acmeRoot = 'html/acme'; $logDir = 'logs'
         $sslRef = '../ssl'; $sslOut = "$base\ssl"; $cfgOut = "$base\conf\acesso-restrito"
@@ -297,14 +309,14 @@ function New-Alvo([string]$alvo) {
     Write-Saida "$cfgOut\ips-liberados.conf" $geo
     Write-Saida "$cfgOut\real-ip.conf" $realIp
 
-    $leLista = @(); $guardas = 0; $ativos = 0; $portas = @(); $portasSis = @()
+    $leLista = @(); $guardas = 0; $ativos = 0; $portas = @(); $portasSis = @(); $domsSis = @()
     foreach ($P in Get-Lista (Get-Valor 'SISTEMAS' 'ESUS,SAIS')) {
         Assert-Formato 'SISTEMAS' $P '^[A-Z][A-Z0-9_]*$'
         if ((Get-Valor "${P}_ATIVO" '0') -ne '1') { if ($alvo -eq 'linux') { Write-Host "  - ${P}: inativo" }; continue }
         $ativos++
         $nome = Get-Valor "${P}_NOME" $P; $dom = Get-Valor "${P}_DOMINIO"; $ups = Get-Valor "${P}_UPSTREAM"
         $modo = Get-Valor "${P}_SSL" 'letsencrypt'; Assert-SemQuebra "${P}_NOME" $nome
-        Assert-Formato "${P}_DOMINIO" $dom $RX_DOM; Assert-Formato "${P}_UPSTREAM" $ups $RX_UPS; $ups = $ups.TrimEnd('/')
+        Assert-Formato "${P}_DOMINIO" $dom $RX_DOM; Assert-Formato "${P}_UPSTREAM" $ups $RX_UPS; $ups = $ups.TrimEnd('/'); $domsSis += $dom
         # porta interna local (ex.: e-SUS :8080) -> bloqueada para acesso direto de fora
         $hp = $ups -replace '^https?://', ''
         $i = $hp.LastIndexOf(':')
@@ -411,6 +423,44 @@ function New-Alvo([string]$alvo) {
         }
     }
     if ($ativos -eq 0) { Stop-Erro 'Nenhum sistema ativo (defina <SISTEMA>_ATIVO=1).' }
+    # painel administrativo pelo dominio proprio (PAINEL=1 + PAINEL_DOMINIO)
+    if (Test-Path "$cfgOut\painel") { Remove-Item -Recurse -Force "$cfgOut\painel" }
+    Write-Saida "$cfgOut\painel-proxy.conf" (Read-Modelo 'painel-proxy.conf.template').Replace('{{CONF_DIR}}', $confDir)
+    if ($painel -eq '1' -and $painelDom) {
+        if ($painelDom -in $domsSis) { Stop-Erro ("PAINEL_DOMINIO=$painelDom j" + [char]0xE1 + " " + [char]0xE9 + " o dom" + [char]0xED + "nio de um sistema; use um dom" + [char]0xED + "nio s" + [char]0xF3 + " para o painel.") }
+        if ($painelSsl -eq 'letsencrypt') {
+            if (-not $leEmail) { Stop-Erro 'Defina LETSENCRYPT_EMAIL (PAINEL_SSL=letsencrypt).' }
+            $leLista += $painelDom
+            if ($alvo -eq 'windows') {
+                $pcert = "$sslRef/$painelDom/$painelDom-chain.pem"; $pkey = "$sslRef/$painelDom/$painelDom-key.pem"
+                New-Autoassinado $painelDom "$sslOut\$painelDom\$painelDom-chain.pem" "$sslOut\$painelDom\$painelDom-key.pem"
+            } else {
+                $pcert = "$sslRef/$painelDom/fullchain.pem"; $pkey = "$sslRef/$painelDom/privkey.pem"
+                New-Autoassinado $painelDom "$sslOut\$painelDom\fullchain.pem" "$sslOut\$painelDom\privkey.pem"
+            }
+        } else {
+            $pcert = Get-Valor 'PAINEL_SSL_CERT'; $pkey = Get-Valor 'PAINEL_SSL_KEY'
+            if (-not $pcert -or -not $pkey) { Stop-Erro 'Defina PAINEL_SSL_CERT e PAINEL_SSL_KEY (PAINEL_SSL=arquivo).' }
+            Assert-Formato 'PAINEL_SSL_CERT' $pcert $RX_ARQ; Assert-Formato 'PAINEL_SSL_KEY' $pkey $RX_ARQ
+        }
+        if ($painelExterno -eq '0') {
+            $prest = "    # PAINEL_EXTERNO=0: s" + [char]0xF3 + " a rede interna (IPS_LIBERADOS) abre o painel`n    if (`$rede_interna = 0) { set `$ar_negar_painel 1; }"
+        } elseif ($geoBloqueio -eq '1') {
+            $prest = "    # PAINEL_EXTERNO=1 com bloqueio por pa" + [char]0xED + "s: de fora, s" + [char]0xF3 + " dos pa" + [char]0xED + "ses permitidos (e com 2FA)`n    set `$ar_painel_ok `"`$rede_interna`$ar_pais_ok`";`n    if (`$ar_painel_ok = `"00`") { set `$ar_negar_painel 1; }"
+        } else {
+            $prest = "    # PAINEL_EXTERNO=1: abre de fora tamb" + [char]0xE9 + "m (o painel exige a verifica" + [char]0xE7 + [char]0xE3 + "o em duas etapas)"
+        }
+        $pmap = [ordered]@{ DOMINIO = $painelDom; PAINEL_PORTA = $painelPorta; ACESSO = $(if ($painelExterno -eq '1') { 'externo' } else { 'interno' })
+                            SSL_CERT = $pcert; SSL_KEY = $pkey; TLS_PROTOCOLOS = $tlsProt; TLS_SESSION_TICKETS = $tlsTickets; HTTP2 = $http2
+                            LOG_DIR = $logDir; CONF_DIR = $confDir; ACME_ROOT = $acmeRoot }
+        $pc = (Read-Modelo 'painel.conf.template').Replace('{{RESTRICAO}}', $prest)
+        foreach ($k in $pmap.Keys) { $pc = $pc.Replace("{{$k}}", [string]$pmap[$k]) }
+        Write-Saida "$cfgOut\painel\painel.conf" $pc
+        $portasSis += 443
+        if ($alvo -eq 'linux') { Write-Host "  + PAINEL: https://$painelDom -> 127.0.0.1:$painelPorta (acesso: $(if ($painelExterno -eq '1') { 'rede interna e de fora, com 2FA' } else { 'so rede interna' }))" }
+    } elseif ($painel -eq '1' -and $alvo -eq 'linux') {
+        Write-Host "  + PAINEL: so no proprio servidor (127.0.0.1:$painelPorta; sem PAINEL_DOMINIO, abra por tunel SSH)"
+    }
     # portas externas dos sistemas (443 e as altas): firewall e servidor padrao de cada uma
     $portasSis = @($portasSis | Sort-Object -Unique)
     foreach ($pi in $portasSis) {
@@ -443,7 +493,9 @@ function New-Alvo([string]$alvo) {
         $ie += "`nIPS_GESTAO=`"`${IPS_GESTAO:-$(Get-Valor 'IPS_GESTAO')}`""
         $ie += "`nPORTAS_PUBLICAS=`"`${PORTAS_PUBLICAS:-$(Get-Valor 'PORTAS_PUBLICAS' ('80,' + ($portasSis -join ',')))}`""
         $ie += "`nPORTAS_SISTEMAS=$($portasSis -join ',')"
-        $ie += "`nGEOBLOQUEIO=$geoBloqueio`nGEO_PAISES=$geoPaises"
+        $ie += "`nGEOBLOQUEIO=$geoBloqueio`nGEO_PAISES=$geoPaises`nLOG_DIR=$logDir"
+        $ie += "`nPAINEL=$painel`nPAINEL_PORTA=$painelPorta`nPAINEL_DOMINIO=$painelDom`nPAINEL_EXTERNO=$painelExterno"
+        $ie += "`nPAINEL_2FA=$(Get-Valor 'PAINEL_2FA' '0')`nPAINEL_SESSAO_MIN=$(Get-Valor 'PAINEL_SESSAO_MIN' '15')`nPAINEL_IPINFO_TOKEN=$(Get-Valor 'PAINEL_IPINFO_TOKEN')"
         $ie += "`nFIREWALL_PROXY_RESTRITA=`"`${FIREWALL_PROXY_RESTRITA:-$proxyRestrita}`"`nPORTA_AGENTES=`"`${PORTA_AGENTES:-$portaAgentes}`"`nINSPECAO_PORTA=$porta"
         Copy-Item (Join-Path $PSScriptRoot 'scripts\esus-preparar.sh') "$base\esus-preparar.sh" -Force
         foreach ($f in 'ouvinte.py', 'redes-confiaveis.sh', 'geo-paises.py') { Copy-Item (Join-Path $PSScriptRoot "scripts\$f") "$cfgOut\$f" -Force }

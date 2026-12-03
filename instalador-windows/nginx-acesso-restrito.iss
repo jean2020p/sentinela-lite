@@ -771,6 +771,8 @@ begin
       'Set-Content (Join-Path $d ''info.txt'') (''data='' + (Get-Date -Format ''dd/MM/yyyy HH:mm:ss'') + [Environment]::NewLine + ' +
       '''Estado da maquina ANTES da primeira instalacao da proxy. Firewall: netsh advfirewall import firewall.wfw'')"', rc);
   RunHidden(ExpandConstant('{sys}\sc.exe'), 'stop "{#Servico}"', rc);
+  { o painel roda o Python de {app}\python: parado, os arquivos podem ser trocados (o configurar religa) }
+  RunHidden(ExpandConstant('{sys}\sc.exe'), 'stop "{#Servico}-painel"', rc);
   Sleep(2000);
 end;
 

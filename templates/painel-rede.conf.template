@@ -4,8 +4,14 @@
 #  Só a rede interna (IPS_LIBERADOS): dentro da rede não precisa de criptografia (nem do aviso
 #  de certificado do navegador). De fora, o painel só abre pelo domínio (PAINEL_DOMINIO), com HTTPS.
 # =====================================================================
-limit_req_zone $binary_remote_addr zone=ar_painel:1m rate=10r/s;
-limit_req_zone $binary_remote_addr zone=ar_painel_login:1m rate=10r/m;
+# limite de pedidos por IP: só para quem é de fora (o acesso pelo domínio); a rede interna não
+# é limitada aqui (o próprio painel conta as tentativas de senha de todos)
+map $rede_interna $ar_painel_chave {
+    default $binary_remote_addr;
+    1       "";
+}
+limit_req_zone $ar_painel_chave zone=ar_painel:1m rate=10r/s;
+limit_req_zone $ar_painel_chave zone=ar_painel_login:1m rate=10r/m;
 
 server {
     listen {{PORTA_REDE}};

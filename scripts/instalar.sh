@@ -509,7 +509,7 @@ WantedBy=multi-user.target"
       if [ "$painel_mudou" = 1 ] || ! systemctl is-active --quiet sentinela-painel; then systemctl restart sentinela-painel.service; fi
       echo "Painel administrativo ativo: na rede interna http://$(hostname -I 2>/dev/null | awk '{print $1}'):${PAINEL_PORTA_REDE:-8090}$([ -n "${PAINEL_DOMINIO:-}" ] && echo "; de fora: https://$PAINEL_DOMINIO/")."
       if ! runuser -u sentinela-painel -- env PAINEL_DADOS="$PDADOS" python3 "$PNL/sentinela-painel.py" mostrar >/dev/null 2>&1; then
-        echo "  Crie o administrador do painel: sudo acesso-restrito painel criar-admin"
+        echo "  Crie o administrador do painel (num terminal): sudo acesso-restrito painel criar-admin --gerar"
       fi
     fi
   fi

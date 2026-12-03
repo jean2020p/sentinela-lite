@@ -714,7 +714,7 @@ cmd_diagnostico() {
     c="$(curl -s -m "$tmo" -o /dev/null -w '%{http_code}' "http://127.0.0.1:${PAINEL_PORTA:-18091}/login" 2>/dev/null)"
     if systemctl is-active --quiet sentinela-painel && [ "$c" = 200 ]; then r OK "painel administrativo em execução (127.0.0.1:${PAINEL_PORTA:-18091})"
     else r ERRO "painel administrativo PARADO ou sem resposta (systemctl status sentinela-painel)"; fi
-    c="$(curl -s -m "$tmo" -o /dev/null -w '%{http_code}' "http://127.0.0.1:${PAINEL_PORTA_REDE:-8090}/login" 2>/dev/null)"
+    c="$(curl -s -m "$tmo" -o /dev/null -w '%{http_code}' "http://127.0.0.1:${PAINEL_PORTA_REDE:-8090}/estatico/painel.css" 2>/dev/null)"
     if [ "$c" = 200 ]; then r OK "painel abre pela rede interna (http://<IP deste servidor>:${PAINEL_PORTA_REDE:-8090})"
     else r ERRO "painel NÃO abre pela rede interna na porta ${PAINEL_PORTA_REDE:-8090} (HTTP $c)"; fi
   fi

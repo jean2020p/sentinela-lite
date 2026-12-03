@@ -719,7 +719,7 @@ function Show-Diagnostico([switch]$SemSair, [switch]$Rapido) {
         if ($sp -and $sp.Status -eq 'Running' -and $pOk) { Add-Resultado 'OK' "painel administrativo em execucao (127.0.0.1:$pp)" }
         else { Add-Resultado 'ERRO' 'painel administrativo PARADO ou sem resposta (servico nginx-acesso-restrito-painel; veja logs\painel.log)' }
         $pr = $(if ($env_['PAINEL_PORTA_REDE']) { $env_['PAINEL_PORTA_REDE'] } else { '8090' })
-        $rOk = $false; try { $rOk = (Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$pr/login" -TimeoutSec $tmo).StatusCode -eq 200 } catch { }
+        $rOk = $false; try { $rOk = (Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$pr/estatico/painel.css" -TimeoutSec $tmo).StatusCode -eq 200 } catch { }
         if ($rOk) { Add-Resultado 'OK' "painel abre pela rede interna (http://<IP deste servidor>:$pr)" } else { Add-Resultado 'ERRO' "painel NAO abre pela rede interna na porta $pr" }
     }
     if ($env_['FIREWALL_RESTRITO'] -eq '1') {

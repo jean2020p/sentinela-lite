@@ -600,6 +600,7 @@ cs="$(pc "https://$PD/excecoes" | grep -oE 'name="csrf" value="[0-9a-f]+"' | hea
 pc -o /dev/null -H "Origin: https://$PD" --data-urlencode "csrf=$cs" --data-urlencode ip=127.0.0.30 \
    --data-urlencode zona=UBS_PAINEL --data-urlencode comentario=teste "https://$PD/excecoes/liberar" >/dev/null
 confere "ação pelo painel chega à ferramenta (sudo restrito)" sim "$(grep -qE '^127\.0\.0\.30 +UBS_PAINEL;' "$LC/zonas.conf" && echo sim || echo nao)"
+grep -qE '^127\.0\.0\.30 +UBS_PAINEL;' "$LC/zonas.conf" || anota error "painel: ação" "$(systemctl show -p NoNewPrivileges sentinela-painel); $(journalctl -u sentinela-painel --no-pager 2>&1 | tail -8); $(grep -h sudo /var/log/auth.log 2>/dev/null | tail -4)"
 confere "registro diz quem foi (painel/admin)" sim "$(grep 'UBS_PAINEL' "$LC/alteracoes.log" | grep -q 'painel/admin' && echo sim || echo nao)"
 acesso-restrito remover 127.0.0.30 >/dev/null 2>&1
 s="$(pc "https://$PD/saude")"; confere "tela de saúde pelo painel" sim "$(grep -q 'Saúde do sistema' <<<"$s" && echo sim || echo nao)"

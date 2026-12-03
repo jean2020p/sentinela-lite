@@ -4,6 +4,7 @@ Tudo o que se edita vai para um RASCUNHO; nada muda no servidor até "Aplicar". 
 mostra as diferenças, manda o conjunto novo para a ferramenta (config aplicar), que valida
 com o gerador, reinstala com reversão automática e, se a mudança puder cortar o acesso,
 espera a confirmação ("Manter") por 2 minutos antes de voltar sozinha."""
+import re
 import threading
 import time
 import urllib.parse
@@ -437,11 +438,29 @@ def geral(h, sec, erro="", valores=None):
                               ajuda="Vazio = sem a linha de responsabilidade.")
                       + "</div>", "Aparecem para quem é bloqueado ou acessa uma rota restrita.")
     titulo = SECOES[sec][0]
+    extra = ""
+    if sec == "pagina":
+        _, tam = C.pagina_bloqueio(cfg)
+        grande = (f'<div class="msg msg-erro">{icone("alerta")}<p>A página ficou com {tam} bytes, acima do limite de '
+                  f'{C.LIMITE_PAGINA} do nginx: a aplicação vai ser recusada. Encurte os textos.</p></div>') if tam > C.LIMITE_PAGINA else ""
+        extra = cartao("Como fica", grande + '<p class="miudo">Abre numa aba nova a página que o visitante bloqueado vê, com os textos do '
+                                             'rascunho (salve antes de ver).</p><p><a class="botao secundario" href="/config/pagina/previa" '
+                                             'target="_blank" rel="noopener">Ver a página de bloqueio</a></p>')
     corpo = cartao("", form(f"/config/{sec}", h.sessao["csrf"], corpo + '<div class="linha-form"></div>', "Salvar no rascunho",
-                            botao_classe="azul"))
+                            botao_classe="azul")) + extra
     _pagina(h, titulo, corpo, f"/config/{sec}", erro=erro, cod=400 if erro else 200,
             subtitulo={"rede": "Rede interna geral, certificados e acesso", "recursos": "Ligar e desligar proteções, agentes e firewall",
                        "pagina": "O que o visitante bloqueado vê"}[sec])
+
+
+def pagina_previa(h):
+    cfg = _base(h)
+    if cfg is None:
+        return _sem_config(h)
+    html_, _ = C.pagina_bloqueio(cfg)
+    if html_ is None:
+        return _pagina(h, "Página de bloqueio", cartao("", "<p>O modelo da página não está nesta máquina.</p>"), "/config/pagina", cod=404)
+    h.html_previa(html_)
 
 
 def geral_salvar(h, sec):
@@ -500,7 +519,7 @@ def aplicar_get(h):
             _rascunho(h).descartar()
         corpo = voltou + cartao("", '<div class="vazio">' + icone("ok") + '<p>Nenhuma alteração esperando. Edite em Hosts, Clientes, '
                                     'Rede e acesso, Recursos ou Página de bloqueio; as mudanças aparecem aqui para revisar.</p></div>')
-        return _pagina(h, "Aplicar configuração", corpo, "/config/aplicar")
+        return _pagina(h, "Aplicar configuração", corpo + _historico(h), "/config/aplicar")
     arrisca = any(d[4] for d in difs)
     linhas = [f'<tr><td>{e(r)}{"<span class=sub>pede confirmação</span>" if a else ""}</td>'
               f'<td class="det">{e(x) if x else "<span class=miudo>(vazio)</span>"}</td>'
@@ -515,7 +534,7 @@ def aplicar_get(h):
                     + form("/config/aplicar", cs, "", "Aplicar agora", "", "", "azul") + "</div>",
                     descricao="O servidor valida tudo antes de mexer em qualquer coisa; se o nginx recusar, a configuração "
                               "anterior continua valendo. Leva de alguns segundos a poucos minutos."))
-    _pagina(h, "Aplicar configuração", corpo, "/config/aplicar")
+    _pagina(h, "Aplicar configuração", corpo + _historico(h), "/config/aplicar")
 
 
 def aplicar_post(h):
@@ -552,7 +571,39 @@ def aplicar_post(h):
     h.ir("/config/aplicar" if r.pendente else "/config/hosts")
 
 
-def _pendente_acao(h, acao, ok_msg):
+ROTULO_HIST = {"config-aplicada": "Aplicada", "config-confirmada": "Mantida (confirmada)", "config-revertida": "Desfeita / voltou"}
+
+
+def _historico(h):
+    """Aplicações anteriores (o servidor guarda as 30 últimas): voltar ao que estava antes de qualquer uma."""
+    alts = [a for a in h.painel.servidor.alteracoes(2000) if a["acao"] in ROTULO_HIST and re.fullmatch(r"[0-9]{14}", a["ip"] or "")]
+    if not alts:
+        return ""
+    estado = {}
+    for a in alts:                       # mais recente primeiro: o último evento de cada aplicação
+        estado.setdefault(a["ip"], a["acao"])
+    aplicadas = [a for a in alts if a["acao"] == "config-aplicada"][:30]
+    cs = h.sessao["csrf"]
+    linhas = []
+    for i, a in enumerate(aplicadas):
+        st = estado.get(a["ip"], "config-aplicada")
+        selo_ = selo("em vigor" if i == 0 and st != "config-revertida" else ROTULO_HIST[st],
+                     "ok" if i == 0 and st != "config-revertida" else ("aviso" if st == "config-revertida" else "neutro"))
+        botao = form("/config/historico/voltar", cs, oculto("id", a["ip"]), "Voltar ao que era antes desta", "",
+                     f'Voltar a configuração ao que estava ANTES da aplicação de {a["quando"][:16]}? Tudo o que foi aplicado '
+                     'depois dela também é desfeito. O nginx é reinstalado (leva alguns minutos).', "perigo-leve")
+        linhas.append(f'<tr><td class="data">{e(a["quando"][:16])}</td><td>{e(a["quem"])}</td><td class="mono">{e(a["ip"])}</td>'
+                      f'<td>{selo_}</td><td class="acoes">{botao}</td></tr>')
+    return cartao("Histórico de aplicações", tabela(["Quando", "Quem", "Identificação", "Situação", ""], linhas),
+                  descricao="O servidor guarda as 30 últimas. \"Voltar ao que era antes desta\" restaura a configuração do painel "
+                            "como estava antes daquela aplicação (o .env não muda). Use se uma mudança antiga causou problema.")
+
+
+def historico_voltar(h):
+    _pendente_acao(h, "config-reverter", "Configuração restaurada ao que era antes dessa aplicação.", historico=True)
+
+
+def _pendente_acao(h, acao, ok_msg, historico=False):
     u = _u(h)
     try:
         r = h.painel.executor.executar(acao, {"id": h.f.get("id", "")}, quem=u["login"] if u["login_tipo"] == "nome" else "admin",
@@ -565,6 +616,8 @@ def _pendente_acao(h, acao, ok_msg):
         rq = _rascunho(h)
         if acao == "config-confirmar":
             rq.descartar_pendente()
+        elif historico:
+            pass   # voltar a uma versão antiga não mexe no rascunho
         else:
             rq.restaurar_pendente()
             ok_msg += " Suas alterações continuam no rascunho."
@@ -604,9 +657,11 @@ ROTAS = {
     ("POST", "/config/recursos"): (lambda h: geral_salvar(h, "recursos"), "ok"),
     ("GET", "/config/pagina"): (lambda h: geral(h, "pagina"), "ok"),
     ("POST", "/config/pagina"): (lambda h: geral_salvar(h, "pagina"), "ok"),
+    ("GET", "/config/pagina/previa"): (pagina_previa, "ok"),
     ("GET", "/config/aplicar"): (aplicar_get, "ok"),
     ("POST", "/config/aplicar"): (aplicar_post, "ok"),
     ("POST", "/config/confirmar"): (confirmar, "ok"),
     ("POST", "/config/reverter"): (reverter, "ok"),
     ("POST", "/config/descartar"): (descartar, "ok"),
+    ("POST", "/config/historico/voltar"): (historico_voltar, "ok"),
 }

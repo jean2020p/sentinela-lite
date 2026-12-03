@@ -200,11 +200,11 @@ class Handler(BaseHTTPRequestHandler):
         return bool(r) and (r == esperado or r.startswith(esperado + "/"))
 
     # ------------------------------------------------------------ resposta
-    def _cabecalhos(self, cod, tipo, tamanho, extra=None):
+    def _cabecalhos(self, cod, tipo, tamanho, extra=None, csp=CSP):
         self.send_response(cod)
         self.send_header("Content-Type", tipo)
         self.send_header("Content-Length", str(tamanho))
-        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("Content-Security-Policy", csp)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "same-origin")   # no-referrer faria o navegador mandar Origin: null nos POST
         self.send_header("X-Frame-Options", "DENY")
@@ -239,6 +239,16 @@ class Handler(BaseHTTPRequestHandler):
             corpo = corpo.replace(paginas.MARCA_SAUDE, telas.faixa_saude(self) if logado else "", 1)
         b = corpo.encode("utf-8")
         self._cabecalhos(cod, "text/html; charset=utf-8", len(b))
+        if self.command != "HEAD":
+            self.wfile.write(b)
+
+    def html_previa(self, corpo):
+        """Página de terceiros só para VER (a de bloqueio, com estilo embutido): sem script, sem
+        formulário, sem rede; só o estilo dela."""
+        b = corpo.encode("utf-8")
+        self._cabecalhos(200, "text/html; charset=utf-8", len(b),
+                         csp="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; "
+                             "frame-ancestors 'none'; base-uri 'none'")
         if self.command != "HEAD":
             self.wfile.write(b)
 

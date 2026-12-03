@@ -407,6 +407,46 @@ def conteudo(cfg, base=None):
     return "".join(f"{k}={cfg.get(k, '')}\n" for k in chaves if _norm(k, efetivo(cfg, k)) != _norm(k, efetivo(base, k)))
 
 
+# ---- página de bloqueio (pré-visualização; igual ao gerador) ---------------------------------
+LIMITE_PAGINA = 3800   # o nginx limita cada parâmetro a 4096 bytes (a página vai inteira num "return")
+
+
+def _modelo_pagina():
+    aqui = os.path.dirname(os.path.abspath(__file__))
+    for d in (os.path.join(aqui, "..", "..", "templates"),                      # repositório e Windows (proxy\painel)
+              "/usr/local/lib/sentinela-lite/pacote/templates"):                 # Linux instalado
+        arq = os.path.join(d, "404.html.template")
+        if os.path.isfile(arq):
+            with open(arq, encoding="utf-8") as f:
+                return f.read().rstrip("\n")
+    return None
+
+
+def pagina_bloqueio(cfg):
+    """(html para ver, tamanho como o gerador mede). html None se o modelo não estiver nesta máquina."""
+    import html as _h
+    modelo = _modelo_pagina()
+    if modelo is None:
+        return None, 0
+    v = lambda k, p="": efetivo(cfg, k) or p   # noqa: E731
+    esc = lambda t: _h.escape(t, quote=True).replace("&#x27;", "&#39;")   # noqa: E731
+    rod = ""
+    if v("ORG_NOME"):
+        rod += f'\n  <div class="a">{esc(v("ORG_NOME"))}</div>'
+    if v("ORG_SETOR"):
+        rod += f'\n  <div class="b">{esc(v("ORG_SETOR"))}</div>'
+    if v("RESPONSAVEL"):
+        rod += f'\n  <div>Desenvolvimento e responsabilidade t&eacute;cnica:<br>{esc(v("RESPONSAVEL"))}</div>'
+    if rod:
+        rod = f"<footer>{rod}\n</footer>"
+    p = (modelo.replace("{{TITULO}}", esc(v("TITULO", "Acesso restrito")))
+         .replace("{{SUBTITULO}}", esc(v("SUBTITULO", "Acesso restrito aos sistemas internos da instituição")))
+         .replace("{{RODAPE}}", rod))
+    p = p.replace("\\", "&#92;").replace("'", "&#39;").replace("$", "&#36;")
+    tam = len(p.replace("{{AR_ID}}", "$ar_id").replace("{{STATUS}}", "$status").encode("utf-8"))
+    return p.replace("{{AR_ID}}", "exemplo-de-id").replace("{{STATUS}}", "404"), tam
+
+
 # ---- rascunho (edições ainda não aplicadas) ------------------------------------------------
 class Rascunho:
     def __init__(self, pasta):

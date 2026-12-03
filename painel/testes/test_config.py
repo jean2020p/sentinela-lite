@@ -192,6 +192,20 @@ class Fluxo(unittest.TestCase):
         self.assertIn("continuam no rascunho", t)
         self.assertIn("volta.itabuna.exemplo", self.cl.req("GET", "/config/aplicar").texto)
         self.post("/config/descartar", {})
+        # histórico: voltar ao que era antes de uma aplicação antiga
+        t = self.cl.req("GET", "/config/aplicar").texto
+        self.assertIn("Histórico de aplicações", t)
+        ids = re.findall(r'action="/config/historico/voltar".*?name="id" value="([0-9]{14})"', t)
+        self.assertTrue(ids)
+        t = self.post("/config/historico/voltar", {"id": ids[-1]})
+        self.assertIn("antes dessa aplicação", t)
+        # pré-visualização da página de bloqueio: a página do visitante, só com o estilo dela
+        r = self.cl.req("GET", "/config/pagina/previa")
+        self.assertEqual(r.status, 200)
+        self.assertIn("style-src 'unsafe-inline'", r.headers["Content-Security-Policy"])
+        self.assertNotIn("script-src", r.headers["Content-Security-Policy"])
+        self.assertIn("exemplo-de-id", r.texto)
+        self.assertIn("Ver a página de bloqueio", self.cl.req("GET", "/config/pagina").texto)
         aud = self.cl.req("GET", "/auditoria").texto
         self.assertIn("config-aplicar", aud)
         self.assertIn("config-confirmar", aud)

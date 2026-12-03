@@ -327,7 +327,7 @@ try {
                      "PAINEL_FERRAMENTA=$Pasta\acesso-restrito.ps1", "PAINEL_LOG_ACESSO=$Pasta\logs\acesso-restrito-access.log",
                      "PAINEL_DOMINIO=$((Get-EnvVal 'PAINEL_DOMINIO' '').ToLower())", "PAINEL_SEGREDO_PROXY=$segPnl",
                      "PAINEL_2FA=$(Get-EnvVal 'PAINEL_2FA' '0')", "PAINEL_SESSAO_MIN=$(Get-EnvVal 'PAINEL_SESSAO_MIN' '15')",
-                     "PAINEL_IPINFO_TOKEN=$(Get-EnvVal 'PAINEL_IPINFO_TOKEN' '')", "AGENTE_EXPIRA=$(Get-EnvVal 'AGENTE_EXPIRA' '1800')")
+                     "PAINEL_IPINFO_TOKEN=$(Get-EnvVal 'PAINEL_IPINFO_TOKEN' '')")   # so PAINEL_*: o painel nao muda (mudar reinicia o servico)
             $novoPnl = -not (Get-Service $svcPnl -ErrorAction SilentlyContinue)
             if ($novoPnl) {
                 Write-Passo "Criando o servico $svcPnl (painel administrativo)..."

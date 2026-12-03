@@ -105,7 +105,27 @@ class Servidor:
     def __init__(self, conf_dir, agente_expira=1800):
         self.conf = conf_dir
         self.l = os.path.join(conf_dir, "listas")
-        self.expira = agente_expira
+        self._expira_padrao = agente_expira
+        self._expira_cache = (0.0, agente_expira)
+
+    @property
+    def expira(self):
+        """Validade do IP do agente EM VIGOR (pode ser mudada pelo painel, em Recursos): lida do
+        servidor, não do ambiente do serviço (mudar o ambiente reiniciaria o painel no meio da aplicação)."""
+        quando, v = self._expira_cache
+        if time.time() - quando < 60:
+            return v
+        base = os.path.dirname(os.path.dirname(self.conf))   # Windows: <pasta>\confcesso-restrito
+        v = self._expira_padrao
+        for arq in (os.path.join(self.conf, "instalacao.env"),                  # Linux (gravado pelo instalador)
+                    os.path.join(base, "proxy", "painel.env"), os.path.join(base, "proxy", ".env"),   # Windows
+                    os.path.join(self.conf, "painel.env"), os.path.join(self.conf, "sentinela.env")):  # demonstração
+            m = re.search(r"(?m)^\s*AGENTE_EXPIRA\s*=\s*['\"]?([0-9]{2,6})", _texto(arq))
+            if m:
+                v = int(m.group(1))
+                break
+        self._expira_cache = (time.time(), v)
+        return v
 
     def _l(self, nome):
         return os.path.join(self.l, nome)

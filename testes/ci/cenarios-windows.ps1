@@ -533,8 +533,9 @@ Confere 'servico do painel em execucao' 'Running' "$($sp.Status)"
 if ("$($sp.Status)" -ne 'Running') { Write-Anotacao 'error' 'painel: logs\painel.log' ((Get-Content "$N\logs\painel.log" -Tail 20 -ErrorAction SilentlyContinue) -join "`n") }
 $env:PAINEL_DADOS = "$env:ProgramData
 ginx-acesso-restrito-ip\painel"
-'cavalo-bateria-grampo-9' | & "$N\python\python.exe" "$N\proxy\painel\sentinela-painel.py" criar-admin --login admin --senha-stdin | Out-Null
-Confere 'criar o administrador (Python embutido)' '0' "$LASTEXITCODE"
+$o = 'cavalo-bateria-grampo-9' | & "$N\python\python.exe" "$N\proxy\painel\sentinela-painel.py" criar-admin --login admin --senha-stdin 2>&1 | Out-String; $rcPnl = $LASTEXITCODE
+Confere 'criar o administrador (Python embutido)' '0' "$rcPnl"
+if ($rcPnl -ne 0) { Write-Anotacao 'error' 'painel: criar-admin' $o }
 Remove-Item Env:\PAINEL_DADOS
 Confere 'painel pelo dominio, da rede interna' '200' (Get-CodPainel '127.0.0.1' '/login')
 Confere 'de fora com PAINEL_EXTERNO=0: pagina generica' '404 sim' "$(Get-CodPainel $Fora '/login') $(Test-Generica)"

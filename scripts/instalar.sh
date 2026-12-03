@@ -460,7 +460,7 @@ if [ "${PAINEL:-0}" = 1 ]; then
         "PAINEL_PORTA=${PAINEL_PORTA:-18091}" "PAINEL_DADOS=$PDADOS" "PAINEL_CONF_DIR=$CONF_DIR" \
         "PAINEL_DOMINIO=${PAINEL_DOMINIO:-}" "PAINEL_LOG_ACESSO=${LOG_DIR:-/var/log/nginx}/acesso-restrito-access.log" \
         "PAINEL_SEGREDO_PROXY=$(cat "$PSEG")" "PAINEL_2FA=${PAINEL_2FA:-0}" "PAINEL_SESSAO_MIN=${PAINEL_SESSAO_MIN:-15}" \
-        "PAINEL_IPINFO_TOKEN=${PAINEL_IPINFO_TOKEN:-}" "AGENTE_EXPIRA=${AGENTE_EXPIRA:-1800}")"
+        "PAINEL_IPINFO_TOKEN=${PAINEL_IPINFO_TOKEN:-}")"   # só PAINEL_* (o painel não muda): mudar aqui reinicia o serviço
       [ "$(cat "$PENVS" 2>/dev/null || true)" = "$penv_novo" ] || { printf '%s\n' "$penv_novo" > "$PENVS"; painel_mudou=1; }
       chown root:sentinela-painel "$PENVS"; chmod 640 "$PENVS"
       # sudo: só as ações do painel (lista fechada), sem senha; AR_QUEM/AR_IP_ADMIN passam
@@ -494,10 +494,10 @@ UMask=0077
 Restart=always
 RestartSec=5
 # o sudo das ações roda neste mesmo ambiente: nada de NoNewPrivileges nem sistema só leitura
-# (as ações gravam em /etc). Isolamento que não atrapalha o root das ações:
+# (as ações gravam em /etc). Nada de PrivateDevices/SystemCallFilter: no systemd do Ubuntu 22.04
+# eles implicam NoNewPrivileges e o sudo deixa de funcionar. Isolamento que não atrapalha:
 PrivateTmp=yes
 ProtectHome=read-only
-PrivateDevices=yes
 [Install]
 WantedBy=multi-user.target"
       [ "$(cat "$PSVC" 2>/dev/null || true)" = "$unit_novo" ] || { printf '%s\n' "$unit_novo" > "$PSVC"; painel_mudou=1; }

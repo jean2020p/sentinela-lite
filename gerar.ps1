@@ -488,7 +488,7 @@ function New-Alvo([string]$alvo) {
     }
     Write-Saida "$cfgOut\portas-sistemas.conf" ($portasSis -join "`n")
     if ($portasSis.Count -eq 0) {   # nenhum sistema publicado ainda: o nginx nao ocupa a 80 nem a 443
-        Write-Saida "$cfgOutpenas-dominio.conf" ("# nenhum sistema publicado ainda: as portas 80 e 443 ficam livres (o e-SUS segue como est" + [char]0xE1 + ").")
+        Write-Saida "$cfgOut\apenas-dominio.conf" ("# nenhum sistema publicado ainda: as portas 80 e 443 ficam livres (o e-SUS segue como est" + [char]0xE1 + ").")
     } elseif ((Get-Valor 'APENAS_DOMINIO' '1') -eq '1') {
         $ad = (Read-Modelo 'apenas-dominio.conf.template').Replace('{{LOG_DIR}}', $logDir)
         foreach ($pi in $portasSis) {

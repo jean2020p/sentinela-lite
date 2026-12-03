@@ -505,7 +505,7 @@ begin
   { página final: endereço do setup do painel (só aparece se o painel ainda não tem administrador) }
   PagAcesso := CreateOutputMsgMemoPage(wpInstalling, 'Painel administrativo: falta criar o administrador',
     'Ao concluir, o navegador abre a tela de configuração inicial do painel.',
-    'Lá você define o login e a senha do administrador e já entra no painel:', '');
+    'Lá você define o login e a senha do administrador e, em seguida, cadastra o e-SUS:', '');
   AcessoPainel := '';
   UrlSetup := '';
 
@@ -546,11 +546,22 @@ begin
   PagGestao.Values[0] := ExpandConstant('{param:GESTAO|}');
 end;
 
+{ Instalação automatizada: /DOMINIO=... (e /IPS, /EMAIL...) configura o e-SUS já na instalação, como
+  antes. Sem ela, o instalador só instala: nenhuma pergunta; o administrador, o e-SUS e os outros
+  sistemas são cadastrados depois, pelo painel no navegador. }
+function ModoAutomatico(): Boolean;
+begin
+  Result := Trim(ExpandConstant('{param:DOMINIO|}')) <> '';
+end;
+
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
   Result := False;
   if PageID = PagAcesso.ID then
     Result := AcessoPainel = ''
+  else if (not ModoAutomatico()) and ((PageID = PagRede.ID) or (PageID = PagSistema.ID) or (PageID = PagPainel.ID) or
+     (PageID = PagEmail.ID) or (PageID = PagPagina.ID) or (PageID = PagExtras.ID) or (PageID = PagGestao.ID)) then
+    Result := True
   else if JaInstalado and ((PageID = wpWelcome) or (PageID = wpLicense) or (PageID = wpSelectDir) or (PageID = wpReady) or
      (PageID = PagRede.ID) or (PageID = PagSistema.ID) or (PageID = PagPainel.ID) or
      (PageID = PagEmail.ID) or (PageID = PagPagina.ID) or (PageID = PagExtras.ID) or (PageID = PagGestao.ID)) then
@@ -840,8 +851,9 @@ begin
     'De outro computador da rede interna, troque "localhost" pelo IP deste servidor.' + #13#10#13#10 +
     'Chave de instalação:  ' + chave + #13#10 +
     'Vale por 24 horas e uma única vez. Perdeu? Menu Iniciar > Sentinela Lite > Painel: criar administrador.' + #13#10#13#10 +
-    'Depois de criar o administrador, configure o resto pelo painel e ligue a verificação em duas etapas ' +
-    'em "Minha conta" (é ela que permite entrar de fora da rede interna).' + #13#10#13#10 +
+    'Depois de criar o administrador, o painel pede o sistema a proteger (domínio do e-SUS, endereço interno, ' +
+    'IP da Secretaria e e-mail do certificado). Até lá, o e-SUS segue funcionando como estava.' + #13#10#13#10 +
+    'Recomendado: ligue a verificação em duas etapas em "Minha conta" (é ela que permite entrar de fora da rede interna).' + #13#10#13#10 +
     'Atalho do painel: menu Iniciar > Sentinela Lite > Painel administrativo.';
   PagAcesso.RichEditViewer.Lines.Text := AcessoPainel;
 end;
@@ -879,8 +891,25 @@ begin
       'if(Test-Path $s -PathType Container){ New-Item -ItemType Directory -Force $d | Out-Null; Copy-Item (Join-Path $s ''*'') $d -Recurse -Force } ' +
       'elseif(Test-Path $s){ New-Item -ItemType Directory -Force (Split-Path $d) | Out-Null; Copy-Item $s $d -Force } }"', rc);
   end;
-  { Primeira instalação: respostas do assistente viram o .env (em UTF-8). }
-  if not FileExists(ExpandConstant('{app}\proxy\.env')) then
+  { Primeira instalação, sem /DOMINIO: o .env mínimo. Nenhum sistema ainda (o nginx sobe só com o painel,
+    sem ocupar a 80/443, e o e-SUS fica como está); a rede local deste servidor abre o painel. }
+  if (not FileExists(ExpandConstant('{app}\proxy\.env'))) and not ModoAutomatico() then
+  begin
+    SetArrayLength(linhas, 8);
+    linhas[0] := 'IPS_LIBERADOS=';
+    linhas[1] := 'LIBERAR_REDE_LOCAL=' + ExpandConstant('{param:REDELOCAL|1}');
+    linhas[2] := 'SISTEMAS=ESUS';
+    linhas[3] := 'ESUS_ATIVO=0';
+    linhas[4] := 'ESUS_DOMINIO=';
+    linhas[5] := 'SAIS_ATIVO=0';
+    linhas[6] := 'PAINEL=1';
+    linhas[7] := 'LETSENCRYPT_EMAIL=';
+    resp := ExpandConstant('{app}\proxy\respostas.tmp');
+    SaveStringsToUTF8File(resp, linhas, False);
+    params := params + ' -Respostas "' + resp + '"';
+  end
+  { Primeira instalação automatizada (/DOMINIO=...): as respostas viram o .env (em UTF-8). }
+  else if not FileExists(ExpandConstant('{app}\proxy\.env')) then
   begin
     municipio := Trim(PagPagina.Values[0]);
     if municipio = '' then municipio := 'Seu Município';

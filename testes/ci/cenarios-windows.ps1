@@ -624,6 +624,32 @@ Confere 'protecao de volta: /reset bloqueado de fora' '404' (Get-Cod $Fora '/res
 $ve = Get-VersaoEnv "$N\versao.env"
 Confere 'reinstalar depois de desinstalar: versao anterior vem do historico' "reinstalacao $V" "$($ve['INSTALACAO']) $($ve['VERSAO_ANTERIOR'])"
 
+Secao '12. Instalacao nova sem perguntas: so o painel; o primeiro sistema vem depois'
+$p = Start-Process "$N\nginx-acesso-restrito-desinstalar.exe" -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES') -PassThru; [void]$p.WaitForExit(300000); Start-Sleep 10
+Remove-Item "$env:ProgramData\nginx-acesso-restrito-ip\painel" -Recurse -Force -ErrorAction SilentlyContinue   # maquina limpa: sem administrador
+$p = Start-Process $Instalador -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -PassThru; [void]$p.WaitForExit(900000)
+Confere 'nova: instalador sem parametros, sem erro' '0' $p.ExitCode
+if ($p.ExitCode -ne 0) { Write-Anotacao 'error' 'instalacao nova' ((@(Get-Content "$N\logs\instalacao.log" -Tail 25 -ErrorAction SilentlyContinue)) -join "`n") }
+$envN = Get-Content "$N\proxy\.env" -ErrorAction SilentlyContinue
+Confere 'nova: painel ligado e nenhum sistema' 'True' ((($envN -contains 'PAINEL=1') -and ($envN -contains 'ESUS_ATIVO=0') -and ($envN -contains 'SISTEMAS=ESUS')))
+$ngx = @(Get-Process nginx -ErrorAction SilentlyContinue | ForEach-Object Id)
+$portasNgx = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $ngx -contains $_.OwningProcess } | ForEach-Object LocalPort | Sort-Object -Unique)
+Confere 'nova: o nginx nao ocupa a 80 nem a 443' 'False' ([bool](@($portasNgx | Where-Object { $_ -in 80, 443 }).Count))
+Confere 'nova: painel na porta da rede interna (8090)' 'True' ($portasNgx -contains 8090)
+Confere 'nova: o e-SUS segue como estava (8080 direto)' '200' (& curl.exe -s -m 10 -o NUL -w '%{http_code}' http://127.0.0.1:8080/ 2>$null)
+[void](Invoke-Ferramenta @('painel', 'setup'))
+Confere 'nova: o painel leva a configuracao inicial' '303 http://127.0.0.1:8090/setup' (& curl.exe -s -m 15 -o NUL -w '%{http_code} %{redirect_url}' 'http://127.0.0.1:8090/login' 2>$null)
+Confere 'nova: localhost em IPv6 (::1) tambem abre o painel' '303' (& curl.exe -s -g -m 15 -o NUL -w '%{http_code}' 'http://[::1]:8090/login' 2>$null)
+# o primeiro sistema, pelo mesmo caminho do assistente do painel (config aplicar)
+$prim = Join-Path $env:TEMP 'sentinela-primeiro.env'
+[IO.File]::WriteAllText($prim, ("IPS_LIBERADOS=203.0.113.10`nLETSENCRYPT_EMAIL=ci@exemplo.org`nSISTEMAS=ESUS`nESUS_ATIVO=1`nESUS_NOME=e-SUS PEC`n" +
+    "ESUS_DOMINIO=$Dom`nESUS_UPSTREAM=http://127.0.0.1:8080`nESUS_SSL=letsencrypt`nESUS_ROTAS_RESTRITAS=/reset`nESUS_PROTEGER_GRAPHQL_RESET=1`n"), (New-Object Text.UTF8Encoding($false)))
+$o = Invoke-Ferramenta @('config', 'aplicar', $prim)
+Confere 'primeiro sistema aplicado (config aplicar, como o painel)' 'True' ($o -match 'OK: configuracao aplicada')
+if ($o -notmatch 'OK: configuracao aplicada') { Write-Anotacao 'error' 'config aplicar (primeiro sistema)' $o }
+Confere 'primeiro sistema: /reset bloqueado de fora' '404' (Get-Cod $Fora '/reset')
+Confere 'primeiro sistema: e-SUS abre de fora pela proxy' '200' (Get-Cod $Fora '/')
+
 Set-Simulador $false
 Write-Host ''; Write-Host "=================== RESULTADO: $($script:ok) OK, $($script:falhou) falha(s) ==================="
 foreach ($f in $script:falhas) { Write-Host "  - $f" }

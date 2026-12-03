@@ -2,10 +2,11 @@
 # Sentinela Lite - instalação guiada no Linux (Ubuntu, Debian, AlmaLinux).
 # Um comando só, na pasta do projeto:
 #   sudo ./instalar-linux.sh
-# Faz as perguntas (IP da Secretaria, domínio, e-mail...), cria o .env, gera a
-# configuração e instala com backup de tudo. Instala sozinho o que faltar (nginx
-# oficial, certbot, python3...) e emite o certificado HTTPS. Se algo falhar, o
-# servidor volta ao estado anterior.
+# Só instala: nenhuma pergunta. Instala o que faltar (nginx oficial, certbot,
+# python3...), sobe a proxy com o painel administrativo e mostra o endereço da
+# configuração inicial. O administrador, o e-SUS e os outros sistemas são
+# cadastrados depois, pelo navegador. Com backup de tudo; se algo falhar, o
+# servidor volta ao estado anterior. Com um .env já existente, usa ele.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 [ "$(id -u)" = 0 ] || { echo "Execute como root:  sudo ./instalar-linux.sh"; exit 1; }
@@ -28,26 +29,6 @@ if [ ${#faltam[@]} -gt 0 ]; then
   else echo "Instale ${faltam[*]} pelo gerenciador de pacotes e rode de novo."; exit 1; fi
 fi
 
-pergunta() { # texto padrão -> resposta
-  local r; read -r -p "$1${2:+ [$2]}: " r; printf '%s' "${r:-$2}"
-}
-sim() { # texto padrão(S|N)
-  local r; read -r -p "$1 [$( [ "$2" = S ] && echo 'S/n' || echo 's/N' )]: " r; r="${r:-$2}"
-  [[ "$r" =~ ^[sSyY] ]]
-}
-limpa_dominio() { # "https://Esus.X.gov.br:443/pagina" -> "esus.x.gov.br"
-  local d; d="$(printf '%s' "$1" | tr 'A-Z' 'a-z' | sed -E 's#^[a-z]+://##; s#[/?#].*$##; s#^.*@##; s#:.*$##; s#\.+$##')"; printf '%s' "$d"
-}
-dominio_valido() {
-  python3 - "$1" <<'PY'
-import re, sys
-d = sys.argv[1]
-ok = 4 <= len(d) <= 253 and '.' in d and '..' not in d and re.fullmatch(r'[a-z0-9.-]+', d) \
-     and all(1 <= len(r) <= 63 and not r.startswith('-') and not r.endswith('-') for r in d.split('.')) \
-     and re.fullmatch(r'[a-z]{2,}', d.split('.')[-1])
-sys.exit(0 if ok else 1)
-PY
-}
 redes_locais() { # faixas privadas das placas de rede (ex.: 192.168.0.0/24)
   ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | python3 -c '
 import ipaddress, sys
@@ -61,88 +42,39 @@ grava_env() { # chave valor  (troca a 1a linha "CHAVE=" ou "#CHAVE=" do .env)
   python3 - "$1" "$2" <<'PY'
 import sys
 k, v = sys.argv[1], sys.argv[2]
-linhas = open('.env', encoding='utf-8').read().split('\n')
+linhas = open('.env', encoding='utf-8').read().split('
+')
 for i, l in enumerate(linhas):
     if l.startswith(k + '=') or l.startswith('#' + k + '='):
         linhas[i] = f'{k}={v}'; break
 else:
     linhas.append(f'{k}={v}')
-open('.env', 'w', encoding='utf-8').write('\n'.join(linhas))
+open('.env', 'w', encoding='utf-8').write('
+'.join(linhas))
 PY
 }
 
-usar_existente=0
-if [ -f .env ] && sim "Já existe uma configuração (.env). Usar a configuração existente?" S; then usar_existente=1; fi
-
-if [ "$usar_existente" = 0 ]; then
-  echo
-  echo "1) Quem pode abrir o /reset do e-SUS"
-  echo "   Informe o IP público da Secretaria de Saúde (para descobrir, abra https://ifconfig.me"
-  echo "   num computador da Secretaria). Pode informar mais de um, separados por vírgula."
-  ips=""
-  while :; do
-    ips="$(pergunta '   IP público da Secretaria' '')"
-    [ -z "$ips" ] || [[ "$ips" =~ ^[0-9a-fA-F:./,\ ]+$ ]] && break
-    echo "   Use só IPs e faixas, separados por vírgula (ex.: 203.0.113.10)."
-  done
+# ---- o instalador só instala: o resto se configura pelo painel, no navegador -------------
+# Instalação nova: o .env mínimo (a rede local abre o painel; nenhum sistema ainda). O nginx sobe só
+# com o painel, sem ocupar a 80/443, e o e-SUS segue como está até o primeiro sistema ser aplicado.
+novo=0
+if [ -f .env ]; then
+  echo "Configuração existente (.env) mantida. Para mudar: pelo painel administrativo, ou edite o .env e rode de novo."
+else
+  novo=1
   locais="$(redes_locais)"
-  if [ -n "$locais" ]; then
-    echo "   Rede local deste servidor: $locais"
-    if sim "   Liberar também a rede local? (recomendado se o servidor fica dentro da Secretaria)" S; then
-      ips="${ips:+$ips,}$locais"
-    fi
-  fi
-  [ -n "$ips" ] || { echo "ERRO: informe pelo menos um IP ou libere a rede local."; exit 1; }
-
-  echo
-  echo "2) Endereço do e-SUS"
-  while :; do
-    dom="$(limpa_dominio "$(pergunta '   Domínio que os profissionais digitam (ex.: esus.seumunicipio.uf.gov.br)' '')")"
-    dominio_valido "$dom" && break
-    echo "   Domínio inválido. Informe só o nome (sem https://, sem caminho, sem porta). Endereço IP não serve."
-  done
-  ups="$(pergunta '   Endereço interno do e-SUS neste servidor' 'http://127.0.0.1:8080')"
-  [[ "$ups" =~ ^https?:// ]] || ups="http://$ups"; ups="${ups%/}"
-  rx_ups='^https?://[][A-Za-z0-9.:-]+$'   # "]" primeiro na lista; com \[\] o bash recusava até o padrão
-  [[ "$ups" =~ $rx_ups ]] || { echo "ERRO: endereço interno inválido (use http://endereço:porta)."; exit 1; }
-
-  echo
-  echo "3) Certificado HTTPS (Let's Encrypt, gratuito e renovado sozinho)"
-  echo "   Requisitos: o domínio aponta para este servidor e a porta 80 está aberta para a internet."
-  while :; do
-    email="$(pergunta '   E-mail para os avisos do certificado' '')"
-    [[ "$email" =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ ]] && break
-    echo "   Informe um e-mail válido."
-  done
-
-  echo
-  echo "4) Página de bloqueio (aparece para quem for bloqueado)"
-  municipio="$(pergunta '   Município' 'Seu Município')"
-  setor="$(pergunta '   Setor' 'Secretaria Municipal de Saúde')"
-
-  echo
-  echo "5) Painel administrativo (recomendado)"
-  echo "   Pelo navegador: liberar e bloquear IPs, agentes, hosts e ver se está tudo funcionando."
-  echo "   Na rede interna ele abre em http://<IP deste servidor>:8090 (só a rede interna; sem certificado)."
-  echo "   Sem o painel, tudo continua pelo .env e pelo comando acesso-restrito."
-  painel=0; sim "   Instalar o painel administrativo?" S && painel=1
-
   cp .env.example .env
-  grava_env IPS_LIBERADOS "$ips"
-  grava_env ESUS_DOMINIO "$dom"
-  grava_env ESUS_UPSTREAM "$ups"
-  grava_env ESUS_SSL letsencrypt
-  grava_env LETSENCRYPT_EMAIL "$email"
-  grava_env ORG_NOME "Sistema fornecido pela Prefeitura Municipal de $municipio"
-  grava_env ORG_SETOR "$setor"
+  grava_env IPS_LIBERADOS "$locais"
+  grava_env SISTEMAS ESUS
+  grava_env ESUS_ATIVO 0
+  grava_env ESUS_DOMINIO ""
   grava_env SAIS_ATIVO 0
-  grava_env PAINEL "$painel"
+  grava_env PAINEL 1
   chmod 600 .env
-  echo; echo "Configuração salva em .env (para mudar depois: edite o .env e rode este comando de novo)."
-fi
-
-if [ "$usar_existente" = 0 ]; then   # configuração nova: confere o que depende dela (portas, e-SUS, domínio)
-  echo; ./scripts/verificar-requisitos.sh --env .env || { echo "A configuração foi salva em .env; corrija o que faltou e rode de novo."; exit 1; }
+  echo "Instalação nova: os sistemas (e-SUS e outros) são cadastrados depois, pelo painel administrativo."
+  if [ -n "$locais" ]; then echo "Rede local deste servidor (abre o painel): $locais"
+  else echo "Nenhuma rede local encontrada: o painel abre por um túnel SSH (instruções no fim)."; fi
+  echo; ./scripts/verificar-requisitos.sh --env .env || { echo "Corrija o que faltou e rode de novo."; exit 1; }
 fi
 export REQUISITOS_OK=1   # o instalar.sh não repete a verificação
 
@@ -191,7 +123,13 @@ fi
 
 echo
 echo "=============================================================="
-echo " Pronto. Teste: no celular, sem Wi-Fi, abra https://<seu domínio>/reset"
-echo " Deve aparecer a página de bloqueio. O e-SUS normal continua abrindo."
+if grep -qs '[0-9]' saida/linux/acesso-restrito/portas-sistemas.conf; then   # há sistema publicado
+  echo " Pronto. Teste: no celular, sem Wi-Fi, abra https://<seu domínio>/reset"
+  echo " Deve aparecer a página de bloqueio. O e-SUS normal continua abrindo."
+else
+  echo " Pronto: a proxy está instalada, mas ainda não protege nenhum sistema"
+  echo " (o e-SUS segue como estava). Abra o painel no endereço acima para"
+  echo " criar o administrador e cadastrar o e-SUS."
+fi
 echo " Verificar se está tudo certo:  sudo acesso-restrito diagnostico"
 echo "=============================================================="

@@ -93,25 +93,52 @@ confere "verificação prévia: sem root é recusada" 1 "$(cd "$TRAB/repo" && se
 nginx_antes="$(command -v nginx || echo nenhum)"; pac_antes="$(dpkg -l 2>/dev/null | wc -l)"
 python3 -c 'import socket,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("0.0.0.0", 80)); s.listen(1); time.sleep(300)' & pid_80=$!
 sleep 1
-(cd "$TRAB/repo" && printf '%s\n' 203.0.113.10 n "$DOM" "" ci@exemplo.org "Municipio Teste" "" | ./instalar-linux.sh >"$TRAB/req-guiado.log" 2>&1); r=$?
+(cd "$TRAB/repo" && ./instalar-linux.sh </dev/null >"$TRAB/req-guiado.log" 2>&1); r=$?
 kill "$pid_80" 2>/dev/null; wait "$pid_80" 2>/dev/null
-confere "porta 80 de outro programa: instalação guiada aborta na verificação" sim "$([ "$r" != 0 ] && grep -q 'porta 80 ocupada por: python3' "$TRAB/req-guiado.log" && echo sim || echo nao)"
+confere "porta 80 de outro programa: instalação aborta na verificação" sim "$([ "$r" != 0 ] && grep -q 'porta 80 ocupada por: python3' "$TRAB/req-guiado.log" && echo sim || echo nao)"
 confere "abortou sem mexer em nada (nginx, pacotes, configuração)" "$nginx_antes $pac_antes nao nao" \
   "$(command -v nginx || echo nenhum) $(dpkg -l 2>/dev/null | wc -l) $([ -e /etc/nginx/acesso-restrito ] && echo sim || echo nao) $([ -e "$TRAB/repo/.env" ] && echo sim || echo nao)"
-# respostas: IP da Secretaria; "n" para liberar a rede local (se a máquina não tiver rede local
-# a pergunta não aparece, o "n" vira um domínio inválido e o domínio é perguntado de novo);
-# domínio; endereço interno (padrão); e-mail; município; setor (padrão)
-(cd "$TRAB/repo" && printf '%s\n' 203.0.113.10 n "$DOM" "" ci@exemplo.org "Municipio Teste" "" | ./instalar-linux.sh >"$TRAB/guiado.log" 2>&1); r=$?
-confere "instalação guiada (instalar-linux.sh) sem erro" 0 "$r"
-[ "$r" = 0 ] || { tail -30 "$TRAB/guiado.log"; anota error "instalar-linux.sh (guiado)" "$(tail -25 "$TRAB/guiado.log")"; }
-confere "guiado: .env só para o root (600)" 600 "$(stat -c %a "$TRAB/repo/.env" 2>/dev/null)"
-confere "guiado: respostas gravadas no .env" sim "$(grep -qx "ESUS_DOMINIO=$DOM" "$TRAB/repo/.env" && grep -qx 'IPS_LIBERADOS=203.0.113.10' "$TRAB/repo/.env" && grep -qx 'LETSENCRYPT_EMAIL=ci@exemplo.org' "$TRAB/repo/.env" && echo sim || echo nao)"
-c="$(cod $FORA /reset)"; confere "guiado: /reset bloqueado de fora (certificado provisório)" "404 sim" "$c $(generica)"
-c="$(cod $FORA /)"; confere "guiado: e-SUS abre de fora" 200 "$c"
-# mudar a configuração depois (documentação): .env na pasta do pacote e o mesmo comando, respondendo S
+# instalação nova: o instalador só instala (nenhuma pergunta). Sobe só o painel; nenhum sistema ainda
+(cd "$TRAB/repo" && ./instalar-linux.sh </dev/null >"$TRAB/guiado.log" 2>&1); r=$?
+confere "instalação nova (instalar-linux.sh, sem perguntas) sem erro" 0 "$r"
+[ "$r" = 0 ] || { tail -30 "$TRAB/guiado.log"; anota error "instalar-linux.sh (nova)" "$(tail -25 "$TRAB/guiado.log")"; }
+confere "nova: .env só para o root (600)" 600 "$(stat -c %a "$TRAB/repo/.env" 2>/dev/null)"
+confere "nova: painel ligado e nenhum sistema" sim "$(grep -qx 'PAINEL=1' "$TRAB/repo/.env" && grep -qx 'ESUS_ATIVO=0' "$TRAB/repo/.env" && grep -qx 'SISTEMAS=ESUS' "$TRAB/repo/.env" && echo sim || echo nao)"
+confere "nova: o nginx não ocupa a 80 nem a 443" 0 "$(ss -ltnpH 2>/dev/null | grep nginx | grep -cE ':(80|443) ')"
+confere "nova: painel na porta da rede interna (8090)" 1 "$(ss -ltnpH 2>/dev/null | grep nginx | grep -cE '0\.0\.0\.0:8090 ')"
+confere "nova: o e-SUS segue como estava (8080 direto)" 200 "$(curl -s -m 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/ 2>/dev/null)"
+confere "nova: o instalador explica o próximo passo (painel)" sim "$(grep -q 'ainda não protege nenhum sistema' "$TRAB/guiado.log" && echo sim || echo nao)"
+acesso-restrito diagnostico > "$TRAB/diag-nova.txt" 2>&1; r=$?
+confere "nova: diagnóstico sem erros (sem sistema)" 0 "$r"; [ "$r" = 0 ] || anota error "diagnóstico (nova)" "$(grep ERRO "$TRAB/diag-nova.txt")"
+s="$(acesso-restrito painel setup 2>&1)"; chave_n="$(sed -n 's/^CHAVE DE INSTALAÇÃO: //p' <<<"$s")"
+c="$(curl -s -m 15 --interface 127.0.0.1 -o /dev/null -w '%{http_code} %{redirect_url}' http://127.0.0.1:8090/login 2>/dev/null)"
+confere "nova: o painel leva à configuração inicial" "303 http://127.0.0.1:8090/setup" "$c"
+# o primeiro sistema, pelo mesmo caminho do assistente do painel (config aplicar): o e-SUS passa a valer
+cat > "$TRAB/primeiro.env" <<EOF
+IPS_LIBERADOS=203.0.113.10
+LETSENCRYPT_EMAIL=ci@exemplo.org
+SISTEMAS=ESUS
+ESUS_ATIVO=1
+ESUS_NOME=e-SUS PEC
+ESUS_DOMINIO=$DOM
+ESUS_UPSTREAM=http://127.0.0.1:8080
+ESUS_SSL=arquivo
+ESUS_SSL_CERT=$CERTS/fullchain.pem
+ESUS_SSL_KEY=$CERTS/srv.key
+ESUS_ROTAS_RESTRITAS=/reset
+ESUS_PROTEGER_GRAPHQL_RESET=1
+EOF
+AR_QUEM=painel/ci acesso-restrito config aplicar "$TRAB/primeiro.env" >"$TRAB/primeiro.log" 2>&1; r=$?
+confere "primeiro sistema aplicado (config aplicar, como o painel)" 0 "$r"
+[ "$r" = 0 ] || anota error "config aplicar (primeiro sistema)" "$(tail -20 "$TRAB/primeiro.log"; tail -20 /etc/sentinela-lite/ultima-instalacao.log 2>/dev/null)"
+c="$(cod $FORA /reset)"; confere "primeiro sistema: /reset bloqueado de fora" "404 sim" "$c $(generica)"
+c="$(cod $FORA /)"; confere "primeiro sistema: e-SUS abre de fora pela proxy" 200 "$c"
+# volta ao ponto de partida dos outros cenários: sem painel.env (o .env de teste é que vale) e sem chave de setup
+rm -f /etc/sentinela-lite/painel.env /var/lib/sentinela-painel/setup-chave.json
+# mudar a configuração depois (documentação): .env na pasta do pacote e o mesmo comando
 cp "$TRAB/.env" "$TRAB/repo/.env"
-(cd "$TRAB/repo" && printf 'S\n' | ./instalar-linux.sh >"$TRAB/instalar.log" 2>&1); r=$?
-confere "mudar a configuração (S = usar o .env da pasta)" 0 "$r"
+(cd "$TRAB/repo" && ./instalar-linux.sh </dev/null >"$TRAB/instalar.log" 2>&1); r=$?
+confere "mudar a configuração (o .env da pasta vale)" 0 "$r"
 [ "$r" = 0 ] || { tail -30 "$TRAB/instalar.log"; anota error "log do instalar.sh" "$(tail -25 "$TRAB/instalar.log")"; }
 confere "nginx sem vulnerabilidades conhecidas" 0 "$(/etc/nginx/acesso-restrito/verificar-nginx.sh >/dev/null 2>&1; echo $?)"
 casa="$(getent passwd "${SUDO_USER:-root}" | cut -d: -f6)"

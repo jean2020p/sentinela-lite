@@ -137,12 +137,12 @@ if ($lim['TEMPO_LIMITE_CLIENTE'] -ne '0') {
 }
 
 # ---- IPs liberados e Cloudflare --------------------------------------------
-$geo = '127.0.0.1 1;'
+$geo = "127.0.0.1 1;`n::1 1;"   # o proprio servidor (localhost em IPv6 tambem)
 foreach ($ip in Get-Lista (Get-Valor 'IPS_LIBERADOS')) {
     Assert-Formato 'IPS_LIBERADOS' $ip $RX_IP
-    if ($ip -ne '127.0.0.1') { $geo += "`n$ip 1;" }
+    if ($ip -ne '127.0.0.1' -and $ip -ne '::1') { $geo += "`n$ip 1;" }
 }
-if ($geo -eq '127.0.0.1 1;') { Stop-Erro 'Defina IPS_LIBERADOS (IP publico da rede interna).' }
+if ($geo -eq "127.0.0.1 1;`n::1 1;") { Stop-Erro 'Defina IPS_LIBERADOS (IP publico da rede interna).' }
 
 # ---- clientes: varios municipios/empresas isolados no mesmo servidor ----------------
 # Cada cliente tem rede interna propria (<C>_IPS_LIBERADOS, somada a IPS_LIBERADOS geral)

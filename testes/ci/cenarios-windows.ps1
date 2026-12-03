@@ -553,6 +553,9 @@ $c = & curl.exe -s -m 30 -c $J2 -b $J2 --interface 127.0.0.1 -o NUL -w '%{http_c
     --data-urlencode "pre=$pre" --data-urlencode 'chave=AAAAA-BBBBB-CCCCC-DDDDD-EEEEE' --data-urlencode 'login=admin' `
     --data-urlencode 'senha=cavalo-bateria-grampo-9' --data-urlencode 'senha2=cavalo-bateria-grampo-9' 'http://127.0.0.1:8090/setup' 2>$null
 Confere 'setup com a chave errada: recusado' '403' "$c"
+# a tela devolvida ja traz um token "pre" novo (como o navegador faria, usa o formulario novo)
+$h = (& curl.exe -s -m 30 -c $J2 -b $J2 --interface 127.0.0.1 'http://127.0.0.1:8090/setup' 2>$null) -join "`n"
+$pre = ''; if ($h -match 'name="pre" value="([0-9a-f]+)"') { $pre = $Matches[1] }
 $c = & curl.exe -s -m 30 -c $J2 -b $J2 --interface 127.0.0.1 -o NUL -w '%{http_code} %{redirect_url}' -H 'Origin: http://127.0.0.1:8090' `
     --data-urlencode "pre=$pre" --data-urlencode "chave=$chave" --data-urlencode 'login=admin' `
     --data-urlencode 'senha=cavalo-bateria-grampo-9' --data-urlencode 'senha2=cavalo-bateria-grampo-9' 'http://127.0.0.1:8090/setup' 2>$null

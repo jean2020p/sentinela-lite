@@ -606,6 +606,8 @@ c="$(sc -o /dev/null -w '%{http_code}' -H 'Origin: http://127.0.0.1:8090' --data
      --data-urlencode chave=AAAAA-BBBBB-CCCCC-DDDDD-EEEEE --data-urlencode login=admin \
      --data-urlencode senha=cavalo-bateria-grampo-9 --data-urlencode senha2=cavalo-bateria-grampo-9 http://127.0.0.1:8090/setup)"
 confere "setup com a chave errada: recusado" 403 "$c"
+# a tela devolvida já traz um token "pre" novo (como o navegador faria, usa o formulário novo)
+pre="$(sc http://127.0.0.1:8090/setup | grep -oE 'name="pre" value="[0-9a-f]+"' | sed 's/.*value="//; s/"$//')"
 c="$(sc -o /dev/null -w '%{http_code} %{redirect_url}' -H 'Origin: http://127.0.0.1:8090' --data-urlencode "pre=$pre" \
      --data-urlencode "chave=$chave" --data-urlencode login=admin \
      --data-urlencode senha=cavalo-bateria-grampo-9 --data-urlencode senha2=cavalo-bateria-grampo-9 http://127.0.0.1:8090/setup)"

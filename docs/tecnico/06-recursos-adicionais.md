@@ -31,7 +31,7 @@ Um atacante na internet não consegue explorar uma falha num sistema que ele nem
 | | Linux | Windows |
 |---|---|---|
 | 1. Editar | `nano .env` (na pasta do projeto) | menu Iniciar → **Alterar configuração**, seção 5 (marque ou desmarque). Para variáveis sem campo na janela: **Configuração avançada (.env)** |
-| 2. Aplicar | `sudo ./instalar-linux.sh`, respondendo **S** para usar a configuração existente | na janela, **Salvar e aplicar**. Depois de editar o `.env` à mão: **Reaplicar configuração** |
+| 2. Aplicar | `sudo ./instalar-linux.sh` (usa o `.env` da pasta) | na janela, **Salvar e aplicar**. Depois de editar o `.env` à mão: **Reaplicar configuração** |
 | 3. Conferir | `sudo acesso-restrito diagnostico` | menu Iniciar → **Verificar se está tudo certo** |
 
 Toda aplicação tem backup e reversão automáticos (veja [Backup e reversão](07-backup-e-reversao.md#como-funciona-o-backup)). Para desligar um recurso, volte a variável para o valor padrão e aplique de novo.
@@ -230,7 +230,7 @@ A 8443 é só o padrão. Use outra porta quando a 8443 já estiver em uso no ser
 |---|---|
 | **Windows (depois de instalado)** | Menu Iniciar → **Alterar configuração** → campo **"Porta dos agentes"** (seção 5) → **Salvar e aplicar** |
 | **Windows (instalação silenciosa)** | `/PROXYRESTRITA=1 /PORTAAGENTES=9443` |
-| **Linux** | No `.env`, `PORTA_AGENTES=9443`, e aplique com `sudo ./instalar-linux.sh` (responda **S** para usar a configuração existente) |
+| **Linux** | No `.env`, `PORTA_AGENTES=9443`, e aplique com `sudo ./instalar-linux.sh` (usa o `.env` da pasta) |
 
 - Vale qualquer porta de 1 a 65535, **menos** 80, 443, `OUVINTE_PORTA` (18090) e `INSPECAO_PORTA` (18089). O gerador recusa essas.
 - Ao aplicar, o nginx passa a escutar na porta nova e o firewall do servidor troca a liberação da porta antiga pela nova, sozinhos.

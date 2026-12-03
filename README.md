@@ -39,9 +39,11 @@ cd sentinela-lite-<versão>
 sudo ./instalar-linux.sh
 ```
 
+O instalador **só instala**, sem perguntas e sem mexer no e-SUS. No fim, ele abre (Windows) ou mostra (Linux) o endereço do **painel administrativo**. Lá você cria o administrador e cadastra o e-SUS (domínio, IP da Secretaria e e-mail do certificado), e é ao aplicar esse cadastro que a proteção passa a valer.
+
 O agente das UBS (opcional) também está em Releases, para Windows e Linux.
 
-Os detalhes de cada tela e de cada pergunta estão no **[Guia passo a passo](docs/GUIA.md)**.
+O passo a passo, tela por tela, está no **[Guia](docs/GUIA.md)**.
 
 O que mudou em cada versão: [CHANGELOG.md](CHANGELOG.md).
 

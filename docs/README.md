@@ -18,7 +18,7 @@ Para a equipe de TI e para quem quer entender por dentro. Cada página trata de 
 |---|---|---|
 | 1 | **[Como funciona](tecnico/01-como-funciona.md)** | Por que bloquear só a URL não basta, a inspeção das operações GraphQL, as respostas genéricas, as rotas próprias e a porta interna do sistema |
 | 2 | **[Configuração (`.env`)](tecnico/02-configuracao.md)** | Todas as variáveis, os recursos de segurança que podem ser desligados e o certificado HTTPS |
-| 3 | **[Instalação no Linux](tecnico/03-instalacao-linux.md)** | O instalador guiado, o passo a passo manual e o que fica rodando no servidor |
+| 3 | **[Instalação no Linux](tecnico/03-instalacao-linux.md)** | O instalador (sem perguntas), o passo a passo manual e o que fica rodando no servidor |
 | 4 | **[Instalação no Windows](tecnico/04-instalacao-windows.md)** | O instalador gráfico, a instalação manual, a compilação do instalador e as limitações do nginx para Windows |
 | 5 | **[e-SUS de produção](tecnico/05-esus-producao.md)** | Como a instalação prepara o e-SUS com backup e como devolvê-lo ao estado original |
 | 6 | **[Recursos adicionais](tecnico/06-recursos-adicionais.md)** | Zonas de segurança, agentes das UBS e suas portas, firewall restrito, proxy fechada no firewall (e como trocar a porta dos agentes) e autodiagnóstico |

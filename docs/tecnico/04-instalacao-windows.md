@@ -16,20 +16,20 @@ Não depende de Git, Python, OpenSSL, gpg nem de nada instalado antes: usa só o
 | Etapa | O que acontece |
 |---|---|
 | Pasta | `C:\Program Files\nginx-acesso-restrito` (o agente da UBS vai para `C:\Program Files\nginx-acesso-restrito-agente`). Em `C:\`, qualquer usuário consegue criar pastas e arquivos; em `Program Files`, só Administradores alteram. Os dados em `C:\ProgramData\nginx-acesso-restrito-ip` (estado original, backups com as chaves dos certificados, backup do e-SUS) ficam restritos a SYSTEM e Administradores |
-| Configurações adicionais | Tela própria, com as opções **desmarcadas**: zonas de segurança, agentes das UBS, firewall restrito e proxy fechada no firewall, cada uma explicada. Com o firewall restrito ou a proxy fechada, uma tela a mais pede os **IPs da equipe de TI**. Veja [Configurações adicionais](06-recursos-adicionais.md#configurações-adicionais-opcionais) |
-| Assistente (1ª instalação) | Pergunta os **IPs liberados**, o **domínio** e o **endereço interno** do e-SUS, o **e-mail do Let's Encrypt** e os **textos da página**. Vira o `proxy\.env` |
+| Perguntas | **Nenhuma**: só os Termos. A 1ª instalação cria o `proxy\.env` mínimo: `PAINEL=1`, `LIBERAR_REDE_LOCAL=1` e `SISTEMAS=ESUS` com `ESUS_ATIVO=0`. O nginx sobe **só com o painel** (porta 8090, rede interna), sem ocupar a 80/443, e o e-SUS não é tocado |
+| Configuração inicial | A última tela mostra o endereço e a chave de instalação; **Concluir** abre o navegador na [configuração inicial](10-painel.md#configuração-inicial-criar-o-administrador). Lá se cria o administrador e se cadastra o e-SUS (domínio, endereço interno, rede interna, e-mail do certificado e textos da página). Ao aplicar, a reconfiguração prepara o e-SUS e emite o certificado |
 | Configuração | `configurar-windows.ps1`: gera e instala com **backup e reversão automática** (se o `nginx -t` falhar, nada muda) |
 | Serviço | `nginx-acesso-restrito` via NSSM, início automático, conta **LocalService** (sem privilégios; volta para SYSTEM só se não subir) |
 | Permissões | Só administradores alteram a pasta; o serviço escreve apenas em `logs\` e `temp\`; certificados legíveis só pelo serviço |
-| Firewall | Libera 80/443 para o `nginx.exe` (e a `PORTA_AGENTES`, padrão 8443, com a proxy fechada no firewall) e **fecha para fora a porta interna** do e-SUS (8080). **Só funciona com o Firewall do Windows ligado**: se estiver desligado na rede em uso, o instalador avisa (a proxy seria contornada pela 8080) |
-| Certificado | Emitido **na própria instalação**, com o win-acme embutido, e renovado sozinho. Se não puder ser emitido, por exemplo porque o domínio ainda não aponta para o servidor ou a porta 80 está fechada, o instalador explica o motivo e a proteção segue no ar com um certificado provisório. Para tentar de novo: menu Iniciar → *Emitir certificado HTTPS* |
+| Firewall | Libera para o `nginx.exe` a 80, a 443 (com sistema cadastrado), a porta do painel (8090; quem não é da rede interna tem a conexão fechada pelo nginx) e, com a proxy fechada no firewall, a `PORTA_AGENTES` (padrão 8443). **Fecha para fora a porta interna** do e-SUS (8080). **Só funciona com o Firewall do Windows ligado**: se estiver desligado na rede em uso, o instalador avisa (a proxy seria contornada pela 8080) |
+| Certificado | Emitido ao aplicar o primeiro sistema (ou na instalação automatizada, com `/DOMINIO=`), com o win-acme embutido, e renovado sozinho. Se não puder ser emitido, por exemplo porque o domínio ainda não aponta para o servidor ou a porta 80 está fechada, o instalador explica o motivo e a proteção segue no ar com um certificado provisório. Para tentar de novo: menu Iniciar → *Emitir certificado HTTPS* |
 | Rede local | Opção marcada por padrão: a faixa local do servidor (ex.: `192.168.0.0/24`) é detectada sozinha e liberada. Com o servidor dentro da Secretaria, os computadores chegam por ela, não pelo IP público |
 | Tarefas | Verificação diária de CVEs (Log de Eventos), conferência diária ("Verificar se está tudo certo") e atualização automática do nginx. A assinatura de cada versão nova é conferida pelo próprio .NET (`assinatura-pgp.ps1`) |
 | Atualização | Rodar o instalador novo: detecta a versão, **bloqueia downgrade**, preserva `.env`, certificados, logs e backups. Mantém a pasta da instalação anterior. Para levar uma instalação antiga de `C:\nginx-acesso-restrito` para `Program Files`: desinstale (o backup vai para o `ProgramData`) e instale de novo com `/RESTAURAR=1`. Zonas, bloqueios, agentes e certificados voltam |
-| Menu Iniciar | **Alterar configuração** (janela com os campos; valida, salva e aplica; se falhar, volta a anterior), **Verificar se está tudo certo**, **Emitir certificado HTTPS**, **Zonas e bloqueios de IP** (menu com bloqueios, unidades e agentes), Backups e reversão, Configuração avançada (`.env`), Log da instalação, Licença, Desinstalar |
+| Menu Iniciar | **Painel administrativo**, **Painel: criar administrador** (gera a chave de instalação de novo), **Reaplicar configuração**, **Verificar conexão com o e-SUS**, **Alterar configuração** (janela com os campos; valida, salva e aplica; se falhar, volta a anterior), **Verificar se está tudo certo**, **Emitir certificado HTTPS**, **Zonas e bloqueios de IP** (menu com bloqueios, unidades e agentes), Backups e reversão, Configuração avançada (`.env`), Log da instalação, Licença, Desinstalar |
 | Desinstalador | Ícone próprio. Faz backup da configuração em `C:\ProgramData\nginx-acesso-restrito-ip`, remove serviço, firewall, tarefas e a pasta |
 
-**Instalação sem perguntas (em lote):**
+**Instalação em lote (sem nenhuma tela):** `/VERYSILENT` sozinho instala como acima (só o painel; o e-SUS se cadastra depois, no navegador). Com `/DOMINIO=`, a instalação já cadastra o e-SUS, sem passar pelo painel:
 
 ```bat
 sentinela-lite_setup_v<versão>_Windows.exe /VERYSILENT /IPS=203.0.113.10 /DOMINIO=esus.seumunicipio.uf.gov.br /EMAIL=ti@seumunicipio.uf.gov.br
@@ -37,12 +37,13 @@ sentinela-lite_setup_v<versão>_Windows.exe /VERYSILENT /IPS=203.0.113.10 /DOMIN
 
 | Parâmetro | Obrigatório | O que define |
 |---|---|---|
-| `/IPS=` | sim (ou `/REDELOCAL=1`) | IP público da Secretaria e outras redes internas, separados por vírgula |
-| `/DOMINIO=` | sim | Domínio do e-SUS |
-| `/EMAIL=` | sim | E-mail do certificado Let's Encrypt |
+| `/IPS=` | com `/DOMINIO` (ou `/REDELOCAL=1`) | IP público da Secretaria e outras redes internas, separados por vírgula |
+| `/DOMINIO=` | não | Domínio do e-SUS. Com ele, a instalação já cadastra o e-SUS (modo automatizado) e os outros parâmetros valem |
+| `/EMAIL=` | com `/DOMINIO` | E-mail do certificado Let's Encrypt |
 | `/UPSTREAM=` | não (`http://127.0.0.1:8080`) | Endereço interno do e-SUS |
 | `/MUNICIPIO=` | não | Município, na página de bloqueio |
 | `/REDELOCAL=0` | não (padrão `1`) | Não liberar a rede local do servidor |
+| `/PAINEL=0` | não (padrão `1`) | Com `/DOMINIO`: instalar sem o painel administrativo |
 | `/ZONAS=1`, `/AGENTES=1`, `/FIREWALL=1`, `/PROXYRESTRITA=1` | não (desligados) | [Recursos adicionais](06-recursos-adicionais.md#configurações-adicionais-opcionais). `/AGENTES` liga junto as zonas; `/PROXYRESTRITA` liga os outros três |
 | `/GESTAO=` | com `/FIREWALL` ou `/PROXYRESTRITA` | IPs fixos da equipe de TI |
 | `/PORTAAGENTES=` | não (`8443`) | Porta do sinal dos agentes com a proxy fechada |

@@ -14,7 +14,8 @@ Este guia é para quem **não é especialista**. No Windows tudo é feito com cl
 - [1.1 Separar as informações antes de instalar](#11-separar-as-informações-antes-de-instalar)
 - [1.2 Instalar no Windows](#12-instalar-no-windows)
 - [1.3 Instalar no Linux](#13-instalar-no-linux)
-- [1.4 O que acontece com o e-SUS na instalação](#14-o-que-acontece-com-o-e-sus-na-instalação)
+- [1.4 Configuração inicial no navegador](#14-configuração-inicial-no-navegador)
+- [1.5 O que acontece com o e-SUS](#15-o-que-acontece-com-o-e-sus)
 
 **Parte 2. Conferir e usar no dia a dia**
 - [2.1 Conferir se a proteção está funcionando](#21-conferir-se-a-proteção-está-funcionando)
@@ -46,21 +47,23 @@ Este guia é para quem **não é especialista**. No Windows tudo é feito com cl
 
 ## Parte 1. Instalar
 
+O instalador **só instala**: não faz nenhuma pergunta e **não mexe no e-SUS**. Depois, no navegador, você cria o administrador e cadastra o e-SUS pelo **painel administrativo**. É só ao aplicar esse cadastro que a proteção passa a valer.
+
 ### 1.1 Separar as informações antes de instalar
 
-O instalador vai pedir:
+O painel vai pedir, depois de instalar:
 
 | Informação | Exemplo | Como conseguir |
 |---|---|---|
-| **IP público da Secretaria** | `203.0.113.10` | Num computador da Secretaria, abra o site <https://ifconfig.me>. O número que aparece é o IP. O instalador tem um link para isso |
+| **IP público da Secretaria** | `203.0.113.10` | Num computador da Secretaria, abra o site <https://ifconfig.me>. O número que aparece é o IP |
 | **Endereço do e-SUS (domínio)** | `esus.seumunicipio.uf.gov.br` | É o endereço que os profissionais digitam no navegador. Se não souber, pergunte a quem cuida do site ou do domínio da Prefeitura |
 | **E-mail** | `ti@seumunicipio.uf.gov.br` | Recebe os avisos do certificado de segurança (cadeado do navegador) |
 
-Antes de instalar, confira:
+Antes de cadastrar o e-SUS no painel, confira:
 
 - [ ] O endereço do e-SUS (domínio) já leva a este servidor. Se o e-SUS já é acessado de fora por esse endereço, está certo.
 - [ ] As **portas 80 e 443** do servidor estão liberadas para a internet. Elas costumam ser liberadas no roteador da Secretaria pela empresa de internet ou pela TI. Se depois for ligar a [proxy fechada no firewall](#45-proxy-fechada-no-firewall-o-e-sus-só-para-as-redes-confiáveis-e-as-ubs-com-agente), libere também a porta dos agentes (**8443**).
-- [ ] Os usuários foram avisados: o e-SUS **reinicia** durante a instalação (de 1 a 3 minutos).
+- [ ] Os usuários foram avisados: ao aplicar o cadastro, o e-SUS **reinicia** (de 1 a 3 minutos).
 - [ ] O backup do banco do e-SUS foi feito, como de costume. O Sentinela Lite não mexe no banco, mas é boa prática antes de qualquer manutenção.
 - [ ] Você está num usuário **Administrador** do computador.
 
@@ -75,44 +78,29 @@ Antes de instalar, confira:
 
 1. Baixe o arquivo **`sentinela-lite_setup_v<versão>_Windows.exe`** na página **Releases** do repositório.
 2. Clique com o botão direito no arquivo e escolha **Executar como administrador**.
-3. Siga as telas do assistente:
+3. Aceite os **Termos** e clique em **Instalar**. Não há outras perguntas.
+4. A última tela mostra o **endereço da configuração inicial** e a **chave de instalação**. Deixe marcado **"Abrir o painel para criar o administrador"** e clique em **Concluir**: o navegador abre a tela da [seção 1.4](#14-configuração-inicial-no-navegador).
 
-| Tela | O que fazer |
-|---|---|
-| **Termos** | Leia e aceite |
-| **Rede interna** | Digite o IP público da Secretaria. Deixe marcado **"Liberar também a rede local deste servidor"** se o servidor fica dentro da Secretaria (o mais comum) |
-| **Sistema protegido** | Digite o endereço do e-SUS (domínio). Pode colar até com `https://`: o instalador ajeita sozinho. O endereço interno já vem preenchido; não mexa se não souber |
-| **Certificado HTTPS** | Digite o e-mail |
-| **Página de bloqueio** | Município e setor. Aparecem para quem for bloqueado |
-| **Configurações adicionais** | **Deixe tudo desmarcado** na primeira instalação |
-
-4. Clique em **Instalar** e aguarde. Pode levar alguns minutos, porque o e-SUS reinicia.
-
-**O instalador faz o resto sozinho, com backup de tudo:**
-
-- prepara o e-SUS para ficar atrás da proteção (veja a [seção 1.4](#14-o-que-acontece-com-o-e-sus-na-instalação));
-- cria o serviço, as regras de firewall e as tarefas automáticas;
-- **emite o certificado de segurança (HTTPS)**;
-- deixa a atualização automática e a conferência diária ligadas.
-
-Se o **Firewall do Windows estiver desligado**, o instalador avisa e oferece ligar: responda **Sim**.
-
-Se o certificado não puder ser emitido na hora, o instalador explica o motivo. Veja a [seção 3.1](#31-o-navegador-mostra-não-seguro). A proteção funciona do mesmo jeito.
+O instalador cria o serviço, as regras de firewall e as tarefas automáticas, e deixa a atualização automática e a conferência diária ligadas. Se o **Firewall do Windows estiver desligado**, ele avisa e oferece ligar: responda **Sim**.
 
 **Depois de instalar**, tudo fica no menu Iniciar → **Sentinela Lite**:
 
 | Atalho | Para quê |
 |---|---|
+| **Painel administrativo** | Abre o painel no navegador (`http://localhost:8090`) |
+| **Painel: criar administrador** | Cria o administrador pelo terminal, se a chave de instalação se perdeu |
 | **Alterar configuração** | Mudar IPs, domínio, e-mail, recursos adicionais e porta dos agentes, numa janela |
 | **Configuração avançada (.env)** | Editar à mão as variáveis que não têm campo na janela (depois, use **Reaplicar configuração**) |
 | **Verificar se está tudo certo** | Confere tudo e diz o que corrigir |
-| **Emitir certificado HTTPS** | Emite o certificado de novo, se ele não saiu na instalação |
+| **Emitir certificado HTTPS** | Emite o certificado de novo, se ele não saiu ao aplicar |
 | **Zonas e bloqueios de IP** | Menu para bloquear IPs, liberar unidades e criar agentes |
 | **Backups e reversão** | Voltar uma configuração anterior |
 | **Log da instalação** | O que aconteceu na última instalação ou alteração |
 | **Desinstalar** | Remove e devolve o e-SUS como era |
 
 Na **área de trabalho** fica a pasta **"Backup nginx-acesso-restrito"**: é uma cópia de segurança. Não apague e não compartilhe.
+
+**Instalação em lote (sem nenhuma tela):** `sentinela-lite_setup_v<versão>_Windows.exe /VERYSILENT`. Com `/DOMINIO=` (e `/IPS=`, `/EMAIL=`), o e-SUS já sai cadastrado, sem passar pelo painel. Detalhes em [Instalação no Windows](tecnico/04-instalacao-windows.md).
 
 ### 1.3 Instalar no Linux
 
@@ -127,33 +115,51 @@ Funciona em Ubuntu, Debian e AlmaLinux.
 
    Ou, com o `git`: `git clone https://github.com/jean2020p/sentinela-lite.git && cd sentinela-lite`.
 
-2. Rode o instalador guiado:
+2. Rode o instalador. Ele não faz perguntas:
 
    ```bash
    sudo ./instalar-linux.sh
    ```
 
-3. Responda as perguntas, as mesmas do Windows:
+O instalador **primeiro confere o servidor** (sem mudar nada; se faltar algo que impeça, para ali e diz o que fazer). Depois instala o que faltar (nginx oficial, certbot, python3) e sobe o painel. No fim, mostra:
 
-| Pergunta | O que responder |
+- o **endereço da configuração inicial**, para abrir num computador da rede interna, por exemplo `http://192.168.0.10:8090/setup#chave=...`;
+- a **chave de instalação**;
+- como abrir por um **túnel SSH**, se não houver acesso pela rede interna.
+
+Abra esse endereço e siga a [seção 1.4](#14-configuração-inicial-no-navegador).
+
+**Não apague a pasta descompactada:** a configuração inicial (`.env`) fica nela.
+
+### 1.4 Configuração inicial no navegador
+
+1. **Administrador.** A tela "Configuração inicial" já vem com a chave de instalação preenchida. Escolha o login e a senha e clique em **Criar administrador e entrar**.
+2. **Implantar o primeiro sistema.** Em seguida o painel pede o sistema a proteger. Para o e-SUS:
+
+| Campo | O que preencher |
 |---|---|
-| IP público da Secretaria | O número de <https://ifconfig.me>, visto de um computador da Secretaria |
-| Liberar também a rede local? | **S** se o servidor fica dentro da Secretaria |
-| Domínio | O endereço do e-SUS. Pode colar com `https://`: o instalador ajeita |
-| Endereço interno | Aperte **Enter** para aceitar o padrão |
-| E-mail | O e-mail para os avisos do certificado |
-| Município e setor | Aparecem na página de bloqueio |
+| **Qual sistema** | **e-SUS PEC** (já vem escolhido) |
+| **Domínio** | O endereço do e-SUS, sem `https://` |
+| **Onde o sistema roda** | Deixe `http`, `127.0.0.1` e `8080` se o e-SUS está neste servidor |
+| **Rede interna** | O IP público da Secretaria. A rede local do servidor já vem preenchida |
+| **Certificado** | Let's Encrypt e o e-mail |
+| **Página de bloqueio** | Município e setor. Aparecem para quem for bloqueado |
 
-O instalador **primeiro confere o servidor** (sem mudar nada; se faltar algo que impeça, para ali e diz o que fazer). Depois faz o resto: instala o que faltar, prepara o e-SUS com backup, instala a proteção, emite o certificado e mostra no fim o resultado da conferência.
+3. Clique em **Revisar e aplicar**. O painel confere se o domínio existe e se o e-SUS responde; se algo parecer errado, ele avisa antes de seguir.
+4. Na tela **Aplicar configuração**, confira as alterações e clique em **Aplicar agora**. Leva de alguns segundos a poucos minutos, porque o e-SUS reinicia.
+5. Se o painel continuar abrindo, clique em **Manter a configuração nova**. Sem essa confirmação, tudo volta sozinho ao estado anterior em 2 minutos.
 
-**Não apague a pasta descompactada:** a configuração (`.env`) fica nela, e é nela que você muda a configuração depois ([2.3](#23-mudar-a-configuração-ips-domínio-e-mail)).
+Pronto: a proteção está valendo. Faça o [teste do celular](#21-conferir-se-a-proteção-está-funcionando). Outros sistemas (SAIS, regulação...) entram depois pelo mesmo caminho: painel → **Hosts** → **Implantar sistema**.
 
-### 1.4 O que acontece com o e-SUS na instalação
+**Perdeu a chave, ou ela venceu (vale 24 horas)?** Gere outra: no Windows, menu Iniciar → **Sentinela Lite** → **Painel: criar administrador**; no Linux, `sudo acesso-restrito painel setup`.
 
-Para a proteção funcionar, o e-SUS precisa ficar "atrás" dela. Se ele estiver no mesmo servidor, o instalador faz **sozinho, com backup**:
+### 1.5 O que acontece com o e-SUS
+
+Enquanto nenhum sistema está cadastrado, o Sentinela Lite **não usa as portas 80 e 443** e o e-SUS segue exatamente como estava. Ao aplicar o primeiro sistema, se o e-SUS estiver no mesmo servidor, a proteção faz **sozinha, com backup**:
 
 - desliga o HTTPS próprio do e-SUS, porque quem passa a fazer o HTTPS é o Sentinela Lite;
-- tira o e-SUS das portas 80 e 443, que passam a ser do Sentinela Lite (ele fica na porta 8080, só por dentro).
+- tira o e-SUS das portas 80 e 443, que passam a ser do Sentinela Lite (ele fica na porta 8080, só por dentro);
+- emite o certificado de segurança (HTTPS). Se ele não puder ser emitido na hora, veja a [seção 3.1](#31-o-navegador-mostra-não-seguro); a proteção funciona do mesmo jeito.
 
 A desinstalação desfaz tudo e devolve o e-SUS **exatamente** como estava. Detalhes técnicos: [e-SUS de produção](tecnico/05-esus-producao.md).
 
@@ -186,6 +192,15 @@ Cada item aparece como **OK**, **AVISO** ou **ERRO**, e cada ERRO diz o que faze
 
 **Quando:** o IP público da Secretaria mudou, outra rede precisa acessar o `/reset`, ou você quer trocar o e-mail ou os textos.
 
+**Pelo painel (recomendado):** abra o painel e use o menu **Configuração**:
+- **Hosts**: domínio, endereço interno e certificado de cada sistema;
+- **Rede e acesso**: IP da Secretaria e redes internas;
+- **Página de bloqueio**: os textos.
+
+Depois, clique em **Aplicar alterações**. O que foi configurado pelo painel vale por cima do `.env`, então mude **por ele** o que foi cadastrado nele (como o e-SUS na configuração inicial).
+
+Sem o painel, pelo `.env`:
+
 **Windows**
 
 1. Menu Iniciar → **Sentinela Lite** → **Alterar configuração**.
@@ -199,7 +214,7 @@ Se algo der errado, a configuração anterior volta sozinha e nada muda.
 ```bash
 cd sentinela-lite-<versão>      # a pasta de onde você instalou
 nano .env                       # mude o valor e salve (Ctrl+O, Enter, Ctrl+X)
-sudo ./instalar-linux.sh        # responda "S" para usar a configuração existente
+sudo ./instalar-linux.sh        # usa o .env da pasta
 ```
 
 Os nomes de cada variável estão explicados no próprio `.env` e em [Configuração](tecnico/02-configuracao.md).
@@ -355,7 +370,7 @@ Se trocar a porta depois, repita os passos 3 e 4 com a porta nova. Detalhes: [Pr
 O **nginx** (o motor da proteção) se atualiza **sozinho** todos os dias, conferindo a assinatura oficial de cada versão nova. Para atualizar o **Sentinela Lite**:
 
 - **Windows:** baixe o instalador novo em **Releases** e rode como administrador. A configuração, os certificados e os backups são mantidos.
-- **Linux:** baixe o pacote novo em **Releases** e descompacte. Copie o `.env` da pasta antiga para a nova, entre nela e rode `sudo ./instalar-linux.sh`, respondendo **S** para usar a configuração existente. Se você baixou com `git`, basta `git pull` e rodar o instalador.
+- **Linux:** baixe o pacote novo em **Releases** e descompacte. Copie o `.env` da pasta antiga para a nova, entre nela e rode `sudo ./instalar-linux.sh` (ele usa o `.env` da pasta, sem perguntar). Se você baixou com `git`, basta `git pull` e rodar o instalador.
 
 O instalador mostra o que está fazendo: **instalação nova**, **atualização da versão X para a Y** ou **reinstalação** da mesma versão. O agente das UBS também.
 

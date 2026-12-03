@@ -41,7 +41,7 @@ Em 2026 o nginx publicou mais de 35 CVEs, várias com possível execução de c�
 **Verificação automática**
 - `instalar.sh` (Linux) roda `verificar-nginx.sh` e **se recusa a instalar** sobre um nginx vulnerável. Para forçar, ciente do risco: `ACEITAR_NGINX_VULNERAVEL=1`.
 - No Windows, rode `verificar-nginx.ps1` na pasta do nginx (`-EventLog` registra o alerta no Log de Eventos).
-- Linux e Windows: a [atualização automática](03-instalacao-linux.md#instalador-guiado-e-passo-a-passo-manual) mantém o nginx em dia sem depender de alguém lembrar.
+- Linux e Windows: a [atualização automática](03-instalacao-linux.md#instalador-e-passo-a-passo-manual) mantém o nginx em dia sem depender de alguém lembrar.
 
 **Linux: use o repositório oficial do nginx.org.** O nginx das distribuições (ex.: Ubuntu 22.04 = 1.18.0 com correções aplicadas pela Canonical) recebe os patches com atraso. Em 30/11/2026, o Ubuntu 22.04 ainda tinha **7 CVEs sem correção**, entre elas a CVE-2026-118899 (loop infinito ao ler o corpo da requisição em TLS 1.3), que afeta diretamente esta proxy. Instale o pacote oficial:
 

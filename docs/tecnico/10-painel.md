@@ -13,11 +13,11 @@ Desligado (`PAINEL=0`), a configuração feita por ele continua valendo: só nã
 
 ## Ligar
 
-Na **instalação nova**, os instaladores perguntam se querem o painel, com "sim" como padrão: o do terminal (Linux) pergunta, e o gráfico (Windows) traz a opção marcada.
+Na **instalação nova**, o painel vem **sempre ligado**: os instaladores só instalam, sem perguntas, e tudo o mais se configura por ele. Sem nenhum sistema cadastrado, o nginx atende só o painel (porta 8090, rede interna) e não ocupa a 80 nem a 443; o e-SUS segue como estava. Numa atualização, vale o `PAINEL` do `.env` existente.
 
 ### Configuração inicial: criar o administrador
 
-Ao terminar, o instalador prepara a **tela de configuração inicial** (`/setup`), onde você define o login e a senha do administrador. Depois disso, você já entra no painel e configura o resto por lá.
+Ao terminar, o instalador prepara a **tela de configuração inicial** (`/setup`), onde você define o login e a senha do administrador. Em seguida o painel abre o [assistente de implantação](#implantar-um-sistema), para cadastrar o primeiro sistema.
 
 - **Windows:** o instalador mostra o endereço e, ao clicar em **Concluir**, abre o navegador nessa tela.
 - **Linux:** o instalador mostra no terminal o endereço para abrir num computador da rede interna, por exemplo `http://192.168.0.10:8090/setup#chave=...`. Se não houver acesso pela rede interna, ele mostra também como abrir por um túnel SSH.
@@ -36,6 +36,23 @@ Perdeu a chave, ou ela venceu? Gere outra; a anterior deixa de valer:
 |---|---|
 | `sudo acesso-restrito painel setup` | `.\acesso-restrito.ps1 painel setup` |
 
+### Implantar um sistema
+
+O assistente (`/implantar`) cadastra um sistema em uma tela só. Ele aparece depois da configuração inicial, na **Visão geral** enquanto não há sistema, e em **Hosts** → **Implantar sistema**.
+
+| Etapa | O que pede |
+|---|---|
+| Sistema | **e-SUS PEC** (só enquanto ele não está implantado; já traz o `/reset` e o GraphQL do reset restritos à rede interna) ou **outro sistema**, com código e nome |
+| Endereço público | O domínio |
+| Onde o sistema roda | Protocolo, endereço e porta internos (e-SUS: `http://127.0.0.1:8080`) |
+| Rede interna | `IPS_LIBERADOS`: o IP público da Secretaria e as redes locais (as do servidor já vêm preenchidas) |
+| Certificado | Let's Encrypt (com o e-mail) ou certificado próprio (caminhos do certificado e da chave) |
+| Página de bloqueio | Só no primeiro sistema: município e setor |
+
+Antes de seguir, o painel confere se o domínio resolve (e não aponta para um IP interno) e se o sistema responde no endereço interno. Se algo falhar, ele mostra o aviso; clicar de novo segue mesmo assim, por exemplo quando o domínio ainda vai ser apontado.
+
+O cadastro vai para o rascunho e o assistente termina na tela **Aplicar alterações**, que mostra as diferenças e aplica com reversão automática. Um sistema novo pede a confirmação em 2 minutos (**Manter**). Ao aplicar o primeiro sistema, a reinstalação prepara o e-SUS (se ele estiver no servidor, com backup) e emite o certificado. Ajustes finos (porta externa, cliente, zonas, rotas restritas de outros sistemas) ficam em **Hosts** → **Cadastro avançado**.
+
 ### Endereços
 
 Na **rede interna**, o painel abre em `http://<IP deste servidor>:8090`. No próprio servidor, abre em `http://localhost:8090`. É HTTP comum, sem certificado: dentro da rede não precisa de criptografia, nem do aviso de "certificado não confiável" do navegador. Essa porta só aceita a rede interna (`IPS_LIBERADOS`); de fora, a conexão é fechada.
@@ -52,7 +69,7 @@ Depois de editar o `.env`, aplique a configuração de novo:
 - **Linux:** gere e instale de novo (`./gerar.sh` e `sudo ./saida/linux/instalar.sh`, ou o `instalar-linux.sh`).
 - **Windows:** menu Iniciar > Sentinela Lite > **Reaplicar configuração**.
 
-**Instalação silenciosa ou atualização com o painel recém-ligado:** o instalador não mostra nada. Gere a chave com `painel setup` (tabela acima) e abra a tela de configuração inicial. Também dá para criar o administrador direto no terminal, sem navegador:
+**Instalação silenciosa, Linux sem terminal, ou atualização com o painel recém-ligado:** o instalador não mostra a chave. Gere a chave com `painel setup` (tabela acima) e abra a tela de configuração inicial. Também dá para criar o administrador direto no terminal, sem navegador:
 
 | Linux | Windows |
 |---|---|

@@ -1,10 +1,10 @@
 # Instalação no Linux
 
-Ubuntu, Debian e AlmaLinux: o instalador guiado, o passo a passo manual e o que fica instalado.
+Ubuntu, Debian e AlmaLinux: o instalador, o passo a passo manual e o que fica instalado.
 
-## Instalador guiado e passo a passo manual
+## Instalador e passo a passo manual
 
-Baixe o `sentinela-lite_v<versão>_Linux.tar.gz` na página **Releases** (ou clone o repositório) e rode **um comando** na pasta descompactada. Ele pergunta o que precisa, cria o `.env`, gera e instala:
+Baixe o `sentinela-lite_v<versão>_Linux.tar.gz` na página **Releases** (ou clone o repositório) e rode **um comando** na pasta descompactada. Ele **não faz perguntas**:
 
 ```bash
 tar -xzf sentinela-lite_v<versão>_Linux.tar.gz
@@ -12,9 +12,17 @@ cd sentinela-lite-<versão>
 sudo ./instalar-linux.sh
 ```
 
-Guarde essa pasta: o `.env` fica nela e é usado para mudar a configuração depois.
+Numa instalação nova, ele cria o `.env` mínimo:
 
-O `instalar.sh`, chamado por ele, instala sozinho o que faltar (`python3`, `curl`, `openssl`, `nftables`, `certbot`). Se o nginx não existir, ou se o da distribuição tiver vulnerabilidades, ele instala o **nginx oficial** do nginx.org, com backup (para não trocar: `NGINX_OFICIAL=0`). No fim, emite o certificado Let's Encrypt.
+- `IPS_LIBERADOS` com as redes locais do servidor;
+- `PAINEL=1`;
+- `SISTEMAS=ESUS` com `ESUS_ATIVO=0`.
+
+Com esse `.env`, gera e instala. O nginx sobe **só com o painel** (porta 8090, rede interna): não ocupa a 80 nem a 443, e o e-SUS não é tocado. No fim, o instalador mostra o endereço da [configuração inicial](10-painel.md#configuração-inicial-criar-o-administrador), onde se cria o administrador e se cadastra o e-SUS. Ao aplicar esse cadastro, a proteção passa a valer: a reinstalação prepara o e-SUS (`ESUS_PREPARAR`) e emite o certificado.
+
+Com um `.env` já na pasta, ele usa esse `.env`, sem perguntar. Guarde a pasta.
+
+O `instalar.sh`, chamado por ele, instala sozinho o que faltar (`python3`, `curl`, `openssl`, `nftables`, `certbot`). Se o nginx não existir, ou se o da distribuição tiver vulnerabilidades, ele instala o **nginx oficial** do nginx.org, com backup (para não trocar: `NGINX_OFICIAL=0`). Com sistema cadastrado, emite o certificado Let's Encrypt.
 
 Passo a passo manual, para quem prefere:
 
@@ -30,7 +38,7 @@ O primeiro `server` carregado vira o padrão da 443. Se o servidor já tem outro
 sudo CONFD=/etc/nginx/sites-enabled CONF_NOME=zz-acesso-restrito.conf ./saida/linux/instalar.sh
 ```
 
-**Mudar a configuração depois:** edite o `.env` na pasta do projeto e rode `sudo ./instalar-linux.sh` de novo, respondendo **S** para usar a configuração existente. Os recursos adicionais (zonas, agentes, firewall restrito, proxy fechada no firewall) se ligam assim: veja [Recursos adicionais](06-recursos-adicionais.md#configurações-adicionais-opcionais).
+**Mudar a configuração depois:** pelo [painel](10-painel.md) (o que ele grava vale por cima do `.env`), ou edite o `.env` na pasta do projeto e rode `sudo ./instalar-linux.sh` de novo. Os recursos adicionais (zonas, agentes, firewall restrito, proxy fechada no firewall) se ligam assim: veja [Recursos adicionais](06-recursos-adicionais.md#configurações-adicionais-opcionais).
 
 O `instalar.sh` também deixa o servidor **se cuidando sozinho** (cada item é desativável, veja [Recursos desativáveis](02-configuracao.md#recursos-desativáveis)):
 

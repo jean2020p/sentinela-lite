@@ -2,7 +2,7 @@
 
 O número segue `MAIOR.MENOR.CORREÇÃO`: **MENOR** traz melhorias e correções sem obrigar a refazer a configuração; **MAIOR** avisa que algo muda na forma de configurar.
 
-**Como atualizar:** baixe a versão nova na página [Releases](https://github.com/jean2020p/sentinela-lite/releases). No Windows, execute o instalador novo por cima. No Linux, descompacte, copie o `.env` da pasta antiga para a nova e rode `sudo ./instalar-linux.sh` respondendo **S** (veja o [Guia, 5.1](docs/GUIA.md#51-atualizar-para-uma-versão-nova)).
+**Como atualizar:** baixe a versão nova na página [Releases](https://github.com/jean2020p/sentinela-lite/releases). No Windows, execute o instalador novo por cima. No Linux, descompacte, copie o `.env` da pasta antiga para a nova e rode `sudo ./instalar-linux.sh` (veja o [Guia, 5.1](docs/GUIA.md#51-atualizar-para-uma-versão-nova)).
 
 ## 1.1.0 (dezembro de 2026)
 

@@ -49,7 +49,7 @@ $sentinelaVersao = ''; $vArq = Join-Path $PSScriptRoot 'VERSION'; if (Test-Path 
 $RX_ROTA = '^/[A-Za-z0-9/_.-]+$'
 $RX_EMAIL = '^[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+\z'
 $RX_CAMINHO = '^/[A-Za-z0-9/_.-]+\z'
-$RX_ARQ = '^[A-Za-z0-9/_.:-]+\z'   # certificado proprio (sem espaco, aspas, ; ou $)
+$RX_ARQ = '^(/|[A-Za-z]:/)[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*\z'   # certificado proprio: caminho absoluto (/... ou C:/...), sem .., engine:, // nem ; $ aspas
 
 $porta = Get-Valor 'INSPECAO_PORTA' '18089'; Assert-Formato 'INSPECAO_PORTA' $porta '^[0-9]{2,5}$'
 $tlsProt = Get-Valor 'TLS_PROTOCOLOS' 'TLSv1.2 TLSv1.3'; Assert-Formato 'TLS_PROTOCOLOS' $tlsProt '^TLSv1.[23]( TLSv1.3)?$'
@@ -310,7 +310,13 @@ function New-Alvo([string]$alvo) {
         $i = $hp.LastIndexOf(':')
         if ($i -ge 0 -and $hp.Substring($i + 1) -match '^\d+$') { $h = $hp.Substring(0, $i); $pt = $hp.Substring($i + 1) }
         else { $h = $hp; $pt = $(if ($ups -like 'https:*') { '443' } else { '80' }) }
-        if ($h -in @('127.0.0.1', 'localhost', '[::1]')) { $portas += [int]$pt }
+        if ($h -in @('127.0.0.1', 'localhost', '[::1]')) {
+            # nunca publicar as portas internas da propria proxy (o painel confiaria nos cabecalhos do cliente)
+            if ($pt -in @((Get-Valor 'PAINEL_PORTA' '18091'), $ouvPorta, $porta)) {
+                Stop-Erro "${P}_UPSTREAM aponta para a porta $pt, interna da proxy (painel, ouvinte ou inspecao): nao permitido."
+            }
+            $portas += [int]$pt
+        }
         switch ($modo) {
             'autoassinado' {   # nao e mais aceito: o navegador avisaria "nao seguro" a todos
                 Stop-Erro "${P}_SSL=autoassinado nao e mais aceito (o navegador mostra 'nao seguro'). Use ${P}_SSL=letsencrypt (padrao) ou ${P}_SSL=arquivo (certificado valido proprio)."

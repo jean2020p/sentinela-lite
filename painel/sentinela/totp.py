@@ -5,6 +5,7 @@ import base64
 import hashlib
 import hmac
 import os
+import secrets
 import struct
 import time
 import urllib.parse
@@ -55,9 +56,11 @@ _ALFABETO = "abcdefghjkmnpqrstuvwxyz23456789"   # sem 0/o, 1/l/i
 
 
 def novos_codigos_recuperacao(qtd=10):
-    return ["-".join("".join(_ALFABETO[b % len(_ALFABETO)] for b in os.urandom(5)) for _ in range(2)) for _ in range(qtd)]
+    return ["-".join("".join(secrets.choice(_ALFABETO) for _ in range(5)) for _ in range(2)) for _ in range(qtd)]
 
 
-def hash_recuperacao(cod):
+def hash_recuperacao(cod, chave):
+    """HMAC com a chave mestra (fora do banco): uma cópia só do banco não basta para
+    descobrir os códigos por força bruta."""
     c = "".join(ch for ch in str(cod).lower() if ch.isalnum())
-    return hashlib.sha256(("sentinela-recuperacao:" + c).encode()).hexdigest()
+    return hmac.new(chave, ("sentinela-recuperacao:" + c).encode(), hashlib.sha256).hexdigest()

@@ -39,7 +39,8 @@ class ErroArquivo(Exception):
 
 def limpar_motivo(t):
     t = re.sub(r"[\x00-\x1f\x7f;{}\[\]]", "", str(t or "")).strip()
-    return t[:120]
+    # nunca começa com "-": a ferramenta leria "--confirmar", "--cliente X", "-Ip"... como opção
+    return t.lstrip("-‐‑‒–—− ")[:120]
 
 
 def rede(texto):

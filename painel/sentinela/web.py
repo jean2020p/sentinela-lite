@@ -52,6 +52,11 @@ class Config:
                       else "/var/log/nginx/acesso-restrito-access.log")
         self.log_acesso = env.get("PAINEL_LOG_ACESSO") or padrao_log
         self.ipinfo_token = env.get("PAINEL_IPINFO_TOKEN") or ""
+        # o nginx da frente se identifica com este segredo (cabeçalho X-AR-Proxy); sem ele, os
+        # cabeçalhos X-Real-IP e X-AR-Interna NÃO valem (qualquer um poderia mandá-los)
+        self.segredo_proxy = env.get("PAINEL_SEGREDO_PROXY") or ""
+        # domínios pelos quais o painel é aberto (pelo nginx); acesso direto só por 127.0.0.1/localhost
+        self.dominios = [d.strip().lower() for d in (env.get("PAINEL_DOMINIO") or "").split(",") if d.strip()]
 
 
 class Painel:
@@ -60,6 +65,7 @@ class Painel:
         os.makedirs(cfg.dados, exist_ok=True)
         self.banco = Banco(os.path.join(cfg.dados, "painel.db"))
         self.mestra = cifra.carregar_chave(os.path.join(cfg.dados, "chave-2fa"))
+        self.segredo_proxy = cfg.segredo_proxy or _segredo_arquivo(os.path.join(cfg.dados, "segredo-proxy"))
         self.servidor = servidor.Servidor(cfg.conf_dir, cfg.agente_expira)
         self.paises = origem.Paises(os.path.join(cfg.conf_dir, "listas", "paises.db"))
         if cfg.executor == "simulado":
@@ -74,6 +80,35 @@ class Painel:
             self.executor = executor.Ferramenta(cfg.ferramenta)
 
 
+def _segredo_arquivo(caminho):
+    """Segredo compartilhado com o nginx da frente (texto, permissão 600); cria se faltar."""
+    try:
+        with open(caminho, encoding="ascii") as f:
+            s = f.read().strip()
+        if re.fullmatch(r"[0-9a-f]{64}", s):
+            return s
+        raise ValueError(f"segredo do proxy inválido em {caminho}")
+    except FileNotFoundError:
+        s = os.urandom(32).hex()
+        fd = os.open(caminho, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="ascii") as f:
+            f.write(s + "\n")
+        return s
+
+
+def _igual(a, b):
+    """Comparação em tempo constante que não quebra com acentos (compare_digest só aceita ASCII em str)."""
+    return hmac.compare_digest((a or "").encode("utf-8", "replace"), (b or "").encode("utf-8", "replace"))
+
+
+RX_VOLTA = re.compile(r"/[A-Za-z0-9/_.\-]*(\?[A-Za-z0-9_.=&%:+,~\-]*)?")
+
+
+def caminho_interno(volta, padrao="/"):
+    """Só caminhos do próprio painel (nada de //, \\, esquema, TAB/CR/LF): sem redirecionamento aberto."""
+    return volta if (volta and len(volta) <= 300 and RX_VOLTA.fullmatch(volta) and not volta.startswith("//")) else padrao
+
+
 def _ip_valido(t):
     try:
         return ipaddress.ip_address(t).compressed
@@ -85,6 +120,7 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "sentinela"
     sys_version = ""
     protocol_version = "HTTP/1.1"
+    timeout = 30   # conexão parada não prende uma thread para sempre
     painel: Painel = None
     _avisos = {}   # mensagem depois de uma ação (POST -> redireciona -> GET mostra), por sessão
 
@@ -95,16 +131,29 @@ class Handler(BaseHTTPRequestHandler):
     def _preparar(self):
         self.id_req = os.urandom(8).hex()
         self.novos_cookies = []
+        self.corpo_lido = False
         par = self.client_address[0]
+        local = par.startswith("127.") or par == "::1"
         xr = _ip_valido(self.headers.get("X-Real-IP", "").strip())
-        if xr and par.startswith("127."):
+        segredo = self.headers.get("X-AR-Proxy", "")
+        self.host_ok = True
+        if local and segredo and _igual(segredo, self.painel.segredo_proxy) and xr:
+            # pelo nginx da frente (provou o segredo): o IP e a rede interna que ELE calculou
             self.ip = xr
             self.interna = self.headers.get("X-AR-Interna", "") == "1"
             self.proto = "https"
-        else:   # acesso direto no próprio servidor (assistente, túnel SSH)
+            self.host_ok = not self.painel.cfg.dominios or self._host_sem_porta() in self.painel.cfg.dominios
+        elif segredo or xr or "X-AR-Interna" in self.headers:
+            # cabeçalhos de proxy sem o segredo: alguém tentando se passar pelo nginx. Vale como de fora.
+            self.ip = xr or par
+            self.interna = False
+            self.proto = "https"
+            self.host_ok = False
+        else:   # acesso direto no próprio servidor (assistente, túnel SSH): só pelo endereço local
             self.ip = par
-            self.interna = par.startswith("127.") or par == "::1"
             self.proto = "http"
+            self.host_ok = self._host_local()
+            self.interna = local and self.host_ok
         self.cookies = {}
         try:
             c = http.cookies.SimpleCookie()
@@ -114,6 +163,17 @@ class Handler(BaseHTTPRequestHandler):
             pass
         self.caminho = urllib.parse.urlsplit(self.path).path
 
+    def _host_sem_porta(self):
+        h = self.headers.get("Host", "").strip().lower()
+        return h[:h.rindex(":")] if ":" in h and not h.endswith("]") else h
+
+    def _host_local(self):
+        """Acesso direto: o Host tem de ser o endereço local do painel (contra DNS rebinding)."""
+        porta = self.server.server_address[1]
+        h = self.headers.get("Host", "").strip().lower()
+        nomes = {"127.0.0.1", "localhost", "[::1]", self.painel.cfg.escutar}
+        return h in {f"{n}:{porta}" for n in nomes} | ({"127.0.0.1", "localhost"} if porta == 80 else set())
+
     def _form(self):
         try:
             n = int(self.headers.get("Content-Length", "0"))
@@ -122,6 +182,7 @@ class Handler(BaseHTTPRequestHandler):
         if n < 0 or n > 65536:
             raise ValueError("corpo grande demais")
         bruto = self.rfile.read(n).decode("utf-8", "replace") if n else ""
+        self.corpo_lido = True
         if "application/x-www-form-urlencoded" not in self.headers.get("Content-Type", ""):
             raise ValueError("tipo de conteúdo inesperado")
         q = urllib.parse.parse_qs(bruto, keep_blank_values=True, max_num_fields=40)
@@ -133,7 +194,7 @@ class Handler(BaseHTTPRequestHandler):
         esperado = f"{self.proto}://{host}"
         o = self.headers.get("Origin")
         if o is not None:
-            return hmac.compare_digest(o, esperado)
+            return _igual(o, esperado)
         r = self.headers.get("Referer", "")
         return bool(r) and (r == esperado or r.startswith(esperado + "/"))
 
@@ -178,10 +239,29 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(b)
 
     def ir(self, destino):
+        if any(c in destino for c in "\r\n\t\0") or not destino.startswith("/"):
+            destino = "/"   # nunca: cabeçalho injetado nem redirecionamento para fora
         self._cabecalhos(303, "text/plain; charset=utf-8", 0, {"Location": destino})
 
     def erro(self, cod):
         self.html(paginas.pagina_erro(cod, self.id_req), cod)
+
+    def send_error(self, code, message=None, explain=None):
+        """Erros do próprio http.server (linha inválida, método não suportado): mesma página e
+        mesmos cabeçalhos de segurança das outras respostas; e fecha a conexão."""
+        self.close_connection = True
+        if not hasattr(self, "id_req"):
+            self.id_req = os.urandom(8).hex()
+        self.novos_cookies, self.cookies = [], getattr(self, "cookies", {})
+        try:
+            self.html(paginas.pagina_erro(code if code in (400, 403, 404, 429) else 400, self.id_req), code)
+        except Exception:
+            super().send_error(code, message, explain)
+
+    def do_PUT(self):
+        self.send_error(405)
+
+    do_DELETE = do_PATCH = do_OPTIONS = do_TRACE = do_CONNECT = do_PUT
 
     def cookie(self, nome, valor, max_age=None, preferencia=False):
         a = f"{nome}={valor}; Path=/; Secure; HttpOnly; SameSite=Strict"
@@ -210,18 +290,34 @@ class Handler(BaseHTTPRequestHandler):
     def _tratar(self, metodo):
         try:
             self._preparar()
+            if "Transfer-Encoding" in self.headers:   # só Content-Length (nada de corpo em pedaços)
+                self.close_connection = True
+                return self.erro(400)
+            if not self.host_ok:
+                self.close_connection = True
+                return self.erro(403)
             if self.caminho.startswith("/estatico/") and metodo == "GET":
                 return self._estatico()
             self.sessao = contas.sessao(self.painel.banco, self.cookies.get(COOKIE, ""), self.painel.cfg.inatividade)
+            if self.sessao and self.sessao["etapa"] != "ok" and self.sessao["ip"] != self.ip:
+                # etapa do login (código do 2FA) presa ao IP de onde veio a senha
+                contas.encerrar(self.painel.banco, self.cookies.get(COOKIE, ""))
+                self.sessao = None
+            if self.sessao and not self.interna and not self.sessao["tem_2fa"]:
+                # sessão aberta de dentro, sem 2FA, usada de fora (cookie levado/roubado): cai
+                contas.encerrar(self.painel.banco, self.cookies.get(COOKIE, ""))
+                self.sessao = None
             if metodo == "POST":
                 if not self._origem_ok():
+                    self.close_connection = True
                     return self.erro(403)
                 try:
                     self.f = self._form()
                 except ValueError:
+                    self.close_connection = True
                     return self.erro(400)
                 if self.caminho != "/login":
-                    if not self.sessao or not hmac.compare_digest(self.f.get("csrf", ""), self.sessao["csrf"]):
+                    if not self.sessao or not _igual(self.f.get("csrf", ""), self.sessao["csrf"]):
                         return self.erro(403)
             rota = ROTAS.get((metodo, self.caminho))
             if not rota:
@@ -233,6 +329,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.ir("/login")
             rota[0](self)
         except Exception:
+            self.close_connection = True
             traceback.print_exc(file=sys.stderr)
             try:
                 self.erro(500)
@@ -246,7 +343,8 @@ class Handler(BaseHTTPRequestHandler):
         arq = os.path.join(ESTATICO, nome)
         if not os.path.isfile(arq):
             return self.erro(404)
-        b = open(arq, "rb").read()
+        with open(arq, "rb") as f:
+            b = f.read()
         tipo = "text/css; charset=utf-8" if nome.endswith(".css") else "text/javascript; charset=utf-8"
         self._cabecalhos(200, tipo, len(b))
         if self.command != "HEAD":
@@ -268,7 +366,7 @@ def login_get(h):
 
 def login_post(h):
     pre_c, pre_f = h.cookies.get(COOKIE_PRE, ""), h.f.get("pre", "")
-    if not pre_c or not hmac.compare_digest(pre_c, pre_f):
+    if not pre_c or not _igual(pre_c, pre_f):
         return h.erro(403)
     b = h.painel.banco
     if not contas.admin(b):
@@ -296,10 +394,14 @@ def dois_fatores_get(h):
 def dois_fatores_post(h):
     b = h.painel.banco
     try:
-        ok = contas.conferir_segundo_fator(b, h.painel.mestra, h.sessao["usuario_id"], h.f.get("codigo", ""), h.ip)
+        ok = contas.conferir_segundo_fator(b, h.painel.mestra, h.sessao["usuario_id"], h.f.get("codigo", ""), h.ip, h.interna)
     except contas.ErroConta as x:
         return h.html(paginas.segundo_fator(h.sessao["csrf"], str(x)), 429)
     if not ok:
+        if contas.falha_na_sessao(b, h.cookies[COOKIE]):   # erros demais nesta sessão: recomeça do login
+            contas.encerrar(b, h.cookies[COOKIE])
+            h.cookie(COOKIE, "", 0)
+            return h.ir("/login")
         return h.html(paginas.segundo_fator(h.sessao["csrf"], contas.MSG_GENERICA), 401)
     novo = contas.trocar_token(b, h.cookies[COOKIE], "ok")
     h.cookie(COOKIE, novo)
@@ -359,9 +461,7 @@ def sair(h):
 def tema(h):
     q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(h.path).query))
     v = q.get("v", "")
-    volta = q.get("volta", "/")
-    if not volta.startswith("/") or volta.startswith("//") or "\\" in volta or len(volta) > 300:
-        volta = "/"
+    volta = caminho_interno(q.get("volta", "/"))
     if v in paginas.TEMAS:
         h.cookie("tema", v, 31536000, preferencia=True)
     h.ir(volta)
@@ -496,15 +596,34 @@ def conta_get(h, aviso="", erro=""):
     h.html(paginas.layout("Minha conta", corpo, u, cs, aviso=aviso, erro=erro, ativo="/conta", volta=h.path), 400 if erro else 200)
 
 
+def _senha_confere(h, u):
+    """Senha atual, com o mesmo limite de tentativas do login (cookie roubado não testa senhas
+    à vontade). Devolve o erro ou ""."""
+    from . import senhas
+    b = h.painel.banco
+    resta = contas.reservar(b, u["login"], h.ip, h.interna)
+    erro = ""
+    if resta:
+        erro = f"muitas tentativas erradas; tente de novo em {contas._minutos(resta)} min"
+    elif not senhas.conferir(h.f.get("senha", ""), u["senha_hash"]):
+        h.audit("confirmar-identidade", "falha", detalhes={"motivo": "senha"})
+        erro = "a senha atual não confere"
+    if erro:
+        if contas.falha_na_sessao(b, h.cookies[COOKIE]):   # 5 erros na mesma sessão: ela cai
+            contas.encerrar(b, h.cookies[COOKIE])
+        return erro
+    contas._acertou(b, u["login"], h.ip)
+    return ""
+
+
 def _confirma_identidade(h, u):
     """Ações graves: senha atual e, com 2FA, o código. Devolve o erro ou ""."""
-    from . import senhas
-    if not senhas.conferir(h.f.get("senha", ""), u["senha_hash"]):
-        h.audit("confirmar-identidade", "falha", detalhes={"motivo": "senha"})
-        return "a senha atual não confere"
+    err = _senha_confere(h, u)
+    if err:
+        return err
     if u["totp_segredo_cifrado"]:
         try:
-            if not contas.conferir_segundo_fator(h.painel.banco, h.painel.mestra, u["id"], h.f.get("codigo", ""), h.ip):
+            if not contas.conferir_segundo_fator(h.painel.banco, h.painel.mestra, u["id"], h.f.get("codigo", ""), h.ip, h.interna):
                 return "código do autenticador inválido"
         except contas.ErroConta as x:
             return str(x)
@@ -520,7 +639,8 @@ def conta_login(h):
         novo = contas.trocar_login(h.painel.banco, u["id"], h.f.get("novo", ""), u["login"], h.ip)
     except contas.ErroConta as x:
         return conta_get(h, erro=str(x))
-    conta_get(h, aviso=f"Login trocado para {novo}.")
+    contas.encerrar_outras(h.painel.banco, u["id"], h.cookies[COOKIE])
+    conta_get(h, aviso=f"Login trocado para {novo}. As outras sessões foram encerradas.")
 
 
 def conta_senha(h):
@@ -551,18 +671,19 @@ def conta_2fa_get(h):
 
 
 def conta_2fa_post(h):
-    from . import senhas
     u = _usuario(h)
     if u["totp_segredo_cifrado"]:
         return h.ir("/conta")
-    if not senhas.conferir(h.f.get("senha", ""), u["senha_hash"]):
-        return cadastro_get(h, "/conta/2fa", True, "a senha atual não confere")
+    err = _senha_confere(h, u)
+    if err:
+        return cadastro_get(h, "/conta/2fa", True, err) if contas.sessao(h.painel.banco, h.cookies[COOKIE], h.painel.cfg.inatividade) else h.ir("/login")
     seg = _segredo_pendente(h)
     try:
         cods = contas.cadastrar_2fa(h.painel.banco, h.painel.mestra, u["id"], seg, h.f.get("codigo", ""), h.ip)
     except contas.ErroConta as x:
         return cadastro_get(h, "/conta/2fa", True, str(x))
     novo = contas.trocar_token(h.painel.banco, h.cookies[COOKIE], "ok")
+    contas.encerrar_outras(h.painel.banco, u["id"], novo)   # as sessões abertas sem 2FA caem
     h.cookie(COOKIE, novo)
     h.html(paginas.codigos_recuperacao(cods, "/conta", u, _csrf_novo(h, novo)))
 
@@ -574,9 +695,17 @@ def conta_recuperacao(h):
         return conta_get(h, erro=err)
     cods = totp.novos_codigos_recuperacao()
     b = h.painel.banco
-    b.exec("DELETE FROM codigos_recuperacao WHERE usuario_id = ?", u["id"])
-    for c in cods:
-        b.exec("INSERT INTO codigos_recuperacao(usuario_id, hash) VALUES (?, ?)", u["id"], totp.hash_recuperacao(c))
+    with b.trava_escrita:   # tudo ou nada: a conta nunca fica sem códigos no meio do caminho
+        c = b.con()
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            c.execute("DELETE FROM codigos_recuperacao WHERE usuario_id = ?", (u["id"],))
+            c.executemany("INSERT INTO codigos_recuperacao(usuario_id, hash) VALUES (?, ?)",
+                          [(u["id"], totp.hash_recuperacao(x, h.painel.mestra)) for x in cods])
+            c.execute("COMMIT")
+        except Exception:
+            c.execute("ROLLBACK")
+            raise
     h.audit("codigos-recuperacao-novos", "ok")
     h.html(paginas.codigos_recuperacao(cods, "/conta", u, h.sessao["csrf"],
                                        aviso="Novos códigos reserva gerados: os antigos deixaram de valer."))

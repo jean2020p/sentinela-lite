@@ -35,6 +35,28 @@ class Formularios(unittest.TestCase):
         with self.assertRaises(C.ErroConfig):
             C.host_do_formulario(dict(HOST, ssl="arquivo", ssl_cert="", ssl_key=""), BASE)
 
+    def test_auditoria_seguranca(self):
+        # certificado próprio: só caminho absoluto comum (nada de engine:, caminho de rede, ..)
+        for ruim in ("engine:/tmp/evil.so:k", "//atacante/share/c.pem", "/etc/../shadow", "ssl/a.pem", "/etc/ssl/a.pem;x"):
+            with self.assertRaises(C.ErroConfig, msg=ruim):
+                C.host_do_formulario(dict(HOST, ssl="arquivo", ssl_cert=ruim, ssl_key="/etc/ssl/a.key"), BASE)
+        h = C.host_do_formulario(dict(HOST, ssl="arquivo", ssl_cert="C:/nginx/ssl/a.pem", ssl_key="/etc/ssl/a.key"), BASE)
+        self.assertEqual(h["SSL_CERT"], "C:/nginx/ssl/a.pem")
+        # códigos que colidiriam com chaves gerais (ORG_NOME, PAINEL_*...)
+        for cod in ("ORG", "PAINEL", "OUVINTE", "APENAS", "TEMPO"):
+            with self.assertRaises(C.ErroConfig, msg=cod):
+                C.host_do_formulario(dict(HOST, prefixo=cod), BASE)
+        # host com "_" no código: mudança de domínio/porta/ligado continua pedindo confirmação
+        a = dict(BASE, SISTEMAS=BASE["SISTEMAS"] + ",PEC_NOVO", PEC_NOVO_DOMINIO="a.b.c", PEC_NOVO_ATIVO="1")
+        n = dict(a, PEC_NOVO_DOMINIO="x.b.c", PEC_NOVO_ATIVO="0", PEC_NOVO_PORTA="9443")
+        d = {k: risco for k, _, _, _, risco in C.diferencas(a, n)}
+        self.assertEqual(d, {"PEC_NOVO_DOMINIO": True, "PEC_NOVO_ATIVO": True, "PEC_NOVO_PORTA": True})
+        # motivo/comentário nunca vira opção da ferramenta
+        from sentinela import listas
+        self.assertEqual(listas.limpar_motivo("--confirmar"), "confirmar")
+        self.assertEqual(listas.limpar_motivo(" -Ip x"), "Ip x")
+        self.assertNotIn("--automatico", executor.montar("bloquear", {"ip": "203.0.113.9", "motivo": "--automatico", "validade": ""}))
+
     def test_gravar_remover_e_graphql_unico(self):
         cfg = C.gravar_host(BASE, C.host_do_formulario(dict(HOST, graphql="1"), BASE))
         self.assertIn("REGULA", C.lista(cfg["SISTEMAS"]))

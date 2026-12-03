@@ -10,6 +10,7 @@ Regras (plano, seção 3.5):
   interna é o nginx, que passa o cabeçalho X-AR-Interna)."""
 import hashlib
 import hmac
+import ipaddress
 import os
 import sqlite3
 import time
@@ -19,6 +20,9 @@ from . import auditoria, cifra, identidade, senhas, totp
 MAX_SESSAO = 8 * 3600
 ESPERA_DEPOIS_DE = 3          # erros seguidos antes da primeira espera
 ESPERA_MAX = 15 * 60
+FORA = "*fora"                # soma de TODAS as tentativas de fora da rede interna (força bruta distribuída)
+FORA_DEPOIS_DE = 10           # de fora, somando todos os IPs: espera a partir da 10ª
+SESSAO_2FA_MAX = 5            # códigos errados na mesma sessão de login: a sessão cai
 MSG_GENERICA = "usuário, senha ou código inválido"
 
 
@@ -119,23 +123,70 @@ def trocar_senha(banco, usuario_id, atual, nova, quem, ip, manter_token=None):
 
 
 # ---------------------------------------------------------------- esperas (força bruta)
-def espera_restante(banco, login, ip):
-    r = banco.um("SELECT ate FROM esperas_login WHERE login = ? AND ip = ?", login, ip)
-    return max(0, (r["ate"] if r else 0) - _agora())
+def _ip_chave(ip):
+    """IPv6 conta pelo /64 inteiro: quem tem um /64 tem bilhões de endereços para trocar."""
+    try:
+        a = ipaddress.ip_address(ip)
+        if a.version == 6 and not a.ipv4_mapped:
+            return str(ipaddress.ip_network(f"{a}/64", strict=False))
+    except ValueError:
+        pass
+    return ip
 
 
-def _falhou(banco, login, ip):
-    r = banco.um("SELECT falhas FROM esperas_login WHERE login = ? AND ip = ?", login, ip)
+def _chaves(ip, interna):
+    return [(_ip_chave(ip), ESPERA_DEPOIS_DE)] + ([] if interna else [(FORA, FORA_DEPOIS_DE)])
+
+
+def espera_restante(banco, login, ip, interna=True):
+    resta = 0
+    for k, _ in _chaves(ip, interna):
+        r = banco.um("SELECT ate FROM esperas_login WHERE login = ? AND ip = ?", login, k)
+        resta = max(resta, (r["ate"] if r else 0) - _agora())
+    return resta
+
+
+def _somar(banco, login, k, depois):
+    r = banco.um("SELECT falhas FROM esperas_login WHERE login = ? AND ip = ?", login, k)
     falhas = (r["falhas"] if r else 0) + 1
     ate = 0
-    if falhas >= ESPERA_DEPOIS_DE:
-        ate = _agora() + min(ESPERA_MAX, 60 * 2 ** (falhas - ESPERA_DEPOIS_DE))   # 1, 2, 4, 8, 15 min
+    if falhas >= depois:
+        ate = _agora() + min(ESPERA_MAX, 60 * 2 ** min(10, falhas - depois))   # 1, 2, 4, 8, 15 min
     banco.exec("INSERT INTO esperas_login(login, ip, falhas, ate) VALUES (?,?,?,?) "
-               "ON CONFLICT(login, ip) DO UPDATE SET falhas = excluded.falhas, ate = excluded.ate", login, ip, falhas, ate)
+               "ON CONFLICT(login, ip) DO UPDATE SET falhas = excluded.falhas, ate = excluded.ate", login, k, falhas, ate)
+
+
+def reservar(banco, login, ip, interna=True):
+    """Conta a tentativa ANTES de conferir, de uma vez só (trava): 40 pedidos em paralelo não
+    testam 40 senhas. Devolve os segundos de espera (0 = pode tentar). Acertar zera a conta."""
+    with banco.trava_escrita:
+        resta = espera_restante(banco, login, ip, interna)
+        if resta:
+            return resta
+        for k, depois in _chaves(ip, interna):
+            _somar(banco, login, k, depois)
+    return 0
+
+
+def _minutos(resta):
+    return max(1, resta // 60 + (1 if resta % 60 else 0))
 
 
 def _acertou(banco, login, ip):
-    banco.exec("DELETE FROM esperas_login WHERE login = ? AND ip = ?", login, ip)
+    banco.exec("DELETE FROM esperas_login WHERE login = ? AND ip IN (?, ?, ?)", login, ip, _ip_chave(ip), FORA)
+
+
+def falha_na_sessao(banco, token):
+    """Mais um código errado nesta sessão de login. Devolve True quando passou do limite
+    (a sessão deve cair: trocar de IP a cada tentativa não ajuda)."""
+    k = _h(token or "")[:32]
+    with banco.trava_escrita:
+        _somar(banco, "#sessao", k, 10 ** 6)
+        n = banco.um("SELECT falhas FROM esperas_login WHERE login = '#sessao' AND ip = ?", k)["falhas"]
+    if n >= SESSAO_2FA_MAX:
+        banco.exec("DELETE FROM esperas_login WHERE login = '#sessao' AND ip = ?", k)
+        return True
+    return False
 
 
 def _tentativa(banco, ip, login, ok, motivo):
@@ -149,15 +200,14 @@ def entrar(banco, login_texto, senha, ip, interna, exige_2fa_cfg=False):
     'ok' | '2fa' | 'cadastro2fa'. Erros: ErroConta com mensagem segura para a tela."""
     tipo, login, prob = identidade.normalizar(login_texto)
     chave = login or (login_texto or "")[:64].lower()
-    resta = espera_restante(banco, chave, ip)
+    resta = reservar(banco, chave, ip, interna)
     if resta:
         _tentativa(banco, ip, chave, False, "em espera")
-        raise ErroConta(f"muitas tentativas erradas; tente de novo em {max(1, resta // 60 + (1 if resta % 60 else 0))} min")
+        raise ErroConta(f"muitas tentativas erradas; tente de novo em {_minutos(resta)} min")
     a = admin(banco)
     alvo = a if (a and not prob and hmac.compare_digest(a["login"], login)) else None
     ok = senhas.conferir(senha, alvo["senha_hash"] if alvo else None)   # sempre roda o scrypt
     if not ok or not alvo or not alvo["ativo"]:
-        _falhou(banco, chave, ip)
         _tentativa(banco, ip, chave, False, "senha ou login")
         auditoria.registrar(banco, "login", "falha", usuario=identidade.mascarar(tipo, login) if login else "?", ip=ip,
                             detalhes={"motivo": "login ou senha"})
@@ -189,13 +239,13 @@ def concluir_login(banco, alvo, ip, chave_espera):
     auditoria.registrar(banco, "login", "ok", usuario=_rotulo_conta(alvo), ip=ip)
 
 
-def conferir_segundo_fator(banco, mestra, usuario_id, codigo, ip):
+def conferir_segundo_fator(banco, mestra, usuario_id, codigo, ip, interna=True):
     """Código do autenticador ou de recuperação. True se aceito (marca como usado)."""
     a = banco.um("SELECT * FROM usuarios WHERE id = ?", usuario_id)
     quem = identidade.mascarar(a["login_tipo"], a["login"])
-    resta = espera_restante(banco, a["login"], ip)
+    resta = reservar(banco, a["login"], ip, interna)
     if resta:
-        raise ErroConta(f"muitas tentativas erradas; tente de novo em {max(1, resta // 60 + (1 if resta % 60 else 0))} min")
+        raise ErroConta(f"muitas tentativas erradas; tente de novo em {_minutos(resta)} min")
     c = (codigo or "").strip()
     if a["totp_segredo_cifrado"] and len("".join(ch for ch in c if ch.isdigit())) == 6 and not any(ch.isalpha() for ch in c):
         segredo = cifra.decifrar(mestra, a["totp_segredo_cifrado"]).decode()
@@ -204,17 +254,18 @@ def conferir_segundo_fator(banco, mestra, usuario_id, codigo, ip):
             p = totp.conferir(segredo, c, atual)
             if p is not None:
                 banco.exec("UPDATE usuarios SET totp_ultimo_passo = ? WHERE id = ?", p, usuario_id)
+                _acertou(banco, a["login"], ip)
                 return True
     elif any(ch.isalpha() for ch in c):
-        h = totp.hash_recuperacao(c)
+        h = totp.hash_recuperacao(c, mestra)
         with banco.trava_escrita:
             r = banco.um("SELECT rowid FROM codigos_recuperacao WHERE usuario_id = ? AND hash = ? AND usado_em IS NULL", usuario_id, h)
             if r:
                 banco.exec("UPDATE codigos_recuperacao SET usado_em = ? WHERE rowid = ?", _agora(), r["rowid"])
                 restam = banco.um("SELECT COUNT(*) n FROM codigos_recuperacao WHERE usuario_id = ? AND usado_em IS NULL", usuario_id)["n"]
                 auditoria.registrar(banco, "codigo-recuperacao-usado", "ok", usuario=quem, ip=ip, detalhes={"restam": restam})
+                _acertou(banco, a["login"], ip)
                 return True
-    _falhou(banco, a["login"], ip)
     _tentativa(banco, ip, a["login"], False, "código")
     auditoria.registrar(banco, "login", "falha", usuario=quem, ip=ip, detalhes={"motivo": "código do 2FA"})
     return False
@@ -234,7 +285,7 @@ def cadastrar_2fa(banco, mestra, usuario_id, segredo, codigo, ip):
                       (cifra.cifrar(mestra, segredo.encode()), p, usuario_id))
             c.execute("DELETE FROM codigos_recuperacao WHERE usuario_id = ?", (usuario_id,))
             c.executemany("INSERT INTO codigos_recuperacao(usuario_id, hash) VALUES (?, ?)",
-                          [(usuario_id, totp.hash_recuperacao(x)) for x in codigos])
+                          [(usuario_id, totp.hash_recuperacao(x, mestra)) for x in codigos])
             c.execute("COMMIT")
         except Exception:
             c.execute("ROLLBACK")
@@ -259,7 +310,8 @@ def sessao(banco, token, inatividade_s):
     """Sessão válida (renova a atividade) ou None. Expira por inatividade e pelo máximo de 8 h."""
     if not token or len(token) != 64:
         return None
-    r = banco.um("SELECT s.*, u.login, u.login_tipo, u.ativo FROM sessoes s JOIN usuarios u ON u.id = s.usuario_id WHERE token_hash = ?", _h(token))
+    r = banco.um("SELECT s.*, u.login, u.login_tipo, u.ativo, (u.totp_segredo_cifrado IS NOT NULL) AS tem_2fa "
+                 "FROM sessoes s JOIN usuarios u ON u.id = s.usuario_id WHERE token_hash = ?", _h(token))
     agora = _agora()
     limite_inativo = inatividade_s if r is None or r["etapa"] == "ok" else 300   # etapas do login: 5 min
     if not r or not r["ativo"] or agora - r["ultima_atividade"] > limite_inativo or agora - r["criada_em"] > MAX_SESSAO:

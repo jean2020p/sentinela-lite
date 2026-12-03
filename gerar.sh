@@ -48,7 +48,7 @@ RX_IP='^[0-9A-Fa-f:.]+(/[0-9]{1,3})?$'
 RX_ROTA='^/[A-Za-z0-9/_.-]+$'
 RX_EMAIL='^[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$'
 RX_CAMINHO='^/[A-Za-z0-9/_.-]+$'
-RX_ARQ='^[A-Za-z0-9/_.:-]+$'   # certificado próprio (sem espaço, aspas, ; ou $)
+RX_ARQ='^(/|[A-Za-z]:/)[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*$'   # certificado próprio: caminho absoluto (/... ou C:/...), sem .., engine:, // nem ; $ aspas
 
 INSPECAO_PORTA="$(val INSPECAO_PORTA 18089)"; exige INSPECAO_PORTA "$INSPECAO_PORTA" '^[0-9]{2,5}$'
 TLS_PROTOCOLOS="$(val TLS_PROTOCOLOS "TLSv1.2 TLSv1.3")"; exige TLS_PROTOCOLOS "$TLS_PROTOCOLOS" '^TLSv1.[23]( TLSv1.3)?$'
@@ -277,7 +277,11 @@ geo \$ar_pais_ok { default 1; }")"
     # porta interna local (ex.: e-SUS :8080) -> bloqueada para acesso direto de fora
     local hp="${ups#*://}" h pt; h="${hp%:*}"; pt="${hp##*:}"
     if [ "$h" = "$hp" ]; then h="$hp"; case "$ups" in https:*) pt=443;; *) pt=80;; esac; fi
-    case "$h" in 127.0.0.1|localhost|"[::1]") portas+=" $pt";; esac
+    case "$h" in 127.0.0.1|localhost|"[::1]")
+      # nunca publicar as portas internas da própria proxy (o painel confiaria nos cabeçalhos do cliente)
+      case "$pt" in "$(val PAINEL_PORTA 18091)"|"$OUVINTE_PORTA"|"$INSPECAO_PORTA")
+        falha "${P}_UPSTREAM aponta para a porta $pt, interna da proxy (painel, ouvinte ou inspecao): nao permitido.";; esac
+      portas+=" $pt";; esac
     case "$modo" in
       autoassinado) # não é mais aceito: o navegador avisaria "não seguro" a todos
                     falha "${P}_SSL=autoassinado não é mais aceito (o navegador mostra 'não seguro'). Use ${P}_SSL=letsencrypt (padrão) ou ${P}_SSL=arquivo (certificado válido próprio)." ;;

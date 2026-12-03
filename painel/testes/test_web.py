@@ -24,7 +24,8 @@ class Cliente:
         c = http.client.HTTPConnection("127.0.0.1", self.porta, timeout=20)
         h = {"Host": f"127.0.0.1:{self.porta}"}
         if self.fora:   # simula o nginx: pedido de fora da rede interna
-            h.update({"X-Real-IP": self.fora, "X-AR-Interna": "0", "Host": "painel.exemplo"})
+            h.update({"X-Real-IP": self.fora, "X-AR-Interna": "0", "Host": "painel.exemplo",
+                      "X-AR-Proxy": web.Handler.painel.segredo_proxy})
         if self.cookies:
             h["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.cookies.items())
         corpo = None
@@ -198,6 +199,82 @@ class Web(unittest.TestCase):
         r = cl.req("GET", "/auditoria")
         self.assertIn("auditoria íntegra", r.texto)
         self.assertIn(">Entrada no painel<", r.texto)
+
+
+    # ---------------------------------------------------------------- auditoria de segurança (v1.2.0)
+    def test_tema_sem_cabecalho_injetado_nem_redirecionamento_aberto(self):
+        cl = Cliente(self.porta)
+        r = cl.req("GET", "/tema?v=escuro&volta=/x%0d%0aSet-Cookie:%20pwn=1%0d%0aX-Inj:%20sim")
+        self.assertEqual((r.status, r.headers["Location"]), (303, "/"))
+        self.assertIsNone(r.headers.get("X-Inj"))
+        self.assertFalse(any("pwn" in v for v in r.headers.get_all("Set-Cookie") or []))
+        for ruim in ("/%09/mal.exemplo", "//mal.exemplo", "/\mal.exemplo", "https://mal.exemplo"):
+            self.assertEqual(cl.req("GET", "/tema?v=claro&volta=" + ruim).headers["Location"], "/", ruim)
+        self.assertEqual(cl.req("GET", "/tema?v=claro&volta=/registros%3Fpagina%3D2").headers["Location"], "/registros?pagina=2")
+
+    def test_cabecalho_de_proxy_sem_segredo_nao_vale(self):
+        # alguém de fora (ou um processo local) tentando se passar pelo nginx: "rede interna" sem o segredo
+        r = Cliente(self.porta).req("GET", "/login", cab={"X-Real-IP": "8.8.4.4", "X-AR-Interna": "1"})
+        self.assertEqual(r.status, 403)
+        r = Cliente(self.porta).req("GET", "/login", cab={"X-AR-Proxy": "0" * 64, "X-Real-IP": "8.8.4.4", "X-AR-Interna": "1"})
+        self.assertEqual(r.status, 403)
+
+    def test_host_estranho_recusado_dns_rebinding(self):
+        r = Cliente(self.porta).req("GET", "/login", cab={"Host": f"mal.exemplo:{self.porta}"})
+        self.assertEqual(r.status, 403)
+
+    def test_origin_com_acento_nao_derruba(self):
+        cl = Cliente(self.porta)
+        cl.entrar()
+        cs = cl.csrf(cl.req("GET", "/conta").texto)
+        self.assertEqual(cl.req("POST", "/conta/sessoes", {"csrf": cs}, origem="http://é").status, 403)
+
+    def test_metodo_estranho_com_cabecalhos_de_seguranca(self):
+        r = Cliente(self.porta).req("PUT", "/")
+        self.assertEqual(r.status, 405)
+        self.assertIn("default-src 'none'", r.headers["Content-Security-Policy"])
+
+    def test_tentativas_em_paralelo_contam_todas(self):
+        import concurrent.futures
+        fora = "203.0.113.70"
+
+        def tentar(_):
+            return Cliente(self.porta, fora=fora).entrar("admin", "errada-errada-1").status
+        with concurrent.futures.ThreadPoolExecutor(12) as ex:
+            list(ex.map(tentar, range(12)))
+        n = self.b.um("SELECT COUNT(*) n FROM tentativas_login WHERE ip = ? AND motivo = 'senha ou login'", fora)["n"]
+        self.assertLessEqual(n, contas.ESPERA_DEPOIS_DE)   # só 3 senhas testadas; o resto esperou
+
+    def test_ipv6_conta_pelo_64(self):
+        for i in range(contas.ESPERA_DEPOIS_DE):
+            Cliente(self.porta, fora=f"2001:db8:5::{i + 1}").entrar("admin", "errada-errada-1")
+        r = Cliente(self.porta, fora="2001:db8:5::99").entrar("admin", SENHA)
+        self.assertIn("tente de novo", r.texto)
+
+    def test_soma_de_fora_contra_forca_bruta_distribuida(self):
+        for i in range(contas.FORA_DEPOIS_DE):
+            Cliente(self.porta, fora=f"198.51.100.{i + 1}").entrar("admin", "errada-errada-1")
+        r = Cliente(self.porta, fora="198.51.100.200").entrar("admin", SENHA)
+        self.assertIn("tente de novo", r.texto)
+        self.assertEqual(Cliente(self.porta).entrar().status, 303)   # de dentro continua entrando
+
+    def test_sessao_sem_2fa_nao_vale_de_fora(self):
+        cl = Cliente(self.porta)
+        cl.entrar()
+        self.assertEqual(cl.req("GET", "/conta").status, 200)
+        cl.fora = "203.0.113.80"   # o mesmo cookie, agora de fora
+        self.assertEqual(cl.req("GET", "/conta").headers["Location"], "/login")
+
+    def test_senha_atual_com_limite(self):
+        cl = Cliente(self.porta)
+        cl.entrar()
+        for _ in range(contas.SESSAO_2FA_MAX):
+            r = cl.req("GET", "/conta")
+            if r.status != 200:
+                break
+            cl.req("POST", "/conta/senha", {"csrf": cl.csrf(r.texto), "senha": "errada-errada-1",
+                                            "nova": "outra-senha-boa-123", "nova2": "outra-senha-boa-123"})
+        self.assertEqual(cl.req("GET", "/conta").headers.get("Location"), "/login")   # a sessão caiu
 
 
 if __name__ == "__main__":

@@ -18,7 +18,7 @@ RX_HOST = re.compile(r"^(?:[A-Za-z0-9.-]{1,253}|\[[0-9A-Fa-f:]+\])$")
 RX_ROTA = re.compile(r"^/[A-Za-z0-9/_.-]+$")
 RX_ZONA = re.compile(r"^[A-Z][A-Z0-9_]{1,30}$")
 RX_EMAIL = re.compile(r"^[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$")
-RX_ARQ = re.compile(r"^[A-Za-z0-9/_.:-]+$")
+RX_ARQ = re.compile(r"^(/|[A-Za-z]:/)[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*$")   # absoluto, sem .., engine:, store:, // (caminho de rede)
 CAMPOS_HOST = ("ATIVO", "NOME", "DOMINIO", "UPSTREAM", "SSL", "SSL_CERT", "SSL_KEY", "ROTAS_RESTRITAS",
                "PROTEGER_GRAPHQL_RESET", "ZONAS", "PORTA", "CLIENTE")
 
@@ -109,6 +109,16 @@ def _porta(texto, campo, minimo=1):
     return str(int(texto))
 
 
+# códigos que viram começo de chaves do .env: um host/cliente "ORG" gravaria ORG_NOME (a página
+# de bloqueio), "PAINEL" mexeria em PAINEL_*, e assim por diante
+RESERVADOS = {"PAINEL", "OUVINTE", "INSPECAO", "CONF", "LOG", "SSL", "GEO", "PORTA", "PORTAS", "IPS", "FIREWALL", "AGENTE",
+              "AUTOBLOQUEIO", "ATUALIZACAO", "LETSENCRYPT", "CLIENTES", "SISTEMAS", "AR", "NGINX", "TODAS"}
+
+
+def _reservado(c):
+    return c in RESERVADOS or any(k.startswith(c + "_") for k in set(ROTULOS) | set(PADROES))
+
+
 def host_do_formulario(f, cfg, prefixo_original=""):
     """Formulário do host -> {prefixo, CAMPO: valor}. ErroConfig com a explicação."""
     p = (prefixo_original or f.get("prefixo", "")).strip().upper()
@@ -116,6 +126,8 @@ def host_do_formulario(f, cfg, prefixo_original=""):
         raise ErroConfig("Código do host: letras maiúsculas, números e _ (ex.: ESUS, REGULACAO), começando por letra")
     if not prefixo_original and p in lista(cfg.get("SISTEMAS", "")):
         raise ErroConfig(f"Já existe um host com o código {p}")
+    if not prefixo_original and _reservado(p):
+        raise ErroConfig(f"O código {p} é reservado (usado pelas configurações gerais); escolha outro")
     if p in ("CLIENTES", "SISTEMAS") or RX_CLIENTE.fullmatch(p) and p in lista(cfg.get("CLIENTES", "")):
         raise ErroConfig(f"O código {p} já é usado por um cliente; escolha outro")
     nome = re.sub(r"[\x00-\x1f\x7f\"`$\\]", "", f.get("nome", "")).strip()[:80] or p
@@ -136,7 +148,8 @@ def host_do_formulario(f, cfg, prefixo_original=""):
     if ssl == "arquivo":
         cert, key = f.get("ssl_cert", "").strip(), f.get("ssl_key", "").strip()
         if not (RX_ARQ.fullmatch(cert) and RX_ARQ.fullmatch(key)):
-            raise ErroConfig("Certificado próprio: informe o caminho do certificado e da chave no servidor (sem espaços)")
+            raise ErroConfig("Certificado próprio: informe o caminho completo do certificado e da chave no servidor, sem espaços "
+                             "(ex.: /etc/ssl/esus/fullchain.pem ou C:/nginx/ssl/esus/fullchain.pem)")
     rotas = lista(f.get("rotas", ""))
     for r in rotas:
         if not RX_ROTA.fullmatch(r):
@@ -198,6 +211,8 @@ def cliente_do_formulario(f, cfg, codigo_original=""):
         raise ErroConfig(f"Já existe o cliente {c}")
     if c in lista(cfg.get("SISTEMAS", "")):
         raise ErroConfig(f"O código {c} já é usado por um host; escolha outro")
+    if not codigo_original and _reservado(c):
+        raise ErroConfig(f"O código {c} é reservado (usado pelas configurações gerais); escolha outro")
     nome = re.sub(r"[\x00-\x1f\x7f\"`$\\]", "", f.get("nome", "")).strip()[:80]
     if not nome:
         raise ErroConfig("Informe o nome do cliente (ex.: Prefeitura Municipal de Itabuna)")
@@ -283,7 +298,7 @@ def gerais_do_formulario(f, cfg, chaves):
 def rotulo(chave, cfg):
     if chave in ROTULOS:
         return ROTULOS[chave]
-    for p in lista(cfg.get("SISTEMAS", "")) + lista(cfg.get("CLIENTES", "")):
+    for p in sorted(lista(cfg.get("SISTEMAS", "")) + lista(cfg.get("CLIENTES", "")), key=len, reverse=True):
         if chave.startswith(p + "_"):
             c = chave[len(p) + 1:]
             tipo = "Cliente" if p in lista(cfg.get("CLIENTES", "")) else "Host"
@@ -300,13 +315,32 @@ PADROES = {"USAR_CLOUDFLARE": "0", "APENAS_DOMINIO": "1", "HTTP2": "0", "TLS_SES
 PADROES_HOST = {"ATIVO": "0", "SSL": "letsencrypt", "PROTEGER_GRAPHQL_RESET": "0", "PORTA": "443"}
 
 
+SUFIXOS_HOST = sorted(set(ROTULOS_HOST) | RISCO_HOST | set(PADROES_HOST), key=len, reverse=True)
+
+
+def sufixo_host(k, *cfgs):
+    """Campo de host/cliente da chave: pelo código cadastrado (que pode ter "_", ex.: PEC_NOVO)
+    ou, sem cadastro, pelo final conhecido (_DOMINIO, _SSL_CERT...). "" se não for de host."""
+    if k in PADROES or k in RISCO_GERAL:
+        return ""
+    cods = set()
+    for c in cfgs:
+        cods |= set(lista(c.get("SISTEMAS", ""))) | set(lista(c.get("CLIENTES", "")))
+    for p in sorted(cods, key=len, reverse=True):
+        if k.startswith(p + "_"):
+            return k[len(p) + 1:]
+    for s in SUFIXOS_HOST:
+        if k.endswith("_" + s) and len(k) > len(s) + 1:
+            return s
+    return ""
+
+
 def efetivo(cfg, k):
     if k in cfg:
         return cfg[k]
     if k in PADROES:
         return PADROES[k]
-    sufixo = k.split("_", 1)[1] if "_" in k else ""
-    return PADROES_HOST.get(sufixo, "")
+    return PADROES_HOST.get(sufixo_host(k, cfg), "")
 
 
 def diferencas(atual, novo):
@@ -317,7 +351,7 @@ def diferencas(atual, novo):
         a, d = efetivo(atual, k), efetivo(novo, k)
         if a == d:
             continue
-        sufixo = k.split("_", 1)[1] if "_" in k else ""
+        sufixo = sufixo_host(k, atual, novo)
         arriscada = k in RISCO_GERAL or sufixo in RISCO_HOST or k.endswith("_IPS_LIBERADOS")
         saida.append((k, rotulo(k, base), a, d, arriscada))
     return saida

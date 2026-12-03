@@ -151,7 +151,10 @@ class Admin(Base):
         contas.criar_admin(self.b, "admin", SENHA, "t")
         with self.assertRaises(contas.ErroConta) as e:
             contas.entrar(self.b, "admin", SENHA, "203.0.113.9", False)
-        self.assertIn("dois fatores", str(e.exception))
+        self.assertIn("duas etapas", str(e.exception))
+        with self.assertRaises(contas.ErroConta) as e2:   # senha errada de fora: a MESMA resposta
+            contas.entrar(self.b, "admin", "errada-errada-1", "203.0.113.9", False)
+        self.assertEqual(str(e.exception), str(e2.exception))
 
     def test_2fa_cadastro_codigo_e_recuperacao(self):
         contas.criar_admin(self.b, "admin", SENHA, "t")

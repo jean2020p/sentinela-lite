@@ -65,7 +65,7 @@ def principal(argv=None):
             print("OK: senha redefinida; todas as sessões foram encerradas.")
         elif cmd == "redefinir-2fa":
             contas.redefinir_2fa(b, _quem())
-            print("OK: verificação em dois fatores apagada. Para ligar de novo: Minha conta, no painel (só pela rede interna).")
+            print("OK: verificação em duas etapas apagada. Para ligar de novo: Minha conta, no painel (só pela rede interna).")
         elif cmd == "desbloquear":
             n = contas.desbloquear(b, _quem())
             print(f"OK: {n} espera(s) de login zerada(s).")

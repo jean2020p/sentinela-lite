@@ -23,7 +23,12 @@ ESPERA_MAX = 15 * 60
 FORA = "*fora"                # soma de TODAS as tentativas de fora da rede interna (força bruta distribuída)
 FORA_DEPOIS_DE = 10           # de fora, somando todos os IPs: espera a partir da 10ª
 SESSAO_2FA_MAX = 5            # códigos errados na mesma sessão de login: a sessão cai
-MSG_GENERICA = "usuário, senha ou código inválido"
+# Mensagens de entrada: nunca dizem SE o erro foi no login ou na senha, nem se a senha estava certa.
+MSG_GENERICA = "Login ou senha incorretos."
+# de fora da rede interna: a MESMA resposta para senha errada e para "senha certa, mas sem 2FA"
+MSG_FORA = ("Login ou senha incorretos. Fora da rede interna, só entra quem tem a verificação em duas etapas "
+            "ligada (ligue em Minha conta, entrando pela rede interna).")
+MSG_CODIGO = "Código incorreto ou já usado."
 
 
 class ErroConta(Exception):
@@ -207,19 +212,19 @@ def entrar(banco, login_texto, senha, ip, interna, exige_2fa_cfg=False):
     a = admin(banco)
     alvo = a if (a and not prob and hmac.compare_digest(a["login"], login)) else None
     ok = senhas.conferir(senha, alvo["senha_hash"] if alvo else None)   # sempre roda o scrypt
+    falha = MSG_GENERICA if interna else MSG_FORA
     if not ok or not alvo or not alvo["ativo"]:
         _tentativa(banco, ip, chave, False, "senha ou login")
         auditoria.registrar(banco, "login", "falha", usuario=identidade.mascarar(tipo, login) if login else "?", ip=ip,
                             detalhes={"motivo": "login ou senha"})
-        raise ErroConta(MSG_GENERICA)
+        raise ErroConta(falha)
     tem_2fa = bool(alvo["totp_segredo_cifrado"])
     if not tem_2fa and not interna:
         # 2FA não cadastrado: só de dentro (ninguém de fora cadastra o próprio celular)
         _tentativa(banco, ip, chave, False, "fora sem 2FA")
         auditoria.registrar(banco, "login", "negado", usuario=_rotulo_conta(alvo), ip=ip,
                             detalhes={"motivo": "acesso de fora sem 2FA cadastrado"})
-        raise ErroConta("acesso de fora da rede interna só com a verificação em dois fatores cadastrada. "
-                        "Entre pela rede interna e ligue o 2FA em Minha conta.")
+        raise ErroConta(falha)   # igual à senha errada: não confirma a quem está de fora que a senha estava certa
     if tem_2fa:
         return "2fa", alvo
     if exige_2fa_cfg:

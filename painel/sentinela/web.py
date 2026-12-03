@@ -13,6 +13,7 @@ import http.cookies
 import ipaddress
 import os
 import re
+import socket
 import sys
 import time
 import traceback
@@ -79,6 +80,25 @@ class Painel:
         else:
             self.executor = executor.Ferramenta(cfg.ferramenta)
         self.saude = saude.Saude(self.executor)   # "operando normalmente?" (em segundo plano)
+        # cabeçalho e rodapé: o nome deste servidor e a versão instalada
+        paginas.INSTANCIA = cfg.dominios[0] if cfg.dominios else socket.gethostname()
+        paginas.VERSAO = _versao_instalada(cfg.conf_dir)
+
+
+def _versao_instalada(conf_dir):
+    """Versão do Sentinela Lite: a instalada (versao.env) ou a do pacote do painel (VERSION)."""
+    aqui = os.path.dirname(os.path.abspath(__file__))
+    for arq, rx in ((os.path.join(conf_dir, "versao.env"), r"(?m)^VERSAO=([0-9]+\.[0-9]+\.[0-9]+)"),
+                    (os.path.join(aqui, "..", "..", "VERSION"), r"^\s*([0-9]+\.[0-9]+\.[0-9]+)"),
+                    ("/usr/local/lib/sentinela-lite/pacote/VERSION", r"^\s*([0-9]+\.[0-9]+\.[0-9]+)")):
+        try:
+            with open(arq, encoding="utf-8") as f:
+                m = re.search(rx, f.read())
+            if m:
+                return "v" + m.group(1)
+        except OSError:
+            pass
+    return ""
 
 
 def _segredo_arquivo(caminho):
@@ -416,7 +436,7 @@ def dois_fatores_post(h):
             contas.encerrar(b, h.cookies[COOKIE])
             h.cookie(COOKIE, "", 0)
             return h.ir("/login")
-        return h.html(paginas.segundo_fator(h.sessao["csrf"], contas.MSG_GENERICA), 401)
+        return h.html(paginas.segundo_fator(h.sessao["csrf"], contas.MSG_CODIGO), 401)
     novo = contas.trocar_token(b, h.cookies[COOKIE], "ok")
     h.cookie(COOKIE, novo)
     u = _usuario(h)

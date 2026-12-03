@@ -180,7 +180,7 @@ def visao_geral(h):
             itens.append(("ok", f'Bloqueio de <span class="ip">{e(bl["ip"])}</span> vence em '
                                 f'{e(time.strftime("%d/%m %H:%M", time.localtime(bl["expira"])))}.'))
     if not u["totp_segredo_cifrado"]:
-        itens.append(("aviso", 'A verificação em dois fatores está <strong>desligada</strong>. '
+        itens.append(("aviso", 'A verificação em duas etapas está <strong>desligada</strong>. '
                                '<a href="/conta">Ligar em Minha conta</a> (obrigatória para entrar de fora da rede interna).'))
     ok_aud, msg_aud = auditoria.conferir(b)
     if not ok_aud:

@@ -200,6 +200,35 @@ def _seletor_tema(volta):
 
 
 MARCA_SAUDE = "<!--faixa-saude-->"   # o servidor troca pela faixa "operando normalmente" (só logado)
+INSTANCIA = ""   # nome deste servidor no cabeçalho (domínio do painel ou nome da máquina); o servidor preenche
+VERSAO = ""      # versão do Sentinela Lite no rodapé; o servidor preenche
+PROJETO = "https://github.com/jean2020p/sentinela-lite"
+
+
+def _marca():
+    return f'<a class="marca" href="/">{icone("escudo", "marca-ic")}<span>Sentinela <em>Lite</em></span></a>'
+
+
+def _cabecalho(usuario, csrf, volta):
+    """Cabeçalho de todas as telas: marca e servidor à esquerda; tema e quem está logado à direita."""
+    inst = (f'<span class="cab-instancia" title="Servidor">{icone("sistema")}<span>{e(INSTANCIA)}</span></span>'
+            if INSTANCIA else "")
+    conta = ""
+    if usuario:
+        quem = identidade.mascarar(usuario["login_tipo"], usuario["login"]) if usuario["login_tipo"] != "nome" else usuario["login"]
+        conta = (f'<a class="cab-conta" href="/conta" title="Minha conta">{icone("conta")}<span>{e(quem)}</span></a>'
+                 + form("/sair", csrf, "", "Sair", "cab-sair", botao_classe="discreto"))
+    return (f'<header class="cabecalho"><div class="cab-esq">{_marca()}{inst}</div>'
+            f'<div class="cab-dir">{_seletor_tema(volta)}{conta}</div></header>')
+
+
+def _rodape():
+    ver = f" {e(VERSAO)}" if VERSAO else ""
+    return ('<footer class="rodape"><div class="rodape-in">'
+            f'<span><strong>Sentinela Lite</strong>{ver} · painel administrativo</span>'
+            f'<span>Proteção de acesso para sistemas públicos · <a href="{PROJETO}" rel="noopener noreferrer" target="_blank">'
+            'código aberto (EUPL 1.2)</a></span>'
+            '</div></footer>')
 
 
 def layout(titulo, corpo, usuario=None, csrf="", aviso="", erro="", ativo="", subtitulo="", acoes="", volta=""):
@@ -210,11 +239,7 @@ def layout(titulo, corpo, usuario=None, csrf="", aviso="", erro="", ativo="", su
             links = "".join(f'<a href="{h}"{" aria-current=page" if h == ativo else ""}>{icone(i)}<span>{e(t)}</span></a>'
                             for h, t, i in itens)
             grupos.append((f'<p class="menu-grupo">{e(g)}</p>' if g else "") + links)
-        quem = identidade.mascarar(usuario["login_tipo"], usuario["login"]) if usuario["login_tipo"] != "nome" else usuario["login"]
-        lateral = (f'<aside class="lateral"><a class="marca" href="/">{icone("escudo", "marca-ic")}<span>Sentinela <em>Lite</em></span></a>'
-                   f'<nav class="menu" aria-label="Menu principal">{"".join(grupos)}</nav>'
-                   f'<div class="lateral-pe"><div class="quem">{icone("conta")}<span>{e(quem)}</span></div>'
-                   f'{form("/sair", csrf, "", "Sair", "sair", botao_classe="discreto")}</div></aside>')
+        lateral = f'<aside class="lateral"><nav class="menu" aria-label="Menu principal">{"".join(grupos)}</nav></aside>'
     msg = ""
     if aviso:
         msg += f'<div class="msg msg-ok" role="status">{icone("ok")}<p>{e(aviso)}</p></div>'
@@ -224,9 +249,8 @@ def layout(titulo, corpo, usuario=None, csrf="", aviso="", erro="", ativo="", su
             'nenhum nginx é recarregado.</div>') if DEMO else ""
     sub = f'<p class="subtitulo">{subtitulo}</p>' if subtitulo else ""
     cab = (f'<div class="topo"><div><h1>{e(titulo)}</h1>{sub}</div>'
-           f'<div class="topo-acoes">{acoes}{_seletor_tema(volta)}</div></div>')
+           + (f'<div class="topo-acoes">{acoes}</div>' if acoes else "") + '</div>')
     classe = "app" if usuario else "app solo"
-    marca_solo = "" if usuario else f'<a class="marca marca-solo" href="/">{icone("escudo", "marca-ic")}<span>Sentinela <em>Lite</em></span></a>'
     return f"""<!doctype html>
 <html lang="pt-BR" data-tema="auto"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -235,9 +259,10 @@ def layout(titulo, corpo, usuario=None, csrf="", aviso="", erro="", ativo="", su
 <title>{e(titulo)} · Sentinela Lite</title>
 <link rel="stylesheet" href="/estatico/painel.css">
 <script src="/estatico/painel.js" defer></script>
-</head><body><div class="{classe}">{lateral}
-<main class="conteudo">{demo}{MARCA_SAUDE if usuario else ""}{marca_solo}{cab}{msg}{corpo}
-<footer>Sentinela Lite · painel administrativo</footer></main></div>
+</head><body><div class="estrutura">{_cabecalho(usuario, csrf, volta)}{demo}
+<div class="{classe}">{lateral}
+<main class="conteudo">{MARCA_SAUDE if usuario else ""}{cab}{msg}{corpo}</main></div>
+{_rodape()}</div>
 </body></html>"""
 
 
@@ -251,7 +276,7 @@ def pagina_erro(cod, id_req):
 def login(pre, erro="", login_valor=""):
     corpo = (f'<form method="post" action="/login" class="cartao estreito entrar">'
              f'<input type="hidden" name="pre" value="{e(pre)}">'
-             f'{campo("login", "Login (nome, CPF ou e-mail)", valor=login_valor, extra="autocomplete=username required autofocus maxlength=254")}'
+             f'{campo("login", "Login", valor=login_valor, extra="autocomplete=username required autofocus maxlength=254")}'
              f'{campo("senha", "Senha", "password", extra="autocomplete=current-password required maxlength=256")}'
              f'<button type="submit" class="largo">Entrar</button></form>')
     return layout("Entrar", corpo, erro=erro, subtitulo="Painel administrativo da proxy", volta="/login")

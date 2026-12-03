@@ -154,7 +154,7 @@ class Web(unittest.TestCase):
     def test_de_fora_sem_2fa_recusado(self):
         r = Cliente(self.porta, fora="203.0.113.50").entrar()
         self.assertEqual(r.status, 401)
-        self.assertIn("dois fatores", r.texto)
+        self.assertIn("duas etapas", r.texto)
 
     def test_ligar_2fa_e_entrar_de_fora(self):
         cl = Cliente(self.porta)

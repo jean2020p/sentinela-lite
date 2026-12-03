@@ -45,40 +45,61 @@ code, pre, .mono { font-family: "Cascadia Mono", ui-monospace, Consolas, "SF Mon
 code { font-size: .9em; background: var(--neutro-suave); color: var(--texto); padding: 2px 6px; border-radius: 6px; }
 .ic { width: 18px; height: 18px; flex: none; }
 
-/* ---- estrutura ---- */
-.app { display: grid; grid-template-columns: 252px minmax(0, 1fr); min-height: 100vh; }
+/* ---- estrutura: cabeçalho (toda a largura) | menu + conteúdo | rodapé ---- */
+:root { --cab-altura: 60px; }
+.estrutura { min-height: 100vh; display: flex; flex-direction: column; }
+.cabecalho { position: sticky; top: 0; z-index: 20; height: var(--cab-altura); display: flex; align-items: center;
+  justify-content: space-between; gap: 16px; padding: 0 22px; background: var(--lateral); color: var(--lateral-texto);
+  border-bottom: 1px solid rgba(255,255,255,.07); box-shadow: 0 2px 10px rgba(0,0,0,.18); }
+.cab-esq, .cab-dir { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.cab-instancia { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px; border-radius: 999px; font-size: 13px;
+  background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.09); color: var(--lateral-texto); min-width: 0; }
+.cab-instancia span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cab-instancia .ic { width: 15px; height: 15px; opacity: .8; }
+.cab-conta { display: inline-flex; align-items: center; gap: 8px; color: var(--lateral-texto); text-decoration: none; font-size: 14px;
+  padding: 6px 10px; border-radius: 9px; min-width: 0; }
+.cab-conta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+.cab-conta:hover { color: #fff; background: var(--lateral-realce); }
+.cab-sair { margin: 0; }
+.cabecalho .cab-sair button { color: var(--lateral-texto); border-color: rgba(255,255,255,.16); background: transparent; padding: 5px 12px; }
+.cabecalho .cab-sair button:hover { color: #fff; background: var(--lateral-realce); }
+.cabecalho .tema { background: rgba(255,255,255,.05); border-color: rgba(255,255,255,.1); }
+.cabecalho .tema a { color: var(--lateral-texto); }
+.cabecalho .tema a:hover { color: #fff; background: rgba(255,255,255,.08); }
+:root[data-tema="claro"] .cabecalho .tema a[data-tema-op="claro"],
+:root[data-tema="escuro"] .cabecalho .tema a[data-tema-op="escuro"],
+:root[data-tema="auto"] .cabecalho .tema a[data-tema-op="auto"] { background: rgba(107,155,255,.22); color: #fff; }
+.app { flex: 1; display: grid; grid-template-columns: 240px minmax(0, 1fr); }
 .app.solo { grid-template-columns: minmax(0, 1fr); }
-.lateral { position: sticky; top: 0; height: 100vh; overflow-y: auto; display: flex; flex-direction: column;
-  background: var(--lateral); color: var(--lateral-texto); padding: 18px 14px; }
+.lateral { position: sticky; top: var(--cab-altura); height: calc(100vh - var(--cab-altura)); overflow-y: auto; display: flex;
+  flex-direction: column; background: var(--lateral); color: var(--lateral-texto); padding: 10px 12px 18px; }
 .marca { display: flex; align-items: center; gap: 10px; color: var(--lateral-ativo); text-decoration: none;
-  font-weight: 700; font-size: 17px; letter-spacing: .2px; padding: 4px 8px 18px; }
+  font-weight: 700; font-size: 17px; letter-spacing: .2px; white-space: nowrap; }
 .marca:hover { color: var(--lateral-ativo); }
 .marca em { font-style: normal; font-weight: 500; opacity: .7; }
-.marca-ic { width: 28px; height: 28px; padding: 5px; border-radius: 8px; background: linear-gradient(135deg, #3b6cf0, #6d4ee8); color: #fff; }
-.marca-solo { color: var(--texto); justify-content: center; padding: 28px 0 4px; }
-.marca-solo:hover { color: var(--texto); }
+.marca-ic { width: 30px; height: 30px; padding: 6px; border-radius: 9px; background: linear-gradient(135deg, #3b6cf0, #6d4ee8); color: #fff;
+  box-shadow: 0 2px 8px rgba(59,108,240,.35); }
+.rodape { border-top: 1px solid var(--borda); background: var(--superficie); color: var(--suave); font-size: 13px; }
+.rodape-in { display: flex; justify-content: space-between; align-items: center; gap: 8px 24px; flex-wrap: wrap; padding: 14px 24px; }
+.rodape strong { color: var(--texto-2); }
+.rodape a { color: var(--suave); }
+.rodape a:hover { color: var(--primaria); }
 .menu { display: flex; flex-direction: column; gap: 2px; flex: 1; }
 .menu-grupo { margin: 16px 10px 6px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .9px; opacity: .55; }
 .menu a { display: flex; align-items: center; gap: 11px; padding: 8px 10px; border-radius: 9px; color: var(--lateral-texto);
   text-decoration: none; font-weight: 500; transition: background .15s, color .15s; }
 .menu a:hover { background: var(--lateral-realce); color: var(--lateral-ativo); }
 .menu a[aria-current] { background: var(--lateral-realce); color: var(--lateral-ativo); box-shadow: inset 3px 0 0 #6b9bff; }
-.lateral-pe { border-top: 1px solid rgba(255,255,255,.08); padding-top: 12px; margin-top: 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.quem { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; }
-.quem span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sair { margin: 0; }
-.lateral .sair button { color: var(--lateral-texto); border-color: rgba(255,255,255,.16); background: transparent; padding: 5px 11px; }
-.lateral .sair button:hover { color: #fff; background: var(--lateral-realce); }
 
 .conteudo { padding: 26px 34px 20px; max-width: 1280px; width: 100%; }
-.app.solo .conteudo { max-width: 520px; margin: 0 auto; }
+.app.solo .conteudo { max-width: 520px; margin: 0 auto; padding-top: 7vh; padding-bottom: 7vh; }
 .topo { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 20px; flex-wrap: wrap; }
 .topo h1 { font-size: 25px; line-height: 1.25; margin: 2px 0 0; letter-spacing: -.3px; }
 .subtitulo { margin: 4px 0 0; color: var(--suave); }
 .topo-acoes { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .app.solo .topo { flex-direction: column; align-items: center; text-align: center; }
-footer { color: var(--suave); font-size: 13px; padding: 30px 0 10px; text-align: center; }
-.demo { margin: -26px -34px 22px; background: repeating-linear-gradient(135deg, #f59e0b, #f59e0b 14px, #fbbf24 14px, #fbbf24 28px); color: #1f1300;
+.demo { margin: 0; background: repeating-linear-gradient(135deg, #f59e0b, #f59e0b 14px, #fbbf24 14px, #fbbf24 28px); color: #1f1300;
   font-weight: 600; text-align: center; padding: 6px 12px; font-size: 13.5px; }
 
 /* ---- seletor de tema ---- */
@@ -335,7 +356,7 @@ progress::-moz-progress-bar { background: var(--primaria); border-radius: 999px;
 .oculto { display: none; }
 form.centro { text-align: center; margin-top: 12px; }
 @media print {
-  .lateral, .topo-acoes, .acoes-linha, .demo, footer, .msg-ok { display: none !important; }
+  .cabecalho, .rodape, .lateral, .topo-acoes, .acoes-linha, .demo, .faixa-saude, .msg-ok { display: none !important; }
   .app { display: block; } .conteudo { padding: 0; } .cartao { box-shadow: none; border: 0; }
   body { background: #fff; color: #000; }
 }
@@ -404,15 +425,15 @@ hr { border: 0; border-top: 1px solid var(--borda); margin: 18px 0; }
 }
 @media (max-width: 860px) {
   .app { grid-template-columns: minmax(0, 1fr); }
-  .lateral { position: static; height: auto; padding: 12px 12px 8px; }
-  .marca { padding-bottom: 8px; }
+  .lateral { position: static; height: auto; padding: 8px 12px 6px; }
+  .cabecalho { padding: 0 14px; gap: 10px; }
+  .cab-instancia, .cab-conta span { display: none; }
+  .rodape-in { justify-content: center; text-align: center; padding: 12px 16px; }
   .menu { flex-direction: row; overflow-x: auto; gap: 4px; padding-bottom: 6px; }
   .menu-grupo { display: none; }
   .menu a { white-space: nowrap; padding: 7px 10px; }
   .menu a[aria-current] { box-shadow: inset 0 -2px 0 #6b9bff; }
-  .lateral-pe { margin-top: 6px; padding-top: 8px; }
   .conteudo { padding: 18px 16px; }
-  .demo { margin: -18px -16px 16px; }
   .topo h1 { font-size: 21px; }
   .cartao { padding: 16px; }
   .tabela { margin: 0 -16px; padding: 0 16px; }

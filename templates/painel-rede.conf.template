@@ -10,8 +10,10 @@ map $rede_interna $ar_painel_chave {
     default $binary_remote_addr;
     1       "";
 }
-limit_req_zone $ar_painel_chave zone=ar_painel:1m rate=10r/s;
-limit_req_zone $ar_painel_chave zone=ar_painel_login:1m rate=10r/m;
+# ATENÇÃO: nunca mude a chave de uma zona que já existe (o nginx recusa o "reload" de quem
+# atualiza); para mudar a chave, use um nome novo de zona.
+limit_req_zone $ar_painel_chave zone=ar_pnl:1m rate=10r/s;
+limit_req_zone $ar_painel_chave zone=ar_pnl_entrada:1m rate=10r/m;
 
 server {
     listen {{PORTA_REDE}};
@@ -27,19 +29,19 @@ server {
     if ($ar_bloqueado) { return 444; }
 
     location = /login {
-        limit_req zone=ar_painel_login burst=5 nodelay;
+        limit_req zone=ar_pnl_entrada burst=5 nodelay;
         limit_req_status 429;
         proxy_pass http://127.0.0.1:{{PAINEL_PORTA}};
         include {{CONF_DIR}}/painel-proxy-rede.conf;
     }
     location = /2fa {
-        limit_req zone=ar_painel_login burst=5 nodelay;
+        limit_req zone=ar_pnl_entrada burst=5 nodelay;
         limit_req_status 429;
         proxy_pass http://127.0.0.1:{{PAINEL_PORTA}};
         include {{CONF_DIR}}/painel-proxy-rede.conf;
     }
     location / {
-        limit_req zone=ar_painel burst=60 nodelay;
+        limit_req zone=ar_pnl burst=60 nodelay;
         limit_req_status 429;
         proxy_pass http://127.0.0.1:{{PAINEL_PORTA}};
         include {{CONF_DIR}}/painel-proxy-rede.conf;

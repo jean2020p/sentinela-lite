@@ -22,6 +22,7 @@ Ordem de prioridade: **variável de ambiente** › `.env` › padrão.
 | `<S>_ROTAS_RESTRITAS` | `/reset` | Rotas só para a rede interna (vírgula) |
 | `<S>_PROTEGER_GRAPHQL_RESET` | `1` (e-SUS) | Inspeção do GraphQL do fluxo de reset |
 | `<S>_PORTA` | `443` | Porta externa do HTTPS: `443` ou uma porta alta (1024 a 65535). A 80 redireciona para ela; o firewall abre a porta sozinho |
+| `<S>_LIMITE_ENVIO` | `50m` (recomendado) | Tamanho máximo de um envio (anexo, importação). No e-SUS nunca abaixo de `6m`: o anexo de exame vai até 5 MB. Aumente só se uma importação receber 413 ([detalhes](05-esus-producao.md)) |
 | `<S>_CLIENTE` | vazio | Cliente dono do sistema (vários municípios no mesmo servidor; veja `CLIENTES`) |
 | `GEOBLOQUEIO` | `0` | `1` = só os países de `GEO_PAISES` chegam aos sistemas (listas oficiais por país, atualizadas todo dia; rede interna, zonas e agentes passam sempre) |
 | `GEO_PAISES` | `BR` | Países permitidos, códigos de 2 letras (ex.: `BR,PT`) |

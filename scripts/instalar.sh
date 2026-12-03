@@ -187,7 +187,9 @@ nginx -t
 # Antes de a proxy assumir as portas: desliga o SSL próprio do e-SUS e o tira da
 # 80/443, COM BACKUP (o primeiro é o "original"). auto = só se o e-SUS estiver aqui.
 # Reverter só o e-SUS: sudo $AR_BACKUPS/esus-preparar.sh reverter
-if [ "${ESUS_PREPARAR:-auto}" != 0 ]; then
+# Sem sistema publicado (instalação nova: os sistemas entram pelo assistente do painel), o nginx não usa
+# a 80/443 e o e-SUS fica como está; a preparação acontece quando o primeiro sistema for aplicado.
+if [ "${ESUS_PREPARAR:-auto}" != 0 ] && [ -n "${PORTAS_SISTEMAS:-}" ]; then
   esus_antes="$(cat "$AR_BACKUPS/esus/estado.env" 2>/dev/null || true)"
   rc=0; ./esus-preparar.sh aplicar || rc=$?
   case "$rc" in

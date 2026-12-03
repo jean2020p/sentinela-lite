@@ -109,7 +109,8 @@ if command -v curl >/dev/null; then
 fi
 
 # ---- o que depende da configuração (.env) ----------------------------------------------------
-if [ -n "$ENVF" ] && [ -f "$ENVF" ]; then
+# (só com o e-SUS já cadastrado; numa instalação nova ele entra depois, pelo assistente do painel)
+if [ -n "$ENVF" ] && [ -f "$ENVF" ] && [ "$(cfg ESUS_ATIVO 0)" = 1 ]; then
   up="$(cfg ESUS_UPSTREAM http://127.0.0.1:8080)"; dom="$(cfg ESUS_DOMINIO "")"
   if command -v curl >/dev/null; then
     c="$(curl -sk -m 10 -o /dev/null -w '%{http_code}' "$up/" 2>/dev/null || true)"

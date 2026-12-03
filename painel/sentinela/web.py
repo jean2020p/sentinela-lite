@@ -19,7 +19,7 @@ import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import auditoria, cifra, contas, executor, identidade, origem, paginas, qr, saude, servidor, setup, telas, telas_config, totp
+from . import auditoria, cifra, contas, executor, identidade, implantar, origem, paginas, qr, saude, servidor, setup, telas, telas_config, totp
 from .banco import Banco
 from .paginas import e
 
@@ -482,6 +482,9 @@ def setup_post(h):
     if etapa != "ok":
         return h.ir("/2fa/cadastro")
     contas.concluir_login(b, u, h.ip, u["login"])
+    if implantar.sem_sistema(h):   # instalação nova: segue direto para a implantação do primeiro sistema
+        h._avisos[contas._h(tok)] = ("Administrador criado. Agora informe o sistema que a proxy vai proteger.", "", time.time())
+        return h.ir("/implantar")
     h._avisos[contas._h(tok)] = ("Administrador criado. Configure o resto por aqui; recomendado: ligue a verificação "
                                  "em duas etapas em Minha conta.", "", time.time())
     h.ir("/")
@@ -868,6 +871,7 @@ ROTAS = {
 }
 ROTAS.update(telas.ROTAS)
 ROTAS.update(telas_config.ROTAS)
+ROTAS.update(implantar.ROTAS)
 
 
 def servir(cfg=None, pronto=None):

@@ -135,7 +135,8 @@ def hosts(h):
             f'<td class="acoes"><div class="acoes-linha">{acoes}</div></td></tr>')
     corpo = cartao("Hosts", tabela(["Host", "Domínio e porta externa", "Destino interno", "Quem acessa", ""], linhas,
                                    "Nenhum host cadastrado."),
-                   acoes='<a class="botao azul" href="/config/hosts/novo">+ Novo host</a>',
+                   acoes=('<a class="botao azul-leve" href="/config/hosts/novo">Cadastro avançado</a>'
+                          '<a class="botao azul" href="/implantar">+ Implantar sistema</a>'),
                    descricao="Cada host é um sistema que a proxy protege: um domínio público na frente de um endereço interno.")
     _pagina(h, "Hosts", corpo, "/config/hosts", subtitulo="Sistemas atrás da proxy: domínio, portas, certificado e acesso")
 

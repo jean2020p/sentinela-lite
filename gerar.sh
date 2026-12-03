@@ -144,7 +144,7 @@ while read -r ip; do
   [ "$ip" = "127.0.0.1" ] || [ "$ip" = "::1" ] || geo+=$'\n'"$ip 1;"
 done < <(lista "$(val IPS_LIBERADOS)")
 [ "$geo" != "127.0.0.1 1;"$'
-'"::1 1;" ] || falha "Defina IPS_LIBERADOS (IP público da rede interna)."
+'"::1 1;" ] || [ "$PAINEL" = 1 ] || falha "Defina IPS_LIBERADOS (IP público da rede interna)."
 
 # ---- clientes: vários municípios/empresas isolados no mesmo servidor -------------
 # Cada cliente tem rede interna própria (<C>_IPS_LIBERADOS, somada à IPS_LIBERADOS geral)
@@ -404,7 +404,8 @@ geo \$ar_pais_ok { default 1; }")"
     grava "$cfg_out/sistemas/$n.conf" "$c"
     [ "$alvo" = linux ] && echo "  + $P: $nome  https://$dom$porta_url -> $ups  (ssl=$modo, rotas restritas: $(val "${P}_ROTAS_RESTRITAS" nenhuma), graphql-reset=$(val "${P}_PROTEGER_GRAPHQL_RESET" 0)${cli:+, cliente: $cli})"
   done < <(lista "$(val SISTEMAS ESUS,SAIS)")
-  [ "$ativos" -gt 0 ] || falha "Nenhum sistema ativo (defina <SISTEMA>_ATIVO=1)."
+  # sem sistema ativo só com o painel ligado: instalação nova, os sistemas entram pelo assistente do painel
+  [ "$ativos" -gt 0 ] || [ "$PAINEL" = 1 ] || falha "Nenhum sistema ativo (defina <SISTEMA>_ATIVO=1 ou ligue o painel, PAINEL=1)."
   # painel administrativo pelo domínio próprio (PAINEL=1 + PAINEL_DOMINIO)
   rm -rf "$cfg_out/painel"
   grava "$cfg_out/painel-proxy.conf" "$(troca "$(<"$T/painel-proxy.conf.template")" CONF_DIR "$conf_dir")"
@@ -464,7 +465,9 @@ geo \$ar_pais_ok { default 1; }")"
     ! printf '%s\n' $portas | grep -qx "$pi" || falha "A porta externa $pi também é a porta interna de um sistema (<SISTEMA>_UPSTREAM em 127.0.0.1). Use outra."
   done
   grava "$cfg_out/portas-sistemas.conf" "$portas_sis"
-  if [ "$(val APENAS_DOMINIO 1)" = 1 ]; then
+  if [ -z "$portas_sis" ]; then   # nenhum sistema publicado ainda: o nginx não ocupa a 80 nem a 443
+    grava "$cfg_out/apenas-dominio.conf" "# nenhum sistema publicado ainda: as portas 80 e 443 ficam livres (o e-SUS segue como está)."
+  elif [ "$(val APENAS_DOMINIO 1)" = 1 ]; then
     local ad; ad="$(troca "$(<"$T/apenas-dominio.conf.template")" LOG_DIR "$log_dir")"
     for pi in $portas_sis; do
       [ "$pi" = 443 ] || ad+=$'\n\n'"$(troca "$(troca "$(<"$T/porta-sistema-padrao.conf.template")" PORTA "$pi")" LOG_DIR "$log_dir")"

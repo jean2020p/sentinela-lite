@@ -23,6 +23,8 @@ server {
     client_max_body_size 128k;
     access_log {{LOG_DIR}}/acesso-restrito-access.log ar_auditoria;
     error_log  {{LOG_DIR}}/acesso-restrito-error.log warn;
+    # declara $ar_interna (usada nos "map" do comum.conf), também quando ainda não há nenhum sistema
+    set $ar_interna $rede_interna;
 
     # fora da rede interna (ou bloqueado): fecha a conexão sem resposta
     if ($rede_interna = 0) { return 444; }

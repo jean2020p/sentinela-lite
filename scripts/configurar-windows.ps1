@@ -140,7 +140,12 @@ try {
     # painel.env vem antes do .env em $envTxt: a primeira definicao vale; vazia = o padrao (como no Linux)
     function Get-EnvVal([string]$k, [string]$p) { foreach ($l in $envTxt) { if ($l -match "^\s*$k\s*=(.*)$") { $v = $Matches[1].Trim().Trim('"'); if ($v) { return $v } else { return $p } } }; return $p }
     $prep = Get-EnvVal 'ESUS_PREPARAR' 'auto'
-    if ($prep -ne '0') {
+    # sem sistema publicado (instalacao nova: os sistemas entram pelo assistente do painel), o nginx nao
+    # usa a 80/443 e o e-SUS fica como esta; a preparacao acontece quando o primeiro sistema for aplicado
+    $psGerado = Join-Path $proxy 'saida\windows\conf\acesso-restrito\portas-sistemas.conf'
+    $temSistema = (Test-Path $psGerado) -and [bool](@(Get-Content $psGerado | Where-Object { $_ -match '^\d+$' }).Count)
+    if ($prep -ne '0' -and -not $temSistema) { Write-Passo 'Nenhum sistema publicado ainda: o e-SUS fica como esta (as portas 80/443 seguem livres).' }
+    if ($prep -ne '0' -and $temSistema) {
         $estEsus = Join-Path $env:ProgramData 'nginx-acesso-restrito-ip\esus\estado.env'
         $antes = $(if (Test-Path $estEsus) { Get-Content $estEsus -Raw } else { '' })
         $ea = @('aplicar'); if ((Get-EnvVal 'ESUS_ESCUTAR_LOCAL' '0') -eq '1') { $ea += '-EscutarLocal' }
@@ -237,7 +242,6 @@ try {
     # proxy fechada no firewall (FIREWALL_PROXY_RESTRITA=1)
     $psArq = Join-Path $Pasta 'conf\acesso-restrito\portas-sistemas.conf'
     $portasProxy = @('80') + @($(if (Test-Path $psArq) { @(Get-Content $psArq | Where-Object { $_ -match '^\d+$' }) } else { @() }))
-    if ($portasProxy.Count -lt 2) { $portasProxy = @('80', '443') }
     if ((Get-EnvVal 'FIREWALL_PROXY_RESTRITA' '0') -eq '1' -and (Get-EnvVal 'OUVINTE' '0') -eq '1') { $portasProxy += (Get-EnvVal 'PORTA_AGENTES' '8443') }
     New-NetFirewallRule -DisplayName $nome -Direction Inbound -Action Allow -Protocol TCP -LocalPort $portasProxy -Program (Join-Path $Pasta 'nginx.exe') | Out-Null
     # painel pela rede interna (HTTP, PAINEL_PORTA_REDE): a porta abre no firewall; quem nao e da rede

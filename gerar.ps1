@@ -142,7 +142,7 @@ foreach ($ip in Get-Lista (Get-Valor 'IPS_LIBERADOS')) {
     Assert-Formato 'IPS_LIBERADOS' $ip $RX_IP
     if ($ip -ne '127.0.0.1' -and $ip -ne '::1') { $geo += "`n$ip 1;" }
 }
-if ($geo -eq "127.0.0.1 1;`n::1 1;") { Stop-Erro 'Defina IPS_LIBERADOS (IP publico da rede interna).' }
+if ($geo -eq "127.0.0.1 1;`n::1 1;" -and $painel -ne '1') { Stop-Erro 'Defina IPS_LIBERADOS (IP publico da rede interna).' }
 
 # ---- clientes: varios municipios/empresas isolados no mesmo servidor ----------------
 # Cada cliente tem rede interna propria (<C>_IPS_LIBERADOS, somada a IPS_LIBERADOS geral)
@@ -433,7 +433,8 @@ function New-Alvo([string]$alvo) {
             Write-Host "  + ${P}: $nome  https://$dom$portaUrl -> $ups  (ssl=$modo, rotas restritas: $rr, graphql-reset=$gq$(if ($cli) { ", cliente: $cli" }))"
         }
     }
-    if ($ativos -eq 0) { Stop-Erro 'Nenhum sistema ativo (defina <SISTEMA>_ATIVO=1).' }
+    # sem sistema ativo so com o painel ligado: instalacao nova, os sistemas entram pelo assistente do painel
+    if ($ativos -eq 0 -and $painel -ne '1') { Stop-Erro 'Nenhum sistema ativo (defina <SISTEMA>_ATIVO=1 ou ligue o painel, PAINEL=1).' }
     # painel administrativo pelo dominio proprio (PAINEL=1 + PAINEL_DOMINIO)
     if (Test-Path "$cfgOut\painel") { Remove-Item -Recurse -Force "$cfgOut\painel" }
     Write-Saida "$cfgOut\painel-proxy.conf" (Read-Modelo 'painel-proxy.conf.template').Replace('{{CONF_DIR}}', $confDir)
@@ -486,7 +487,9 @@ function New-Alvo([string]$alvo) {
         if ($pi -in $portas) { Stop-Erro "A porta externa $pi tambem e a porta interna de um sistema (<SISTEMA>_UPSTREAM em 127.0.0.1). Use outra." }
     }
     Write-Saida "$cfgOut\portas-sistemas.conf" ($portasSis -join "`n")
-    if ((Get-Valor 'APENAS_DOMINIO' '1') -eq '1') {
+    if ($portasSis.Count -eq 0) {   # nenhum sistema publicado ainda: o nginx nao ocupa a 80 nem a 443
+        Write-Saida "$cfgOutpenas-dominio.conf" ("# nenhum sistema publicado ainda: as portas 80 e 443 ficam livres (o e-SUS segue como est" + [char]0xE1 + ").")
+    } elseif ((Get-Valor 'APENAS_DOMINIO' '1') -eq '1') {
         $ad = (Read-Modelo 'apenas-dominio.conf.template').Replace('{{LOG_DIR}}', $logDir)
         foreach ($pi in $portasSis) {
             if ($pi -ne 443) { $ad += "`n`n" + (Read-Modelo 'porta-sistema-padrao.conf.template').Replace('{{PORTA}}', [string]$pi).Replace('{{LOG_DIR}}', $logDir) }

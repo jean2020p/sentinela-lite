@@ -6,7 +6,7 @@ import re
 import time
 import urllib.parse
 
-from . import auditoria, executor, origem, saude, servidor
+from . import auditoria, executor, implantar, origem, saude, servidor
 from .paginas import (POR_PAGINA, abas, campo, cartao, copiavel, e, escolha, form, icone, layout, numero, oculto, pagina_de,
                       paginacao, selo, tabela, url)
 
@@ -205,7 +205,13 @@ def visao_geral(h):
     consulta = ('<form method="get" action="/consultar" class="filtro">'
                 + campo("ip", "Consultar um IP", extra='required placeholder="ex.: 200.10.20.30"')
                 + f'<button type="submit">{icone("busca")}Consultar</button></form>')
-    corpo = (_nao_instalado(h) + f'<div class="numeros">{nums}</div>'
+    implantacao = ""
+    if implantar.sem_sistema(h):   # instalação nova: ainda não protege nenhum sistema
+        implantacao = cartao("Nenhum sistema protegido ainda",
+                             '<p>A proxy está instalada, mas ainda não atende nenhum sistema: o e-SUS segue como estava. '
+                             'Informe o domínio e o endereço interno do sistema para começar.</p>'
+                             '<p><a class="botao azul" href="/implantar">Implantar o primeiro sistema</a></p>', classe="destaque")
+    corpo = (_nao_instalado(h) + implantacao + f'<div class="numeros">{nums}</div>'
              + '<div class="grade-2"><div>'
              + cartao("Precisa de atenção", atencao)
              + cartao("Últimas alterações", tabela(["Quando", "Quem", "O quê", "IP / unidade"], linhas, "Nenhuma alteração registrada."),

@@ -308,7 +308,8 @@ class Handler(BaseHTTPRequestHandler):
     do_DELETE = do_PATCH = do_OPTIONS = do_TRACE = do_CONNECT = do_PUT
 
     def cookie(self, nome, valor, max_age=None, preferencia=False):
-        a = f"{nome}={valor}; Path=/;{" Secure;" if self.cookie_seguro else ""} HttpOnly; SameSite=Strict"
+        seguro = " Secure;" if self.cookie_seguro else ""
+        a = f"{nome}={valor}; Path=/;{seguro} HttpOnly; SameSite=Strict"
         if preferencia:   # só a escolha do tema: nada de sessão
             a = f"{nome}={valor}; Path=/; SameSite=Lax"
         if max_age is not None:

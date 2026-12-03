@@ -4,7 +4,16 @@ Como a instalação prepara o e-SUS (SSL próprio, portas) com backup, e como de
 
 ## Visão geral
 
-A proxy precisa de três coisas no e-SUS do município: **sem o SSL próprio** (certmgr; quem faz o HTTPS é a proxy), **fora das portas 80/443** (passam a ser da proxy) e, opcionalmente, **escutando só em 127.0.0.1**. O instalador faz isso sozinho (`ESUS_PREPARAR=auto`, padrão), **com backup**, e a remoção da proxy devolve o e-SUS **exatamente ao estado anterior** (mesmos arquivos, SSL, porta e certificado), como se nada tivesse acontecido.
+A proxy precisa de três coisas no e-SUS do município: **sem o SSL próprio** (certmgr; quem faz o HTTPS é a proxy), **fora das portas 80/443** (passam a ser da proxy) e, opcionalmente, **escutando só em 127.0.0.1**.
+
+**Na instalação nova, nada é alterado no e-SUS.** O instalador só **detecta** o e-SUS (e o SAIS), guarda o **backup** da configuração e mostra o que encontrou. Quem faz o ajuste é quem configura, pelo [painel](10-painel.md#e-sus-e-sais-encontrados-neste-servidor):
+
+- **Ajustar para mim:** o ajuste acima, com backup; se o e-SUS não voltar a responder, tudo volta sozinho;
+- **à mão:** o passo a passo que o painel mostra.
+
+O painel não deixa implantar um e-SUS deste servidor que ainda ocupe a 80/443. A instalação nova grava `ESUS_PREPARAR=0`. Instalações antigas e a instalação automatizada (`/DOMINIO=` no Windows, ou um `.env` com `ESUS_PREPARAR=auto`) continuam ajustando sozinhas ao instalar.
+
+A remoção da proxy devolve o e-SUS **exatamente ao estado anterior** (mesmos arquivos, SSL, porta e certificado), como se nada tivesse acontecido.
 
 **O que é guardado do e-SUS** antes de qualquer mudança: `webserver/config/application.properties` e a pasta `webserver/certmgr/config` inteira (`ssl.properties`, `container.p12`, chaves). O primeiro backup é o **original** e nunca é apagado.
 

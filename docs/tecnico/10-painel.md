@@ -51,7 +51,41 @@ O assistente (`/implantar`) cadastra um sistema em uma tela só. Ele aparece dep
 
 Antes de seguir, o painel confere se o domínio resolve (e não aponta para um IP interno) e se o sistema responde no endereço interno. Se algo falhar, ele mostra o aviso; clicar de novo segue mesmo assim, por exemplo quando o domínio ainda vai ser apontado.
 
-O cadastro vai para o rascunho e o assistente termina na tela **Aplicar alterações**, que mostra as diferenças e aplica com reversão automática. Um sistema novo pede a confirmação em 2 minutos (**Manter**). Ao aplicar o primeiro sistema, a reinstalação prepara o e-SUS (se ele estiver no servidor, com backup) e emite o certificado. Ajustes finos (porta externa, cliente, zonas, rotas restritas de outros sistemas) ficam em **Hosts** → **Cadastro avançado**.
+O cadastro vai para o rascunho e o assistente termina na tela **Aplicar alterações**, que mostra as diferenças e aplica com reversão automática. Um sistema novo pede a confirmação em 2 minutos (**Manter**). Ao aplicar, a proxy passa a atender o domínio nas portas 80/443 e emite o certificado. Ajustes finos (porta externa, cliente, zonas, rotas restritas de outros sistemas) ficam em **Hosts** → **Cadastro avançado**.
+
+### e-SUS e SAIS encontrados neste servidor
+
+O instalador **detecta** o e-SUS PEC e o SAIS desta máquina e guarda o **backup** da configuração deles, sem alterar nada.
+
+- **Onde procura o e-SUS:** a pasta do serviço `e-SUS-PEC`, ou `C:\Program Files\e-SUS\webserver` / `/opt/e-SUS/webserver`.
+- **Onde procura o SAIS:** o serviço do `sais.exe`, ou `C:\sais` / `/opt/sais`.
+- **O que guarda:** o `application.properties` e a pasta `certmgr/config` do e-SUS; o `.env` e a pasta `ssl` do SAIS.
+- **Onde guarda:** `C:\ProgramData\nginx-acesso-restrito-ip\esus|sais` / `/var/backups/acesso-restrito/esus|sais`. O primeiro backup é o `original`.
+
+No assistente de implantação, cada sistema encontrado tem um quadro com:
+
+- a pasta e o serviço;
+- como ele responde hoje (HTTP ou HTTPS próprio, porta, domínio do certificado);
+- o backup;
+- **o que falta** para ele ficar atrás da proxy.
+
+Quem configura decide:
+
+| Opção | O que acontece |
+|---|---|
+| **Ajustar para mim** | Backup e ajuste. No e-SUS: desliga o SSL do certmgr e muda a porta para a 8080. No SAIS: `SSL_DESATIVADO=true`, `HTTPS_ENABLED=false` e `APP_PORT=3000` se estava na 80/443. Depois reinicia o serviço e espera responder; se não responder, volta sozinho |
+| **Prefiro fazer à mão** | O painel mostra o passo a passo, com os arquivos e os valores. Depois, **Conferir de novo** |
+| **Desfazer o ajuste** | Volta à configuração original. Só aparece enquanto o sistema não está protegido pela proxy |
+
+Com o sistema pronto, **Implantar** abre o formulário já preenchido (domínio do certificado, porta interna). O painel **não deixa implantar** um e-SUS ou SAIS desta máquina que ainda use a 80/443 ou HTTPS próprio: aplicar derrubaria a proxy. Pela linha de comando:
+
+| Linux | Windows |
+|---|---|
+| `sudo acesso-restrito sistemas detectar` | `.\acesso-restrito.ps1 sistemas detectar` |
+| `sudo acesso-restrito sistemas ajustar esus` (ou `sais`) | `.\acesso-restrito.ps1 sistemas ajustar esus` |
+| `sudo acesso-restrito sistemas reverter esus` (ou `sais`) | `.\acesso-restrito.ps1 sistemas reverter esus` |
+
+A desinstalação da proxy devolve ao original o que foi ajustado.
 
 ### Endereços
 

@@ -79,7 +79,7 @@ Antes de cadastrar o e-SUS no painel, confira:
 1. Baixe o arquivo **`sentinela-lite_setup_v<versão>_Windows.exe`** na página **Releases** do repositório.
 2. Clique com o botão direito no arquivo e escolha **Executar como administrador**.
 3. Aceite os **Termos** e clique em **Instalar**. Não há outras perguntas.
-4. A última tela mostra o **endereço da configuração inicial** e a **chave de instalação**. Deixe marcado **"Abrir o painel para criar o administrador"** e clique em **Concluir**: o navegador abre a tela da [seção 1.4](#14-configuração-inicial-no-navegador).
+4. A última tela mostra o que o instalador **encontrou** (e-SUS, SAIS), o **backup** feito da configuração deles (nada é alterado), o **endereço da configuração inicial** e a **chave de instalação**. Deixe marcado **"Abrir o painel para criar o administrador"** e clique em **Concluir**: o navegador abre a tela da [seção 1.4](#14-configuração-inicial-no-navegador).
 
 O instalador cria o serviço, as regras de firewall e as tarefas automáticas, e deixa a atualização automática e a conferência diária ligadas. Se o **Firewall do Windows estiver desligado**, ele avisa e oferece ligar: responda **Sim**.
 
@@ -123,6 +123,7 @@ Funciona em Ubuntu, Debian e AlmaLinux.
 
 O instalador **primeiro confere o servidor** (sem mudar nada; se faltar algo que impeça, para ali e diz o que fazer). Depois instala o que faltar (nginx oficial, certbot, python3) e sobe o painel. No fim, mostra:
 
+- o que encontrou neste servidor (e-SUS, SAIS) e o backup feito da configuração deles; nada é alterado;
 - o **endereço da configuração inicial**, para abrir num computador da rede interna, por exemplo `http://192.168.0.10:8090/setup#chave=...`;
 - a **chave de instalação**;
 - como abrir por um **túnel SSH**, se não houver acesso pela rede interna.
@@ -134,34 +135,42 @@ Abra esse endereço e siga a [seção 1.4](#14-configuração-inicial-no-navegad
 ### 1.4 Configuração inicial no navegador
 
 1. **Administrador.** A tela "Configuração inicial" já vem com a chave de instalação preenchida. Escolha o login e a senha e clique em **Criar administrador e entrar**.
-2. **Implantar o primeiro sistema.** Em seguida o painel pede o sistema a proteger. Para o e-SUS:
+2. **O que foi encontrado neste servidor.** O painel abre a tela **Implantar o primeiro sistema**: "Nenhum sistema configurado ainda" e, se o e-SUS ou o SAIS estiverem nesta máquina, um quadro para cada um. O quadro mostra onde ele está, como responde hoje, o **backup** da configuração feito na instalação e **o que falta** para ele ficar atrás da proteção. Nada foi alterado até aqui. Se faltar algo (por exemplo, o e-SUS com HTTPS próprio na porta 443), escolha:
+   - **Ajustar para mim**: o painel faz o ajuste, com backup. O e-SUS reinicia (de 1 a 3 minutos); se ele não voltar a responder, tudo volta sozinho;
+   - **Prefiro fazer à mão**: o painel mostra o passo a passo. Depois, clique em **Conferir de novo**.
+
+   Com o quadro em **"Pronto para ficar atrás da proxy"**, clique em **Implantar o e-SUS PEC**.
+3. **Os dados do sistema.** O formulário já vem preenchido com o que foi encontrado (porta e, se houver, o domínio do certificado). Confira:
 
 | Campo | O que preencher |
 |---|---|
 | **Qual sistema** | **e-SUS PEC** (já vem escolhido) |
 | **Domínio** | O endereço do e-SUS, sem `https://` |
-| **Onde o sistema roda** | Deixe `http`, `127.0.0.1` e `8080` se o e-SUS está neste servidor |
+| **Onde o sistema roda** | `http`, `127.0.0.1` e a porta indicada no quadro (no e-SUS, `8080`), se ele está neste servidor |
 | **Rede interna** | O IP público da Secretaria. A rede local do servidor já vem preenchida |
 | **Certificado** | Let's Encrypt e o e-mail |
 | **Página de bloqueio** | Município e setor. Aparecem para quem for bloqueado |
 
-3. Clique em **Revisar e aplicar**. O painel confere se o domínio existe e se o e-SUS responde; se algo parecer errado, ele avisa antes de seguir.
-4. Na tela **Aplicar configuração**, confira as alterações e clique em **Aplicar agora**. Leva de alguns segundos a poucos minutos, porque o e-SUS reinicia.
-5. Se o painel continuar abrindo, clique em **Manter a configuração nova**. Sem essa confirmação, tudo volta sozinho ao estado anterior em 2 minutos.
+4. Clique em **Revisar e aplicar**. O painel confere se o domínio existe e se o e-SUS responde; se algo parecer errado, ele avisa antes de seguir.
+5. Na tela **Aplicar configuração**, confira as alterações e clique em **Aplicar agora**.
+6. Se o painel continuar abrindo, clique em **Manter a configuração nova**. Sem essa confirmação, tudo volta sozinho ao estado anterior em 2 minutos.
 
-Pronto: a proteção está valendo. Faça o [teste do celular](#21-conferir-se-a-proteção-está-funcionando). Outros sistemas (SAIS, regulação...) entram depois pelo mesmo caminho: painel → **Hosts** → **Implantar sistema**.
+Pronto: a proteção está valendo. Faça o [teste do celular](#21-conferir-se-a-proteção-está-funcionando). O SAIS e outros sistemas entram pelo mesmo caminho: painel → **Hosts** → **Implantar sistema**.
 
 **Perdeu a chave, ou ela venceu (vale 24 horas)?** Gere outra: no Windows, menu Iniciar → **Sentinela Lite** → **Painel: criar administrador**; no Linux, `sudo acesso-restrito painel setup`.
 
 ### 1.5 O que acontece com o e-SUS
 
-Enquanto nenhum sistema está cadastrado, o Sentinela Lite **não usa as portas 80 e 443** e o e-SUS segue exatamente como estava. Ao aplicar o primeiro sistema, se o e-SUS estiver no mesmo servidor, a proteção faz **sozinha, com backup**:
+**O instalador não mexe no e-SUS nem no SAIS.** Ele só os encontra e guarda o backup da configuração. Enquanto nenhum sistema está cadastrado, o Sentinela Lite **não usa as portas 80 e 443**, e tudo segue exatamente como estava.
 
-- desliga o HTTPS próprio do e-SUS, porque quem passa a fazer o HTTPS é o Sentinela Lite;
-- tira o e-SUS das portas 80 e 443, que passam a ser do Sentinela Lite (ele fica na porta 8080, só por dentro);
-- emite o certificado de segurança (HTTPS). Se ele não puder ser emitido na hora, veja a [seção 3.1](#31-o-navegador-mostra-não-seguro); a proteção funciona do mesmo jeito.
+Para ficar atrás da proteção, o e-SUS precisa:
 
-A desinstalação desfaz tudo e devolve o e-SUS **exatamente** como estava. Detalhes técnicos: [e-SUS de produção](tecnico/05-esus-producao.md).
+- desligar o HTTPS próprio, porque quem passa a fazer o HTTPS é o Sentinela Lite;
+- sair das portas 80 e 443, que passam a ser do Sentinela Lite (ele fica na porta 8080, só por dentro).
+
+Isso é feito quando você escolhe, pelo painel (**Ajustar para mim**, com backup) ou à mão. Ao aplicar o sistema, o Sentinela Lite emite o certificado de segurança (HTTPS). Se ele não puder ser emitido na hora, veja a [seção 3.1](#31-o-navegador-mostra-não-seguro); a proteção funciona do mesmo jeito.
+
+A desinstalação devolve o e-SUS e o SAIS **exatamente** como estavam. Detalhes técnicos: [e-SUS de produção](tecnico/05-esus-producao.md).
 
 ---
 

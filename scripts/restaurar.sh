@@ -75,13 +75,14 @@ original() {
   fi
   if instalado || [ -f /etc/sentinela-lite/sentinela.env ] || [ -d /usr/local/lib/sentinela-lite ]; then
     "$DIR/desinstalar.sh" --sim --original || exit 1
-  elif [ -f "$AR_BACKUPS/estado-original/etc-nginx.tgz" ]; then
-    "$DIR/reverter.sh" --original --confirmar || exit 1   # também devolve o e-SUS e o SAIS ajustados
+  elif [ -f "$AR_BACKUPS/estado-original/etc-nginx.tgz" ] && "$DIR/reverter.sh" --original --confirmar; then
+    :   # também devolve o e-SUS e o SAIS ajustados
   else
+    [ -f "$AR_BACKUPS/estado-original/etc-nginx.tgz" ] && echo "AVISO: o /etc/nginx de antes do Sentinela não funciona com o nginx atual (veja a mensagem do nginx acima; por exemplo, o nginx foi trocado pelo oficial na instalação); o nginx fica como está, sem a proxy. O de antes está em $AR_BACKUPS/estado-original/etc-nginx.tgz."
     for s in esus sais; do
       [ -f "$AR_BACKUPS/$s/estado.env" ] && [ -x "$DIR/$s-preparar.sh" ] && { "$DIR/$s-preparar.sh" reverter original || exit 1; }
     done
-    echo "Sem registro do /etc/nginx de antes do Sentinela (o nginx foi instalado por ele, ou o Sentinela nunca foi instalado aqui): nada a voltar no nginx."
+    [ -f "$AR_BACKUPS/estado-original/etc-nginx.tgz" ] || echo "Sem registro do /etc/nginx de antes do Sentinela (o nginx foi instalado por ele, ou o Sentinela nunca foi instalado aqui): nada a voltar no nginx."
   fi
   ar_espelhar >/dev/null
   echo

@@ -69,7 +69,17 @@ if [ -f "$DIR/sentinela-backup.py" ]; then
 fi
 
 # 2) a proxy (e o e-SUS/SAIS de volta ao original)
-"$DIR/reverter.sh" "${modo[@]}" "${extra[@]}" || { echo "ERRO na remoção da proxy (veja acima). O backup da configuração continua em ${bk:-$AR_BACKUPS}." >&2; exit 1; }
+if ! "$DIR/reverter.sh" "${modo[@]}" "${extra[@]}"; then
+  # --original: o /etc/nginx de antes não valida com o nginx atual (ex.: o do Ubuntu, com módulos, trocado
+  # pelo oficial na instalação). O reverter já voltou ao estado anterior; aí remove só a proxy.
+  if [ "${modo[0]}" = --original ]; then
+    nota_nginx="O /etc/nginx de antes do Sentinela não funciona com o nginx atual (veja a mensagem do nginx acima; por exemplo, o nginx foi trocado pelo oficial na instalação): a proxy foi removida e o nginx segue funcionando, sem ela. O /etc/nginx de antes está guardado em $AR_BACKUPS/estado-original/etc-nginx.tgz."
+    echo "AVISO: o /etc/nginx de antes não valida com o nginx atual; removendo só a proxy."
+    "$DIR/reverter.sh" --remover "${extra[@]}" || { echo "ERRO na remoção da proxy (veja acima). O backup da configuração continua em ${bk:-$AR_BACKUPS}." >&2; exit 1; }
+  else
+    echo "ERRO na remoção da proxy (veja acima). O backup da configuração continua em ${bk:-$AR_BACKUPS}." >&2; exit 1
+  fi
+fi
 
 # 3) o painel: programa, serviço (o reverter já o parou) e conta de sistema; o que sobrou de
 #    configuração "viva" sai do lugar (a cópia está no backup do passo 1)

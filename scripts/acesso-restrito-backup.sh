@@ -88,8 +88,9 @@ ar_backup() {
     local cd; cd="$(head -1 "$d/caminhos.txt")"
     echo "dominios=$(cat "$cd"/sistemas/*.conf 2>/dev/null | grep -oE 'server_name [^_][^;]*' | awk '{print $2}' | sort -u | paste -sd' ' -)"
   } > "$d/info.txt"
-  # mantém só os AR_MANTER mais recentes
-  ls -1d "$AR_BACKUPS"/2*/ 2>/dev/null | sort | head -n "-$AR_MANTER" | xargs -r rm -rf
+  # mantém só os AR_MANTER mais recentes, pela data do arquivo (o nome pode vir em fusos diferentes: a
+  # ferramenta usa a hora de Brasília, os scripts chamados direto, a do servidor); nunca o que acabou de ser feito
+  ls -1dt "$AR_BACKUPS"/2*/ 2>/dev/null | grep -vxF "$d/" | tail -n "+$AR_MANTER" | xargs -r rm -rf
   printf '%s\n' "$d"
 }
 

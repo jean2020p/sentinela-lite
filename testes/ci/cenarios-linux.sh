@@ -697,7 +697,7 @@ confere "listar backups" 0 "$(acesso-restrito backups listar >"$TRAB/bk.txt" 2>&
 s="$(acesso-restrito backups guardar sentinela 2>&1)"
 confere "guardar o backup do Sentinela" sim "$(grep -q '^OK: configuração do Sentinela guardada' <<<"$s" && echo sim || echo nao)"
 confere "backup do Sentinela listado (com o .env)" sim "$(acesso-restrito backups listar | grep -q '"tipo": "sentinela".*"motivo": "manual"' && ls "$BKR"/sentinela/*-manual/sentinela.env >/dev/null 2>&1 && echo sim || echo nao)"
-confere "tokens dos agentes no backup, estado do momento não" "sim nao" \
+confere "tokens dos agentes no backup (se houver), estado do momento não" "$([ -f /etc/nginx/acesso-restrito/listas/agentes.conf ] && echo sim || echo nao) nao" \
   "$(ls "$BKR"/sentinela/*-manual/listas/agentes.conf >/dev/null 2>&1 && echo sim || echo nao) $(ls "$BKR"/sentinela/*-manual/listas/agentes-estado.json >/dev/null 2>&1 && echo sim || echo nao)"
 confere "pasta dos backups só do root" 700 "$(stat -c %a "$BKR/sentinela")"
 printf 'senha-do-pacote-ci' > "$TRAB/senha"; printf 'senha-errada-do-ci' > "$TRAB/senha-errada"

@@ -609,7 +609,7 @@ $s = Invoke-Ferramenta @('backups', 'guardar', 'sentinela')
 Confere 'guardar o backup do Sentinela' 'True' ($s -match 'OK: configuracao do Sentinela guardada')
 if ($s -notmatch 'OK:') { Write-Host $s; Write-Anotacao 'error' 'backups guardar' $s }
 Confere 'backup do Sentinela listado (com o .env)' 'True' (((Invoke-Ferramenta @('backups', 'listar')) -match '"tipo": "sentinela".*"motivo": "manual"') -and [bool](Get-ChildItem "$BKR\sentinela\*-manual\sentinela.env" -ErrorAction SilentlyContinue))
-Confere 'tokens dos agentes no backup, estado do momento nao' 'True False' "$([bool](Get-ChildItem "$BKR\sentinela\*-manual\listas\agentes.conf" -ErrorAction SilentlyContinue)) $([bool](Get-ChildItem "$BKR\sentinela\*-manual\listas\agentes-estado.json" -ErrorAction SilentlyContinue))"
+Confere 'tokens dos agentes no backup (se houver), estado do momento nao' "$(Test-Path "$L\agentes.conf") False" "$([bool](Get-ChildItem "$BKR\sentinela\*-manual\listas\agentes.conf" -ErrorAction SilentlyContinue)) $([bool](Get-ChildItem "$BKR\sentinela\*-manual\listas\agentes-estado.json" -ErrorAction SilentlyContinue))"
 $sen = Join-Path $Trab 'senha.txt'; $senE = Join-Path $Trab 'senha-errada.txt'; $pac = Join-Path $Trab 'migracao.slmig'
 [IO.File]::WriteAllText($sen, 'senha-do-pacote-ci'); [IO.File]::WriteAllText($senE, 'senha-errada-do-ci')
 $envAntes = (Get-FileHash "$N\proxy\.env").Hash

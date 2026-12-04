@@ -123,8 +123,8 @@ Name: "{group}\Desinstalar"; Filename: "{app}\nginx-acesso-restrito-desinstalar.
 [Run]
 Filename: "{code:EnderecoSetup}"; Description: "Abrir o painel para criar o administrador (recomendado)"; \
   Flags: postinstall shellexec nowait skipifsilent; Check: TemSetup
-Filename: "{win}\notepad.exe"; Parameters: """{app}\logs\instalacao.log"""; \
-  Description: "Ver o log da instalação"; Flags: postinstall nowait skipifsilent unchecked
+Filename: "{win}\notepad.exe"; Parameters: """{src}\sentinela-lite-instalacao.log"""; \
+  Description: "Ver o log da instalação"; Flags: postinstall nowait skipifsilent unchecked runasoriginaluser; Check: TemLogNaOrigem
 
 [Code]
 var
@@ -912,6 +912,41 @@ begin
   Result := UrlSetup;
 end;
 
+{ Cópias na pasta de onde o instalador foi executado (ex.: Downloads): abrem sem administrador.
+  O log original (logs\instalacao.log) é só para administradores; na cópia, valores que parecem
+  segredo (64 caracteres hexadecimais) viram ***. Pasta sem permissão de gravação: segue sem a cópia. }
+function ArquivoNaOrigem(const nome: string): string;
+begin
+  Result := AddBackslash(ExpandConstant('{src}')) + nome;
+end;
+
+function TemLogNaOrigem(): Boolean;
+begin
+  Result := FileExists(ArquivoNaOrigem('sentinela-lite-instalacao.log'));
+end;
+
+procedure CopiarLogParaOrigem();
+var
+  rc: Integer;
+begin
+  RunHidden(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "try { $t=''''; foreach($f in ''' +
+    PsTexto(ExpandConstant('{%TEMP}\sentinela-lite-requisitos.txt')) + ''',''' + PsTexto(ExpandConstant('{app}\logs\instalacao.log')) +
+    '''){ if(Test-Path $f){ $t+=[IO.File]::ReadAllText($f)+[Environment]::NewLine } }; ' +
+    '$t=$t -replace ''[0-9a-fA-F]{64}'',''***''; [IO.File]::WriteAllText(''' + PsTexto(ArquivoNaOrigem('sentinela-lite-instalacao.log')) +
+    ''',$t,(New-Object Text.UTF8Encoding($true))) } catch { exit 1 }"', rc);
+end;
+
+procedure GravarAcessoNaOrigem();
+var
+  l: TArrayOfString;
+begin
+  SetArrayLength(l, 1);
+  l[0] := 'Sentinela Lite - configuração inicial do painel administrativo' + #13#10#13#10 + AcessoPainel + #13#10#13#10 +
+          'A chave vale uma única vez: depois de criar o administrador, este arquivo pode ser apagado.' + #13#10;
+  SaveStringsToUTF8File(ArquivoNaOrigem('sentinela-lite-painel-acesso.txt'), l, False);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   resp, params, municipio: string;
@@ -1012,6 +1047,15 @@ begin
     WizardForm.StatusLabel.Caption := 'Preparando a configuração inicial do painel administrativo...';
     CriarAcessoPainel();
   end;
+  { log e acesso ao painel também na pasta do instalador (abrem sem administrador) }
+  CopiarLogParaOrigem();
+  if AcessoPainel <> '' then
+  begin
+    GravarAcessoNaOrigem();
+    if FileExists(ArquivoNaOrigem('sentinela-lite-painel-acesso.txt')) then
+      PagAcesso.RichEditViewer.Lines.Text := AcessoPainel + #13#10#13#10 +
+        'Este texto também foi salvo em: ' + ArquivoNaOrigem('sentinela-lite-painel-acesso.txt');
+  end;
   { Certificado: se não deu para emitir agora, explica o que conferir (o arquivo traz o motivo). }
   if (rc = 0) and not EhSilencioso() and FileExists(ExpandConstant('{app}\logs\certificado-pendente.txt')) then
   begin
@@ -1020,7 +1064,7 @@ begin
   end
   else if (rc <> 0) and not EhSilencioso() then
     MsgBox('A configuração da proxy NÃO foi concluída (código ' + IntToStr(rc) + ').' + #13#10#13#10 +
-           'A configuração anterior foi mantida. Veja o log:' + #13#10 +
-           ExpandConstant('{app}\logs\instalacao.log') + #13#10#13#10 +
+           'A configuração anterior foi mantida. Veja o log (cópia na pasta do instalador):' + #13#10 +
+           ArquivoNaOrigem('sentinela-lite-instalacao.log') + #13#10#13#10 +
            'Corrija proxy\.env e use "Reaplicar configuração" no menu Iniciar.', mbError, MB_OK);
 end;

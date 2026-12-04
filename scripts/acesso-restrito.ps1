@@ -712,15 +712,39 @@ function Invoke-BkRestaurarAgora([string]$n) {   # roda na tarefa agendada (fora
     }
     Write-ConfigLog 'backup-restaurado' $n
     $msg = "Sentinela restaurado. Para desfazer, restaure o backup $(Split-Path $antes -Leaf)."
-    if (($r[1] -match '(?m)^PAINEL=1') -and (Get-Service 'nginx-acesso-restrito-painel' -ErrorAction SilentlyContinue)) {   # contas do painel: o painel troca o banco ao reiniciar; espera e confere
-        $rs = Join-Path $DADOS_PNL 'restaurar'
-        for ($t = 0; $t -lt 2 -and (Test-Path $rs); $t++) {
-            Restart-Service 'nginx-acesso-restrito-painel' -Force -ErrorAction SilentlyContinue
-            for ($i = 0; $i -lt 45 -and (Test-Path $rs); $i++) { Start-Sleep 2 }
-        }
-        if (Test-Path $rs) { $msg += ' ATENCAO: as contas do painel ainda nao foram trocadas pelas do backup; elas sao trocadas quando o servico do painel reiniciar (veja logs\painel.log).' }
-    }
+    $e = Move-BkContas
+    if ($e) { $msg += " ATENCAO: as contas do painel ainda nao foram trocadas pelas do backup ($e); elas sao trocadas quando o servico do painel reiniciar." }
     Set-BkSituacao 'ok' $n $msg
+}
+# Contas do painel do backup (deixadas em painel\restaurar): com o servico do painel PARADO (o banco nao
+# pode estar aberto), as atuais vao para painel\antes-de-restaurar-<data> e as do backup entram no lugar.
+# O painel tambem faz essa troca ao iniciar (reserva). Devolve '' se deu certo (ou nada a trocar).
+function Move-BkContas {
+    $rs = Join-Path $DADOS_PNL 'restaurar'
+    if (-not (Test-Path (Join-Path $rs 'painel.db'))) { return '' }
+    $svc = 'nginx-acesso-restrito-painel'; $tinha = [bool](Get-Service $svc -ErrorAction SilentlyContinue)
+    if ($tinha) { Stop-Service $svc -Force -ErrorAction SilentlyContinue }
+    $g = Join-Path $DADOS_PNL ('antes-de-restaurar-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    New-Item -ItemType Directory -Force $g | Out-Null
+    $erro = ''
+    for ($i = 0; $i -lt 30; $i++) {   # ate 30 s: o processo do painel pode demorar a soltar o arquivo
+        try {
+            foreach ($a in 'painel.db', 'painel.db-wal', 'painel.db-shm', 'chave-2fa') {
+                $f = Join-Path $DADOS_PNL $a; if (Test-Path -LiteralPath $f) { Move-Item -LiteralPath $f (Join-Path $g $a) -Force -ErrorAction Stop }
+            }
+            Move-Item -LiteralPath (Join-Path $rs 'painel.db') (Join-Path $DADOS_PNL 'painel.db') -Force -ErrorAction Stop
+            if (Test-Path (Join-Path $rs 'chave-2fa')) { Move-Item -LiteralPath (Join-Path $rs 'chave-2fa') (Join-Path $DADOS_PNL 'chave-2fa') -Force -ErrorAction Stop }
+            Remove-Item $rs -Recurse -Force -ErrorAction SilentlyContinue
+            $erro = ''; break
+        } catch { $erro = $_.Exception.Message; Start-Sleep 1 }
+    }
+    if ($erro) {   # nao conseguiu: as contas em uso voltam para o lugar (a troca fica para o proximo inicio do painel)
+        foreach ($a in 'painel.db', 'painel.db-wal', 'painel.db-shm', 'chave-2fa') {
+            $f = Join-Path $g $a; if ((Test-Path -LiteralPath $f) -and -not (Test-Path (Join-Path $DADOS_PNL $a))) { Move-Item -LiteralPath $f (Join-Path $DADOS_PNL $a) -Force -ErrorAction SilentlyContinue }
+        }
+    }
+    if ($tinha) { Start-Service $svc -ErrorAction SilentlyContinue }
+    return $erro
 }
 # Backup da desinstalacao (ProgramData\backup-desinstalacao-AAAAMMDD-HHMMSS): o restaurador
 # (nginx-acesso-restrito-restaurar.exe) o devolve a uma instalacao nova. Vira um backup do Sentinela

@@ -731,19 +731,30 @@ _bk_restaurar_agora() { # nome (roda destacado do painel)
     return 1
   fi
   printf '%s\t%s\t%s\t%s\t%s\n' "$(date '+%d/%m/%Y %H:%M:%S')" "$QUEM" "backup-restaurado" "$n" "" >> "$LOG"
-  local msg="Sentinela restaurado. Para desfazer, restaure o backup $(basename "$antes")." t i
-  if printf '%s' "$out" | grep -q '^PAINEL=1'; then   # contas do painel: o painel troca o banco ao reiniciar; espera e confere
-    for t in 1 2; do
-      [ -d "$PDADOS_BK/restaurar" ] || break
-      systemctl restart sentinela-painel >/dev/null 2>&1 || true
-      for i in $(seq 1 45); do [ -d "$PDADOS_BK/restaurar" ] || break; sleep 2; done
-    done
-    # painel desligado (PAINEL=0): a troca fica para quando ele for ligado
-    [ -d "$PDADOS_BK/restaurar" ] && systemctl is-active --quiet sentinela-painel && \
-      msg="$msg ATENÇÃO: as contas do painel ainda não foram trocadas pelas do backup; elas são trocadas quando o painel reiniciar (journalctl -u sentinela-painel)."
-  fi
+  local msg="Sentinela restaurado. Para desfazer, restaure o backup $(basename "$antes")."
+  _bk_trocar_contas || msg="$msg ATENÇÃO: as contas do painel ainda não foram trocadas pelas do backup; elas são trocadas quando o painel reiniciar."
   _bk_situacao ok "$n" "$msg"
   return 0
+}
+# Contas do painel do backup (deixadas em restaurar/): com o painel PARADO (o banco não pode estar aberto),
+# as atuais vão para antes-de-restaurar-<data> e as do backup entram no lugar. O painel também faz essa
+# troca ao iniciar (reserva). Painel desligado (PAINEL=0): troca do mesmo jeito, vale quando ele for ligado.
+_bk_trocar_contas() {
+  local rs="$PDADOS_BK/restaurar" g a ativo=0 ok=1
+  [ -f "$rs/painel.db" ] || return 0
+  systemctl is-active --quiet sentinela-painel 2>/dev/null && { ativo=1; systemctl stop sentinela-painel >/dev/null 2>&1; }
+  g="$PDADOS_BK/antes-de-restaurar-$(date +%Y%m%d-%H%M%S)"; mkdir -p "$g"
+  for a in painel.db painel.db-wal painel.db-shm chave-2fa; do [ -f "$PDADOS_BK/$a" ] && { mv -f "$PDADOS_BK/$a" "$g/" || ok=0; }; done
+  if [ "$ok" = 1 ] && mv -f "$rs/painel.db" "$PDADOS_BK/painel.db"; then
+    [ -f "$rs/chave-2fa" ] && mv -f "$rs/chave-2fa" "$PDADOS_BK/chave-2fa"
+    rm -rf "$rs"
+  else
+    ok=0
+    for a in painel.db painel.db-wal painel.db-shm chave-2fa; do [ -f "$g/$a" ] && [ ! -e "$PDADOS_BK/$a" ] && mv -f "$g/$a" "$PDADOS_BK/"; done
+  fi
+  id sentinela-painel >/dev/null 2>&1 && chown -R sentinela-painel:sentinela-painel "$PDADOS_BK"
+  [ "$ativo" = 1 ] && systemctl start sentinela-painel >/dev/null 2>&1
+  [ "$ok" = 1 ]
 }
 _bk_restaurar_sentinela() { # nome -> agenda em segundo plano
   local n="$1"

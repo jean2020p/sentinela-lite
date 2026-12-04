@@ -418,7 +418,7 @@ O instalador mostra o que está fazendo: **instalação nova**, **atualização 
 
 **Instalar uma versão mais antiga por cima de uma mais nova é recusado**, para ninguém voltar sem querer. Se a versão nova tiver um problema crítico e for preciso voltar o **programa** para a anterior (downgrade), faça de propósito:
 
-- **Windows:** rode o instalador da versão anterior com `/PERMITIRDOWNGRADE=1` (ex.: `sentinela-lite_setup_v1.1.0_Windows.exe /PERMITIRDOWNGRADE=1`). Na tela, ele ainda pede confirmação.
+- **Windows:** rode o instalador da versão anterior com `/PERMITIRDOWNGRADE=1` (ex.: `sentinela-lite_setup_v1.2.0_Windows.exe /PERMITIRDOWNGRADE=1`). Na tela, ele ainda pede confirmação.
 - **Linux:** na pasta do pacote anterior, `sudo PERMITIR_DOWNGRADE=1 ./instalar-linux.sh`.
 - **Agente:** o mesmo `/PERMITIRDOWNGRADE=1` (Windows) ou `sudo PERMITIR_DOWNGRADE=1 ./instalar-agente.sh ...` (Linux).
 

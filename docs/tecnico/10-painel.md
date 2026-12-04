@@ -17,7 +17,7 @@ Na **instalação nova**, o painel vem **sempre ligado**: os instaladores só in
 
 ### Configuração inicial: criar o administrador
 
-Ao terminar, o instalador prepara a **tela de configuração inicial** (`/setup`), onde você define o login e a senha do administrador. Em seguida o painel abre o [assistente de implantação](#implantar-um-sistema), para cadastrar o primeiro sistema.
+Ao terminar, o instalador prepara a **tela de configuração inicial** (`/setup`), onde você define o login e a senha do administrador. Em seguida, o painel pergunta pelo **HTTPS do painel com domínio próprio** (`/implantar/acesso`): habilitar agora (domínio e e-mail do certificado, e, opcionalmente, o acesso de fora) ou deixar para depois (Rede e acesso). Depois ele abre o [assistente de implantação](#implantar-um-sistema), para cadastrar o primeiro sistema.
 
 - **Windows:** o instalador mostra o endereço e, ao clicar em **Concluir**, abre o navegador nessa tela.
 - **Linux:** o instalador mostra no terminal os dois jeitos de abrir: num computador da rede da Secretaria, por exemplo `http://192.168.0.10:8090/setup#chave=...`, e, para servidor na nuvem (VPS), pelo túnel SSH (`ssh -L 18091:127.0.0.1:18091 ...` e `http://localhost:18091/setup#chave=...`).
@@ -101,7 +101,16 @@ A desinstalação da proxy devolve ao original o que foi ajustado.
 
 A 8090 é HTTP comum, sem certificado: serve para dentro da rede da Secretaria, sem o aviso de "certificado não confiável". Ela só aceita as redes liberadas; das outras, a conexão é fechada. **Numa VPS, não use a 8090 pela internet** (a senha passaria sem criptografia): use o túnel, o acesso remoto ou o domínio próprio abaixo.
 
-Para abrir **de fora**, acrescente no `.env`:
+Para abrir **de fora**, com domínio próprio e HTTPS, use o painel: **Rede e acesso** → **Acesso ao painel de fora (pela internet)**:
+
+1. Ligue **Abrir o painel de fora**. Antes, ligue a verificação em duas etapas na sua conta (**Minha conta**): de fora, só entra quem a tem, e o painel não deixa ligar sem ela.
+2. Informe o **domínio do painel** (obrigatório com o acesso de fora). Ele é só do painel, não pode ser o de um sistema, e precisa apontar para este servidor.
+3. Escolha o **certificado**: Let's Encrypt (usa o e-mail da seção Certificados e precisa da porta 80 aberta) ou um certificado próprio (caminho do certificado e da chave no servidor).
+4. **Salvar no rascunho**, **Aplicar agora** e **Manter**. Se você perder o acesso, tudo volta sozinho em 2 minutos.
+
+Desligado, o painel abre só pelas redes liberadas. Um domínio que já exista continua valendo, também só para elas. O painel relê o domínio do nginx sozinho: trocar o domínio não reinicia o serviço do painel.
+
+Pelo `.env`, o outro caminho, com o mesmo resultado:
 
 ```ini
 PAINEL_DOMINIO=painel.seumunicipio.ba.gov.br   # domínio só do painel, com HTTPS (Let's Encrypt)
@@ -134,7 +143,7 @@ A chave e a senha provisória aparecem só na tela, nunca em arquivo de log.
 | `PAINEL_PORTA_REDE` | `8090` | Porta do painel na rede interna (HTTP, só `IPS_LIBERADOS`) |
 | `PAINEL_PORTA` | `18091` | Porta local do serviço do painel (só em 127.0.0.1; o nginx fica na frente) |
 
-As variáveis `PAINEL_*` só valem no `.env`: o próprio painel não pode mudá-las.
+Das variáveis `PAINEL_*`, o painel muda só as do acesso de fora: `PAINEL_EXTERNO`, `PAINEL_DOMINIO`, `PAINEL_SSL`, `PAINEL_SSL_CERT` e `PAINEL_SSL_KEY`. As outras (portas, 2FA obrigatória, tempo de sessão) só valem no `.env`, porque uma mudança errada nelas tiraria o próprio painel do ar.
 
 ## Como fica instalado
 

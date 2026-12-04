@@ -36,6 +36,8 @@ ROTULOS = {
     "GEOBLOQUEIO": "Bloqueio por país", "GEO_PAISES": "Países permitidos",
     "CLIENTES": "Clientes (lista)", "TITULO": "Página de bloqueio: título", "SUBTITULO": "Página de bloqueio: subtítulo",
     "ORG_NOME": "Página de bloqueio: órgão", "ORG_SETOR": "Página de bloqueio: setor", "RESPONSAVEL": "Página de bloqueio: responsável",
+    "PAINEL_EXTERNO": "Painel: acesso de fora", "PAINEL_DOMINIO": "Painel: domínio", "PAINEL_SSL": "Painel: certificado",
+    "PAINEL_SSL_CERT": "Painel: certificado (arquivo)", "PAINEL_SSL_KEY": "Painel: chave (arquivo)",
 }
 ROTULOS_HOST = {"ATIVO": "ligado", "NOME": "nome", "DOMINIO": "domínio", "UPSTREAM": "destino interno", "SSL": "certificado",
                 "SSL_CERT": "certificado (arquivo)", "SSL_KEY": "chave (arquivo)", "ROTAS_RESTRITAS": "rotas restritas",
@@ -43,7 +45,8 @@ ROTULOS_HOST = {"ATIVO": "ligado", "NOME": "nome", "DOMINIO": "domínio", "UPSTR
                 "CLIENTE": "cliente", "IPS_LIBERADOS": "rede interna", "NOME_CLIENTE": "nome"}
 # mudanças que podem cortar o acesso do administrador: ficam só com confirmação
 RISCO_GERAL = {"IPS_LIBERADOS", "IPS_GESTAO", "FIREWALL_RESTRITO", "FIREWALL_PROXY_RESTRITA", "PORTAS_PUBLICAS",
-               "PORTA_AGENTES", "USAR_CLOUDFLARE", "APENAS_DOMINIO", "SISTEMAS", "GEOBLOQUEIO", "GEO_PAISES"}
+               "PORTA_AGENTES", "USAR_CLOUDFLARE", "APENAS_DOMINIO", "SISTEMAS", "GEOBLOQUEIO", "GEO_PAISES",
+               "PAINEL_EXTERNO", "PAINEL_DOMINIO", "PAINEL_SSL", "PAINEL_SSL_CERT", "PAINEL_SSL_KEY"}
 RISCO_HOST = {"ATIVO", "DOMINIO", "PORTA", "UPSTREAM", "SSL", "SSL_CERT", "SSL_KEY", "CLIENTE"}
 SEGUNDOS_CONFIRMAR = 120
 
@@ -272,6 +275,9 @@ GERAIS = {   # chave -> (tipo, validação)
     "TEMPO_LIMITE_CLIENTE": "num:0:99999", "AGENTE_EXPIRA": "num:60:999999", "AUTOBLOQUEIO_LIMITE": "num:5:1000",
     "AUTOBLOQUEIO_HORAS": "num:0:8760", "PORTA_AGENTES": "num:1:65535", "PORTAS_PUBLICAS": "portas",
     "TITULO": "texto", "SUBTITULO": "texto", "ORG_NOME": "texto", "ORG_SETOR": "texto", "RESPONSAVEL": "texto",
+    # acesso de fora ao painel: ligado como os outros recursos; ligado, o domínio é obrigatório
+    "PAINEL_EXTERNO": "liga", "PAINEL_DOMINIO": "dominio", "PAINEL_SSL": "ssl", "PAINEL_SSL_CERT": "arquivo",
+    "PAINEL_SSL_KEY": "arquivo",
 }
 
 
@@ -306,6 +312,18 @@ def gerais_do_formulario(f, cfg, chaves):
                 raise ErroConfig(f"Países permitidos: código desconhecido {', '.join(ruins)}"
                                  + (" (Reino Unido é GB)" if "UK" in ruins else "") + ". Use os códigos de 2 letras da lista.")
             novo[k] = ",".join(sorted(set(pp), key=pp.index))
+        elif t == "dominio":
+            v = v.strip().lower().removeprefix("https://").removeprefix("http://").split("/")[0].split(":")[0]
+            if v and not RX_DOMINIO.fullmatch(v):
+                raise ErroConfig(f"{ROTULOS[k]}: informe só o nome, ex.: painel.seumunicipio.ba.gov.br")
+            novo[k] = v
+        elif t == "ssl":
+            novo[k] = v if v in ("letsencrypt", "arquivo") else "letsencrypt"
+        elif t == "arquivo":
+            v = v.strip().replace("\\", "/")
+            if v and not RX_ARQ.fullmatch(v):
+                raise ErroConfig(f"{ROTULOS[k]}: caminho completo do arquivo no servidor, sem espaços (ex.: /etc/ssl/painel/fullchain.pem)")
+            novo[k] = v
         elif t == "portas":
             pp = lista(v)
             for x in pp:
@@ -317,9 +335,30 @@ def gerais_do_formulario(f, cfg, chaves):
         raise ErroConfig("Firewall restrito exige os IPs da equipe de TI (gestão), senão a equipe perde o acesso à máquina")
     if novo.get("FIREWALL_PROXY_RESTRITA") == "1" and novo.get("FIREWALL_RESTRITO") != "1":
         raise ErroConfig("Proxy fechada no firewall exige o firewall restrito ligado")
+    if "PAINEL_EXTERNO" in chaves:
+        _painel_externo(novo)
     if "PORTA_AGENTES" in chaves and novo.get("PORTA_AGENTES") in ("80", "443", "18089", "18090", "18091"):
         raise ErroConfig("Porta dos agentes: use outra (80 e 443 são dos sistemas; 18089 a 18091 são internas da proxy). Ex.: 8443")
     return novo
+
+
+def _painel_externo(novo):
+    """Acesso de fora ao painel. Desligado: só as redes liberadas abrem o painel (se houver domínio, ele
+    vale só para elas). Ligado: o domínio é obrigatório, com HTTPS (Let's Encrypt, com o e-mail geral,
+    ou arquivo próprio), e de fora só entra quem tem a verificação em duas etapas."""
+    if novo.get("PAINEL_EXTERNO") != "1":
+        return
+    dom = novo.get("PAINEL_DOMINIO", "")
+    if not dom:
+        raise ErroConfig("Para abrir o painel de fora, informe o domínio do painel (ex.: painel.seumunicipio.ba.gov.br)")
+    usados = {x["DOMINIO"] for x in hosts(novo) if x.get("DOMINIO")}
+    if dom in usados:
+        raise ErroConfig(f"O domínio {dom} já é de um sistema protegido: use um domínio só para o painel (ex.: painel.{dom.split('.', 1)[-1]})")
+    if novo.get("PAINEL_SSL", "letsencrypt") == "arquivo":
+        if not novo.get("PAINEL_SSL_CERT") or not novo.get("PAINEL_SSL_KEY"):
+            raise ErroConfig("Certificado próprio do painel: informe o caminho do certificado e o da chave")
+    elif not novo.get("LETSENCRYPT_EMAIL"):
+        raise ErroConfig("O certificado do painel pelo Let's Encrypt usa o e-mail do Let's Encrypt (acima): preencha-o")
 
 
 # ---- diferenças e risco ------------------------------------------------------------------
@@ -339,7 +378,8 @@ PADROES = {"USAR_CLOUDFLARE": "0", "APENAS_DOMINIO": "1", "HTTP2": "0", "TLS_SES
            "OCULTAR_ERROS_DO_SISTEMA": "1", "LIMITE_REQ_POR_SEGUNDO": "50", "LIMITE_REQ_RAJADA": "500", "LIMITE_CONEXOES_POR_IP": "300",
            "TEMPO_LIMITE_CLIENTE": "15", "OUVINTE": "0", "AGENTE_EXPIRA": "1800", "AUTOBLOQUEIO": "1", "AUTOBLOQUEIO_LIMITE": "20",
            "AUTOBLOQUEIO_HORAS": "24", "FIREWALL_RESTRITO": "0", "PORTAS_PUBLICAS": "", "FIREWALL_PROXY_RESTRITA": "0",
-           "PORTA_AGENTES": "8443", "SISTEMAS": "ESUS,SAIS", "GEOBLOQUEIO": "0", "GEO_PAISES": "BR"}
+           "PORTA_AGENTES": "8443", "SISTEMAS": "ESUS,SAIS", "GEOBLOQUEIO": "0", "GEO_PAISES": "BR",
+           "PAINEL_EXTERNO": "0", "PAINEL_DOMINIO": "", "PAINEL_SSL": "letsencrypt", "PAINEL_SSL_CERT": "", "PAINEL_SSL_KEY": ""}
 PADROES_HOST = {"ATIVO": "0", "SSL": "letsencrypt", "PROTEGER_GRAPHQL_RESET": "0", "PORTA": "443"}
 
 

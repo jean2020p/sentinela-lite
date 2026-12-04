@@ -667,6 +667,20 @@ pre="$(pc "https://$PD/login" | grep -oE 'name="pre" value="[0-9a-f]+"' | sed 's
 c="$(pc -o /dev/null -w '%{http_code} %{redirect_url}' -H "Origin: https://$PD" --data-urlencode "pre=$pre" \
      --data-urlencode login=admin --data-urlencode senha=cavalo-bateria-grampo-9 "https://$PD/login")"
 confere "entrar pelo nginx (segredo, Host e Origin conferidos)" "303 https://$PD/" "$c"
+# domínio do painel pelo próprio painel (o que a tela Rede e acesso grava): aplica sem reiniciar o
+# serviço do painel (que é quem pede a aplicação) e o domínio novo já abre, relido do nginx
+pid1="$(systemctl show -p MainPID --value sentinela-painel 2>/dev/null)"
+printf 'PAINEL_DOMINIO=painel2.teste.local\nPAINEL_EXTERNO=0\n' > "$TRAB/painel-dominio.env"
+s="$(acesso-restrito config aplicar "$TRAB/painel-dominio.env" 2>&1)"; idp="$(sed -n 's/^OK: configuração aplicada (\([0-9]*\)).*/\1/p' <<<"$s")"
+confere "domínio do painel pelo painel (config aplicar)" sim "$([ -n "$idp" ] && echo sim || echo nao)"
+[ -n "$idp" ] || anota error "painel: domínio" "$s"
+confere "trocar o domínio não reinicia o painel" "$pid1" "$(systemctl show -p MainPID --value sentinela-painel 2>/dev/null)"
+sleep 6   # o painel relê o domínio do nginx a cada 5 s
+c="$(curl -sk -m 15 -o /dev/null -w '%{http_code}' --interface 127.0.0.1 --resolve painel2.teste.local:443:127.0.0.1 https://painel2.teste.local/login 2>/dev/null || true)"
+confere "o painel abre pelo domínio novo, sem reiniciar" 200 "$c"
+c="$(pcod 127.0.0.1 /login)"; confere "o domínio antigo deixa de abrir o painel" nao "$([ "$c" = 200 ] && echo sim || echo nao)"
+[ -n "$idp" ] && acesso-restrito config reverter "$idp" >/dev/null 2>&1
+confere "domínio do painel de volta (config reverter)" 200 "$(sleep 6; pcod 127.0.0.1 /login)"
 cs="$(pc "https://$PD/excecoes" | grep -oE 'name="csrf" value="[0-9a-f]+"' | head -1 | sed 's/.*value="//; s/"$//')"
 pc -o /dev/null -H "Origin: https://$PD" --data-urlencode "csrf=$cs" --data-urlencode ip=127.0.0.30 \
    --data-urlencode zona=UBS_PAINEL --data-urlencode comentario=teste "https://$PD/excecoes/liberar" >/dev/null

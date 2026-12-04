@@ -149,6 +149,29 @@ class Implantar(unittest.TestCase):
         self.assertIn("SAIS Relatórios (sais.itabuna.exemplo) pronto para aplicar", t)
         self.post("/config/descartar", {})
 
+    def test_5_https_do_painel_no_primeiro_passo(self):
+        # primeiro passo da configuração inicial: HTTPS do painel com domínio próprio, ou deixar para depois
+        r = self.cl.req("GET", "/implantar/acesso")
+        self.assertEqual(r.status, 200)
+        self.assertIn("HTTPS do painel com domínio próprio", r.texto)
+        self.assertIn("Deixar para depois", r.texto)
+        t = self.post("/implantar/acesso", {"escolha": "depois"})
+        self.assertIn("fica para depois", t)
+        self.assertIn("Implantar um sistema", t)                        # segue para o sistema
+        t = self.post("/implantar/acesso", {"escolha": "habilitar", "PAINEL_DOMINIO": "", "LETSENCRYPT_EMAIL": "ti@itabuna.exemplo"})
+        self.assertIn("Informe o domínio do painel", t)
+        t = self.post("/implantar/acesso", {"escolha": "habilitar", "PAINEL_DOMINIO": "esus.itabuna.exemplo",
+                                            "LETSENCRYPT_EMAIL": "ti@itabuna.exemplo"})
+        self.assertIn("já é de um sistema protegido", t)                # não pode ser o domínio do e-SUS
+        t = self.post("/implantar/acesso", {"escolha": "habilitar", "PAINEL_DOMINIO": "painel.itabuna.exemplo",
+                                            "LETSENCRYPT_EMAIL": "ti@itabuna.exemplo", "PAINEL_EXTERNO": "1"})
+        self.assertIn("HTTPS do painel em painel.itabuna.exemplo pronto para aplicar", t)
+        self.assertIn("acesso de fora fica para depois", t)              # sem 2FA na conta: só para as redes liberadas
+        t = self.cl.req("GET", "/config/aplicar").texto
+        self.assertIn("Painel: domínio", t)
+        self.assertNotIn("Painel: acesso de fora", t)                  # ficou desligado (sem 2FA)
+        self.post("/config/descartar", {})
+
 
 if __name__ == "__main__":
     unittest.main()

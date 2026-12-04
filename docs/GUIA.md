@@ -141,7 +141,13 @@ Abra esse endereço e siga a [seção 1.4](#14-configuração-inicial-no-navegad
 
    ![Configuração inicial](imagens/painel/01-configuracao-inicial.png)
 
-2. **O que foi encontrado neste servidor.** O painel abre a tela **Implantar o primeiro sistema**: "Nenhum sistema configurado ainda" e, se o e-SUS ou o SAIS estiverem nesta máquina, um quadro para cada um. O quadro mostra onde ele está, como responde hoje, o **backup** da configuração feito na instalação e **o que falta** para ele ficar atrás da proteção. Nada foi alterado até aqui. Se faltar algo (por exemplo, o e-SUS com HTTPS próprio na porta 443), escolha:
+2. **HTTPS do painel (opcional).** Em seguida, o painel pergunta se ele deve abrir com **HTTPS e domínio próprio**:
+   - **Habilitar e continuar:** informe o domínio do painel (só dele, apontando para este servidor) e o e-mail do certificado. Marque **Abrir também de fora** se o painel precisar abrir pela internet (servidor na nuvem, equipe em casa). De fora, só entra quem tem a verificação em duas etapas; sem ela na sua conta, o acesso de fora fica para depois.
+   - **Deixar para depois:** o painel segue só pelas redes liberadas. Dá para habilitar a qualquer momento em **Rede e acesso**.
+
+   ![HTTPS do painel](imagens/painel/21-https-do-painel.png)
+
+3. **O que foi encontrado neste servidor.** O painel abre a tela **Implantar o primeiro sistema**: "Nenhum sistema configurado ainda" e, se o e-SUS ou o SAIS estiverem nesta máquina, um quadro para cada um. O quadro mostra onde ele está, como responde hoje, o **backup** da configuração feito na instalação e **o que falta** para ele ficar atrás da proteção. Nada foi alterado até aqui. Se faltar algo (por exemplo, o e-SUS com HTTPS próprio na porta 443), escolha:
    - **Ajustar para mim**: o painel faz o ajuste, com backup. O e-SUS reinicia (de 1 a 3 minutos); se ele não voltar a responder, tudo volta sozinho;
    - **Prefiro fazer à mão**: o painel mostra o passo a passo. Depois, clique em **Conferir de novo**.
 
@@ -149,7 +155,7 @@ Abra esse endereço e siga a [seção 1.4](#14-configuração-inicial-no-navegad
 
    ![Implantar um sistema](imagens/painel/04-implantar-sistema.png)
 
-3. **Os dados do sistema.** O formulário já vem preenchido com o que foi encontrado (porta e, se houver, o domínio do certificado). Confira:
+4. **Os dados do sistema.** O formulário já vem preenchido com o que foi encontrado (porta e, se houver, o domínio do certificado). Confira:
 
 | Campo | O que preencher |
 |---|---|
@@ -160,9 +166,9 @@ Abra esse endereço e siga a [seção 1.4](#14-configuração-inicial-no-navegad
 | **Certificado** | Let's Encrypt e o e-mail |
 | **Página de bloqueio** | Município e setor. Aparecem para quem for bloqueado |
 
-4. Clique em **Revisar e aplicar**. O painel confere se o domínio existe e se o e-SUS responde; se algo parecer errado, ele avisa antes de seguir.
-5. Na tela **Aplicar configuração**, confira as alterações e clique em **Aplicar agora**.
-6. Se o painel continuar abrindo, clique em **Manter a configuração nova**. Sem essa confirmação, tudo volta sozinho ao estado anterior em 2 minutos.
+5. Clique em **Revisar e aplicar**. O painel confere se o domínio existe e se o e-SUS responde; se algo parecer errado, ele avisa antes de seguir.
+6. Na tela **Aplicar configuração**, confira as alterações e clique em **Aplicar agora**.
+7. Se o painel continuar abrindo, clique em **Manter a configuração nova**. Sem essa confirmação, tudo volta sozinho ao estado anterior em 2 minutos.
 
 Pronto: a proteção está valendo. Faça o [teste do celular](#21-conferir-se-a-proteção-está-funcionando). O SAIS e outros sistemas entram pelo mesmo caminho: painel → **Hosts** → **Implantar sistema**.
 

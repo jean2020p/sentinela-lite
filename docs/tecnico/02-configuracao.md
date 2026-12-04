@@ -20,7 +20,7 @@ O Sentinela Lite pode ser configurado de duas formas, e as duas geram exatamente
 
 **Só pelo `.env`:** os ajustes de instalação, que o painel não altera de propósito, porque podem tirar o próprio painel do ar:
 - as portas internas (`INSPECAO_PORTA`, `OUVINTE_PORTA`);
-- as configurações do próprio painel (`PAINEL`, `PAINEL_PORTA`, `PAINEL_PORTA_REDE`, `PAINEL_DOMINIO` e as demais `PAINEL_*`);
+- as configurações do próprio painel (`PAINEL`, `PAINEL_PORTA`, `PAINEL_PORTA_REDE`, `PAINEL_2FA`, `PAINEL_SESSAO_MIN` e as demais `PAINEL_*`), menos as do acesso de fora (`PAINEL_EXTERNO`, `PAINEL_DOMINIO`, `PAINEL_SSL*`), que o painel também configura;
 - as opções de instalação do Linux (seção 6 do `.env.example`).
 
 O resto, do dia a dia, pode ser feito pelos dois caminhos.

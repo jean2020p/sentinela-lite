@@ -120,6 +120,30 @@ class Painel:
         paginas.VERSAO = _versao_instalada(cfg.conf_dir)
 
 
+_RX_SERVER_NAME = re.compile(r"(?m)^\s*server_name\s+([^;]+);")
+
+
+def _dominios_painel(painel):
+    """Domínio do painel em uso: o do nginx (conf/painel/painel.conf), relido no máximo a cada 5 s. O
+    domínio muda pelo próprio painel, sem reiniciar o serviço; sem o arquivo, vale o do ambiente."""
+    agora = time.monotonic()
+    c = getattr(painel, "_doms_cache", None)
+    if c and agora - c[0] < 5:
+        return c[1]
+    doms = list(painel.cfg.dominios)
+    arq = os.path.join(painel.cfg.conf_dir, "painel", "painel.conf")
+    if painel.cfg.executor != "simulado" and os.path.isdir(painel.cfg.conf_dir):
+        try:
+            with open(arq, encoding="utf-8", errors="replace") as f:
+                doms = sorted({d.lower() for m in _RX_SERVER_NAME.findall(f.read()) for d in m.split() if d != "_"})
+        except FileNotFoundError:
+            doms = []          # sem domínio próprio (acesso de fora desligado)
+        except OSError:
+            pass               # sem permissão de leitura: fica o do ambiente
+    painel._doms_cache = (agora, doms)
+    return doms
+
+
 def _conferir_segredo(painel, recebido):
     """O segredo que o nginx mandou confere? Se não, relê a fonte no disco (no máximo a cada 5 s): o
     nginx inclui um arquivo gerado dela, e o serviço do painel pode ter ficado com uma cópia antiga
@@ -230,7 +254,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.proto == "http":   # HTTP só dentro da rede; de fora, só pelo domínio com HTTPS
                 self.host_ok = self.interna
             else:
-                self.host_ok = not self.painel.cfg.dominios or self._host_sem_porta() in self.painel.cfg.dominios
+                doms = _dominios_painel(self.painel)
+                self.host_ok = not doms or self._host_sem_porta() in doms
         elif segredo or xr or "X-AR-Interna" in self.headers:
             # cabeçalhos de proxy sem o segredo: alguém tentando se passar pelo nginx. Vale como de fora.
             self.ip = xr or par
@@ -574,9 +599,10 @@ def setup_post(h):
     if etapa != "ok":
         return h.ir("/2fa/cadastro")
     contas.concluir_login(b, u, h.ip, u["login"])
-    if implantar.sem_sistema(h):   # instalação nova: segue direto para a implantação do primeiro sistema
-        h._avisos[contas._h(tok)] = ("Administrador criado. Agora informe o sistema que a proxy vai proteger.", "", hora.agora())
-        return h.ir("/implantar")
+    if implantar.sem_sistema(h):   # instalação nova: primeiro o HTTPS do painel (opcional), depois o primeiro sistema
+        h._avisos[contas._h(tok)] = ("Administrador criado. Primeiro: o painel com HTTPS e domínio próprio (pode ficar para "
+                                     "depois).", "", hora.agora())
+        return h.ir("/implantar/acesso")
     h._avisos[contas._h(tok)] = ("Administrador criado. Configure o resto por aqui; recomendado: ligue a verificação "
                                  "em duas etapas em Minha conta.", "", hora.agora())
     h.ir("/")

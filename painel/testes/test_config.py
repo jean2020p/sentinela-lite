@@ -122,6 +122,49 @@ class Formularios(unittest.TestCase):
         self.assertFalse(d["HTTP2"][4])
         self.assertEqual(d["ESUSITA_PORTA"][1], "Host ESUSITA: porta externa")
 
+    def test_painel_de_fora(self):
+        chaves = ["LETSENCRYPT_EMAIL", "PAINEL_EXTERNO", "PAINEL_DOMINIO", "PAINEL_SSL", "PAINEL_SSL_CERT", "PAINEL_SSL_KEY"]
+        base = dict(BASE, LETSENCRYPT_EMAIL="ti@exemplo.org")
+        f = {"LETSENCRYPT_EMAIL": "ti@exemplo.org", "PAINEL_EXTERNO": "1", "PAINEL_SSL": "letsencrypt"}
+        with self.assertRaises(C.ErroConfig):                           # ligado: domínio obrigatório
+            C.gerais_do_formulario(dict(f, PAINEL_DOMINIO=""), base, chaves)
+        with self.assertRaises(C.ErroConfig):                           # não pode ser o domínio de um sistema
+            C.gerais_do_formulario(dict(f, PAINEL_DOMINIO="esus.itabuna.exemplo"), base, chaves)
+        with self.assertRaises(C.ErroConfig):                           # Let's Encrypt sem e-mail
+            C.gerais_do_formulario(dict(f, PAINEL_DOMINIO="painel.itabuna.exemplo", LETSENCRYPT_EMAIL=""), base, chaves)
+        with self.assertRaises(C.ErroConfig):                           # arquivo próprio sem os caminhos
+            C.gerais_do_formulario(dict(f, PAINEL_DOMINIO="painel.itabuna.exemplo", PAINEL_SSL="arquivo"), base, chaves)
+        cfg = C.gerais_do_formulario(dict(f, PAINEL_DOMINIO="https://Painel.Itabuna.exemplo/"), base, chaves)
+        self.assertEqual((cfg["PAINEL_EXTERNO"], cfg["PAINEL_DOMINIO"]), ("1", "painel.itabuna.exemplo"))
+        d = {x[0]: x for x in C.diferencas(base, cfg)}
+        self.assertTrue(d["PAINEL_EXTERNO"][4] and d["PAINEL_DOMINIO"][4])   # muda o acesso: pede confirmação
+        self.assertEqual(d["PAINEL_DOMINIO"][1], "Painel: domínio")
+        # desligado: só as redes liberadas; um domínio que já existia fica (HTTPS só para elas)
+        cfg = C.gerais_do_formulario({"LETSENCRYPT_EMAIL": "ti@exemplo.org", "PAINEL_DOMINIO": "painel.itabuna.exemplo"},
+                                     base, chaves)
+        self.assertEqual((cfg["PAINEL_EXTERNO"], cfg["PAINEL_DOMINIO"]), ("0", "painel.itabuna.exemplo"))
+        # pela lista fechada: o acesso de fora sim; portas e o resto do painel, só no .env
+        executor.conteudo_config("PAINEL_EXTERNO=1\nPAINEL_DOMINIO=painel.a.b\nPAINEL_SSL=arquivo\n"
+                                 "PAINEL_SSL_CERT=/etc/ssl/a.pem\nPAINEL_SSL_KEY=/etc/ssl/a.key\n")
+        for t in ("PAINEL_PORTA=1", "PAINEL_PORTA_REDE=8091", "PAINEL_2FA=0", "PAINEL_DADOS=/tmp", "PAINEL_DOMINIOX=a"):
+            with self.assertRaises(executor.ErroAcao, msg=t):
+                executor.conteudo_config(t)
+
+    def test_painel_rele_o_dominio_do_nginx(self):
+        d = tempfile.mkdtemp()
+        try:
+            os.makedirs(os.path.join(d, "painel"))
+            painel = type("P", (), {})()
+            painel.cfg = web.Config({"PAINEL_DADOS": d, "PAINEL_CONF_DIR": d, "PAINEL_DOMINIO": "antigo.exemplo"})
+            self.assertEqual(web._dominios_painel(painel), [])            # sem painel.conf: sem domínio próprio
+            with open(os.path.join(d, "painel", "painel.conf"), "w", encoding="utf-8") as f:
+                f.write("server {\n    listen 80;\n    server_name painel.novo.exemplo;\n}\nserver {\n    server_name painel.novo.exemplo;\n}\n")
+            painel._doms_cache = None
+            self.assertEqual(web._dominios_painel(painel), ["painel.novo.exemplo"])   # o domínio novo, sem reiniciar
+        finally:
+            import shutil
+            shutil.rmtree(d, ignore_errors=True)
+
     def test_conteudo_so_chaves_do_painel(self):
         executor.conteudo_config("ESUS_DOMINIO=a.b\nHTTP2=1\n")
         for t in ("INSPECAO_PORTA=1", "CONF_DIR=/etc", "PAINEL=0", "TITULO=a$(id)", "HTTP2=1\nHTTP2=0", "lixo"):
@@ -156,6 +199,16 @@ class Fluxo(unittest.TestCase):
         cs = self.cl.csrf(self.cl.req("GET", "/").texto)
         r = self.cl.req("POST", caminho, dict(dados, csrf=cs))
         return self.cl.req("GET", r.headers["Location"]).texto if r.status == 303 else r.texto
+
+    def test_painel_de_fora_exige_2fa_de_quem_liga(self):
+        t = self.cl.req("GET", "/config/rede").texto
+        self.assertIn("Acesso ao painel de fora (pela internet)", t)
+        f = {"IPS_LIBERADOS": "192.168.10.0/24", "LETSENCRYPT_EMAIL": "ti@exemplo.org", "APENAS_DOMINIO": "1",
+             "PAINEL_EXTERNO": "1", "PAINEL_DOMINIO": "painel.itabuna.exemplo", "PAINEL_SSL": "letsencrypt"}
+        t = self.post("/config/rede", f)
+        self.assertIn("ligue a verificação em duas etapas", t)      # sem 2FA, quem liga ficaria trancado fora
+        t = self.post("/config/rede", dict(f, PAINEL_DOMINIO=""))
+        self.assertIn("informe o domínio do painel", t)
 
     def test_salvar_revisar_aplicar_confirmar(self):
         t = self.cl.req("GET", "/config/hosts").texto

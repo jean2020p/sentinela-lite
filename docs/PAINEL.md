@@ -15,7 +15,7 @@ O painel é um dos **dois caminhos de configuração**. O outro é o arquivo `.e
 
 **"Rede interna", no Sentinela, são as redes que você liberou:** o IP público da Secretaria (e de outras unidades, se quiser) e, quando o servidor fica na Secretaria, a rede local dele. Numa VPS não existe rede local da Secretaria: a "rede interna" é o IP público dela.
 
-A porta 8090 usa HTTP sem criptografia. Ela serve para dentro da rede da Secretaria e só aceita as redes liberadas. Numa VPS, não use a 8090 pela internet: prefira o túnel SSH, o acesso remoto ou o domínio próprio com HTTPS. Para ligar o domínio do painel, veja [Painel administrativo: endereços](tecnico/10-painel.md#endereços).
+A porta 8090 usa HTTP sem criptografia. Ela serve para dentro da rede da Secretaria e só aceita as redes liberadas. Numa VPS, não use a 8090 pela internet: prefira o túnel SSH, o acesso remoto ou o domínio próprio com HTTPS. Para abrir de fora, ligue **Rede e acesso → Acesso ao painel de fora**, com o domínio do painel ([detalhes](tecnico/10-painel.md#endereços)).
 
 **Índice**
 - [Primeiro acesso](#primeiro-acesso): configuração inicial, entrar e implantar o primeiro sistema
@@ -41,6 +41,12 @@ A chave vale **uma vez** e por **24 horas**. Venceu ou perdeu? Ao abrir o painel
 Depois do primeiro acesso, o painel pede login e senha. Com a verificação em duas etapas ligada, também pede o código do aplicativo autenticador.
 
 ![Tela de entrada](imagens/painel/02-entrar.png)
+
+### HTTPS do painel (primeiro passo)
+
+Logo depois de criar o administrador, o painel pergunta se ele deve abrir com **HTTPS e domínio próprio**. **Habilitar e continuar** pede o domínio do painel e o e-mail do certificado (Let's Encrypt, gratuito e renovado sozinho). Com **Abrir também de fora**, o painel abre pela internet, e de fora só entra quem tem a verificação em duas etapas. **Deixar para depois** segue só pelas redes liberadas; dá para habilitar depois em **Rede e acesso**. O que for escolhido aqui é aplicado junto com o primeiro sistema.
+
+![HTTPS do painel](imagens/painel/21-https-do-painel.png)
 
 ### Implantar um sistema
 
@@ -131,6 +137,8 @@ Os sistemas protegidos pela proxy, com domínio, endereço interno, certificado 
 ### Rede e acesso
 
 A **rede interna** (quem abre as rotas restritas, como o `/reset`, e o painel), o e-mail dos avisos do certificado, o **acesso só pelo domínio** (acesso pelo IP é recusado) e a opção para domínios que passam pela Cloudflare.
+
+Aqui também fica o **acesso ao painel de fora (pela internet)**, ligado como os outros recursos. Ligado, o **domínio do painel é obrigatório**, com HTTPS (Let's Encrypt, com o e-mail acima, ou certificado próprio), e de fora só entra quem tem a verificação em duas etapas. Para servidor na nuvem (VPS) ou para a equipe abrir de casa.
 
 ![Rede e acesso](imagens/painel/06-rede-e-acesso.png)
 

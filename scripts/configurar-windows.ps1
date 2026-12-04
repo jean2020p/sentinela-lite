@@ -352,7 +352,9 @@ try {
             }
             $chavePnl = "HKLM:\SYSTEM\CurrentControlSet\Services\$svcPnl\Parameters"
             $codigoPnl = (@(Get-ChildItem (Join-Path $proxy 'painel\sentinela') -Recurse -File | Sort-Object FullName | Get-FileHash | ForEach-Object Hash) -join '')
-            $assinaturaNova = "$py|`"$pnlPy`" servir|$($amb -join ';')|$codigoPnl"
+            # o dominio do painel muda pelo proprio painel ("Aplicar"): ele rele o dominio do nginx sozinho;
+            # nao entra na assinatura (reiniciar no meio derrubaria a aplicacao que ele mesmo pediu)
+            $assinaturaNova = "$py|`"$pnlPy`" servir|$((@($amb | Where-Object { $_ -notlike 'PAINEL_DOMINIO=*' })) -join ';')|$codigoPnl"
             $assinaturaArq = Join-Path $dadosPnl 'servico.assinatura'
             $assinaturaVelha = $(if (Test-Path $assinaturaArq) { [IO.File]::ReadAllText($assinaturaArq) } else { '' })
             & $nssm set $svcPnl Application $py | Out-Null

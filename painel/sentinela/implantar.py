@@ -17,7 +17,7 @@ import urllib.request
 from . import configuracao as C
 from . import executor
 from .paginas import cartao, e, escolha, form, icone, oculto
-from .telas_config import _base, _pagina, _rascunho, _sem_config, _u, area, cmp, secao
+from .telas_config import _base, _pagina, _rascunho, _sem_config, _u, area, cmp, interruptor, secao
 
 ESUS = {"prefixo": "ESUS", "nome": "e-SUS PEC", "porta_interna": "8080", "rotas": "/reset", "graphql": "1"}
 ORG_PADRAO = "Sistema fornecido pela Prefeitura Municipal de "
@@ -346,7 +346,94 @@ def implantar_post(h):
     h.ir("/config/aplicar")
 
 
+# ======================================================================== 1º passo: HTTPS do painel
+# Logo depois de criar o administrador: o painel com domínio próprio e HTTPS (e, se quiser, aberto de
+# fora), ou deixar para depois (Rede e acesso). Vai para o rascunho, junto com o primeiro sistema.
+def _ocupa_80_443(h):
+    return [d for d in detectados(h) if d.get("pronto") != "1"
+            and ({"80", "443"} & ({d.get("porta")} | set((d.get("escuta") or "").split(","))))]
+
+
+def acesso_get(h, erro="", valores=None):
+    cfg = _base(h)
+    if cfg is None:
+        return _sem_config(h)
+    v = valores or {"PAINEL_DOMINIO": C.efetivo(cfg, "PAINEL_DOMINIO"), "LETSENCRYPT_EMAIL": cfg.get("LETSENCRYPT_EMAIL", ""),
+                    "PAINEL_EXTERNO": C.efetivo(cfg, "PAINEL_EXTERNO")}
+    cs = h.sessao["csrf"]
+    aviso = ""
+    ocupa = _ocupa_80_443(h)
+    if ocupa:
+        aviso = (f'<div class="msg msg-aviso">{icone("alerta")}<p>O {e(ocupa[0]["nome"])} deste servidor está nas portas 80/443, '
+                 'que o HTTPS do painel vai usar. Ajuste-o antes (na próxima tela, <strong>Ajustar para mim</strong>) e volte a este '
+                 'passo em <strong>Rede e acesso</strong>, ou habilite agora e aplique tudo junto depois do ajuste.</p></div>')
+    corpo = cartao(
+        "HTTPS do painel com domínio próprio",
+        '<p>Hoje o painel abre só pelas redes liberadas, na porta 8090, sem HTTPS. Com um <strong>domínio próprio</strong>, '
+        'ele passa a abrir com HTTPS (o cadeado do navegador), com certificado gratuito do Let\'s Encrypt que se renova sozinho. '
+        '<strong>Recomendado para servidor na nuvem (VPS)</strong> e para abrir o painel de fora.</p>' + aviso
+        + form("/implantar/acesso", cs,
+               oculto("escolha", "habilitar")
+               + '<div class="linha-form">'
+               + cmp("PAINEL_DOMINIO", "Domínio do painel", v.get("PAINEL_DOMINIO", ""),
+                     extra='maxlength=253 required placeholder="ex.: painel.seumunicipio.ba.gov.br"',
+                     ajuda="Só para o painel (não o do e-SUS) e apontando para este servidor.")
+               + cmp("LETSENCRYPT_EMAIL", "E-mail do certificado", v.get("LETSENCRYPT_EMAIL", ""), "email",
+                     'maxlength=120 required placeholder="ti@seumunicipio.ba.gov.br"',
+                     "Recebe os avisos do Let's Encrypt. Vale também para os sistemas cadastrados depois.")
+               + '</div>'
+               + interruptor("PAINEL_EXTERNO", "Abrir também de fora (pela internet)", v.get("PAINEL_EXTERNO") == "1",
+                             "De fora, só entra quem tem a verificação em duas etapas ligada. Sem ela na sua conta, o painel fica "
+                             "com HTTPS só para as redes liberadas, e você liga o acesso de fora depois, em Rede e acesso."),
+               "Habilitar e continuar", botao_classe="azul")
+        + '<div class="acoes-linha esquerda">'
+        + form("/implantar/acesso", cs, oculto("escolha", "depois"), "Deixar para depois", "", "", "azul-leve")
+        + '<p class="miudo">Dá para habilitar a qualquer momento em <strong>Rede e acesso</strong>.</p></div>',
+        classe="destaque")
+    _pagina(h, "Acesso ao painel", corpo, "/config/rede", erro=erro, cod=400 if erro else 200,
+            subtitulo="Primeiro passo: HTTPS com domínio próprio (opcional)")
+
+
+def acesso_post(h):
+    cfg = _base(h)
+    if cfg is None:
+        return _sem_config(h)
+    if h.f.get("escolha") != "habilitar":
+        h.audit("acesso-painel", "ok", "depois")
+        h.avisar(aviso="Tudo bem: o HTTPS do painel fica para depois (Rede e acesso). Agora, o sistema que a proxy vai proteger.")
+        return h.ir("/implantar")
+    f = {k: h.f.get(k, "") for k in ("PAINEL_DOMINIO", "LETSENCRYPT_EMAIL", "PAINEL_EXTERNO")}
+    pediu_fora = f["PAINEL_EXTERNO"] == "1"
+    tem_2fa = bool(_u(h)["totp_segredo_cifrado"])
+    chaves = ["LETSENCRYPT_EMAIL", "PAINEL_DOMINIO", "PAINEL_EXTERNO", "PAINEL_SSL"]
+    try:
+        if not f["PAINEL_DOMINIO"].strip():
+            raise C.ErroConfig("Informe o domínio do painel, ou escolha Deixar para depois")
+        if not f["LETSENCRYPT_EMAIL"].strip():
+            raise C.ErroConfig("Informe o e-mail do certificado (avisos do Let's Encrypt)")
+        dados = {"PAINEL_DOMINIO": f["PAINEL_DOMINIO"], "LETSENCRYPT_EMAIL": f["LETSENCRYPT_EMAIL"], "PAINEL_SSL": "letsencrypt",
+                 "PAINEL_EXTERNO": "1" if (pediu_fora and tem_2fa) else "0"}
+        novo = C.gerais_do_formulario(dados, cfg, chaves)
+        C._painel_externo(dict(novo, PAINEL_EXTERNO="1"))   # mesmas regras do acesso de fora (domínio, e-mail)
+    except C.ErroConfig as err:
+        return acesso_get(h, str(err), dict(f))
+    _rascunho(h).gravar(novo)
+    h.audit("acesso-painel", "ok", novo["PAINEL_DOMINIO"], {"de_fora": novo["PAINEL_EXTERNO"]})
+    msg = f"HTTPS do painel em {novo['PAINEL_DOMINIO']} pronto para aplicar, junto com o primeiro sistema."
+    if pediu_fora and not tem_2fa:
+        msg += (" O acesso de fora fica para depois: ligue a verificação em duas etapas em Minha conta e, em seguida, "
+                "o acesso de fora em Rede e acesso.")
+    try:
+        socket.getaddrinfo(novo["PAINEL_DOMINIO"], 443, proto=socket.IPPROTO_TCP)
+    except (OSError, UnicodeError):
+        msg += f" Atenção: o domínio {novo['PAINEL_DOMINIO']} ainda não foi encontrado (DNS): aponte-o para este servidor antes de aplicar."
+    h.avisar(aviso=msg)
+    h.ir("/implantar")
+
+
 ROTAS = {
+    ("GET", "/implantar/acesso"): (lambda h: acesso_get(h), "ok"),
+    ("POST", "/implantar/acesso"): (acesso_post, "ok"),
     ("GET", "/implantar"): (implantar_get, "ok"),
     ("POST", "/implantar"): (implantar_post, "ok"),
     ("POST", "/implantar/ajustar"): (ajustar_post, "ok"),

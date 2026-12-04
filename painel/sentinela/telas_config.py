@@ -333,7 +333,8 @@ def cliente_remover(h):
 
 # ======================================================================== seções gerais
 SECOES = {
-    "rede": ("Rede e acesso", ["IPS_LIBERADOS", "LETSENCRYPT_EMAIL", "USAR_CLOUDFLARE", "APENAS_DOMINIO"]),
+    "rede": ("Rede e acesso", ["IPS_LIBERADOS", "LETSENCRYPT_EMAIL", "USAR_CLOUDFLARE", "APENAS_DOMINIO", "PAINEL_EXTERNO",
+                               "PAINEL_DOMINIO", "PAINEL_SSL", "PAINEL_SSL_CERT", "PAINEL_SSL_KEY"]),
     "recursos": ("Recursos", ["HTTP2", "TLS_SESSION_TICKETS", "TLS_EARLY_DATA", "OCULTAR_ERROS_DO_SISTEMA",
                               "LIMITE_REQ_POR_SEGUNDO", "LIMITE_REQ_RAJADA", "LIMITE_CONEXOES_POR_IP", "TEMPO_LIMITE_CLIENTE",
                               "OUVINTE", "AGENTE_EXPIRA", "AUTOBLOQUEIO", "AUTOBLOQUEIO_LIMITE", "AUTOBLOQUEIO_HORAS",
@@ -382,7 +383,29 @@ def geral(h, sec, erro="", valores=None):
                                                "Acesso pelo IP ou por domínio desconhecido tem a conexão recusada (recomendado).")
                          + interruptor("USAR_CLOUDFLARE", "Domínios passam pela Cloudflare", lig("USAR_CLOUDFLARE"),
                                        "Marque só se, no painel da Cloudflare, os domínios estão com a nuvem laranja (proxy ligado). "
-                                       "Assim a proxy enxerga o IP real do visitante.")))
+                                       "Assim a proxy enxerga o IP real do visitante."))
+                 + secao("Acesso ao painel de fora (pela internet)",
+                         interruptor("PAINEL_EXTERNO", "Abrir o painel de fora, com domínio próprio e HTTPS", lig("PAINEL_EXTERNO"),
+                                     "Desligado: o painel abre só pelas redes liberadas (porta 8090, túnel SSH ou no próprio servidor; "
+                                     "o domínio, se houver, também só para elas). "
+                                     "Ligado: abre também pelo domínio abaixo, de qualquer lugar, e de fora só entra quem tem a "
+                                     "verificação em duas etapas ligada.")
+                         + '<div class="linha-form">'
+                         + cmp("PAINEL_DOMINIO", "Domínio do painel", _val(cfg, "PAINEL_DOMINIO"),
+                               extra='maxlength=253 placeholder="ex.: painel.seumunicipio.ba.gov.br"',
+                               ajuda="Obrigatório com o acesso de fora. Só para o painel (não use o de um sistema) e apontando "
+                                     "para este servidor.")
+                         + escolha("PAINEL_SSL", "Certificado", [("letsencrypt", "Let's Encrypt (grátis, renova sozinho)"),
+                                                                ("arquivo", "Certificado próprio (arquivo)")],
+                                   _val(cfg, "PAINEL_SSL") or "letsencrypt",
+                                   "O Let's Encrypt usa o e-mail acima e precisa da porta 80 aberta para a internet.")
+                         + cmp("PAINEL_SSL_CERT", "Certificado (caminho no servidor)", _val(cfg, "PAINEL_SSL_CERT"),
+                               extra='maxlength=250 placeholder="/etc/ssl/painel/fullchain.pem"', ajuda="Só no certificado próprio.")
+                         + cmp("PAINEL_SSL_KEY", "Chave (caminho no servidor)", _val(cfg, "PAINEL_SSL_KEY"),
+                               extra='maxlength=250 placeholder="/etc/ssl/painel/privkey.pem"', ajuda="Só no certificado próprio.")
+                         + "</div>",
+                         "Para servidor na nuvem (VPS) ou para a equipe abrir de casa. Como qualquer mudança de acesso, "
+                         "depois de aplicar você confirma em 2 minutos; sem isso, volta sozinha."))
     elif sec == "recursos":
         corpo = (secao("Proteções do HTTPS", interruptor("HTTP2", "HTTP/2", lig("HTTP2"),
                                                         "Desligado por padrão: concentra boa parte das falhas recentes do nginx.")
@@ -470,6 +493,11 @@ def geral_salvar(h, sec):
         return _sem_config(h)
     try:
         novo = C.gerais_do_formulario(h.f, cfg, SECOES[sec][1])
+        if (sec == "rede" and novo.get("PAINEL_EXTERNO") == "1" and C.efetivo(cfg, "PAINEL_EXTERNO") != "1"
+                and not _u(h)["totp_segredo_cifrado"]):
+            # de fora só entra quem tem 2FA: sem ela, quem liga ficaria trancado do lado de fora
+            raise C.ErroConfig("Antes de abrir o painel de fora, ligue a verificação em duas etapas na sua conta "
+                               "(Minha conta): de fora, só entra quem a tem ligada.")
     except C.ErroConfig as err:
         return geral(h, sec, str(err), {k: (("1" if h.f.get(k) == "1" else "0") if C.GERAIS[k] == "liga" else h.f.get(k, ""))
                                         for k in SECOES[sec][1]})

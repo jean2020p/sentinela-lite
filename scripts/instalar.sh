@@ -482,7 +482,10 @@ if [ "${PAINEL:-0}" = 1 ]; then
         "PAINEL_DOMINIO=${PAINEL_DOMINIO:-}" "PAINEL_LOG_ACESSO=${LOG_DIR:-/var/log/nginx}/acesso-restrito-access.log" \
         "PAINEL_SEGREDO_PROXY=$(cat "$PSEG")" "PAINEL_2FA=${PAINEL_2FA:-0}" "PAINEL_SESSAO_MIN=${PAINEL_SESSAO_MIN:-15}" \
         "PAINEL_IPINFO_TOKEN=${PAINEL_IPINFO_TOKEN:-}")"   # só PAINEL_* (o painel não muda): mudar aqui reinicia o serviço
-      [ "$(cat "$PENVS" 2>/dev/null || true)" = "$penv_novo" ] || { printf '%s\n' "$penv_novo" > "$PENVS"; painel_mudou=1; }
+      # o domínio do painel muda pelo próprio painel ("Aplicar"): ele relê o domínio do nginx sozinho, sem
+      # reiniciar (reiniciar no meio derrubaria a aplicação que ele mesmo pediu)
+      [ "$(grep -v '^PAINEL_DOMINIO=' "$PENVS" 2>/dev/null || true)" = "$(printf '%s\n' "$penv_novo" | grep -v '^PAINEL_DOMINIO=')" ] || painel_mudou=1
+      [ "$(cat "$PENVS" 2>/dev/null || true)" = "$penv_novo" ] || printf '%s\n' "$penv_novo" > "$PENVS"
       chown root:sentinela-painel "$PENVS"; chmod 640 "$PENVS"
       # sudo: só as ações do painel (lista fechada), sem senha; AR_QUEM/AR_IP_ADMIN passam
       # (quem fez, e a proteção contra bloquear o próprio IP). Nada mais passa do ambiente.

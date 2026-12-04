@@ -711,8 +711,16 @@ function Invoke-BkRestaurarAgora([string]$n) {   # roda na tarefa agendada (fora
         $script:rc = 1; return
     }
     Write-ConfigLog 'backup-restaurado' $n
-    Set-BkSituacao 'ok' $n "Sentinela restaurado. Para desfazer, restaure o backup $(Split-Path $antes -Leaf)."
-    if ($r[1] -match '(?m)^PAINEL=1') { Restart-Service 'nginx-acesso-restrito-painel' -Force -ErrorAction SilentlyContinue }
+    $msg = "Sentinela restaurado. Para desfazer, restaure o backup $(Split-Path $antes -Leaf)."
+    if (($r[1] -match '(?m)^PAINEL=1') -and (Get-Service 'nginx-acesso-restrito-painel' -ErrorAction SilentlyContinue)) {   # contas do painel: o painel troca o banco ao reiniciar; espera e confere
+        $rs = Join-Path $DADOS_PNL 'restaurar'
+        for ($t = 0; $t -lt 2 -and (Test-Path $rs); $t++) {
+            Restart-Service 'nginx-acesso-restrito-painel' -Force -ErrorAction SilentlyContinue
+            for ($i = 0; $i -lt 45 -and (Test-Path $rs); $i++) { Start-Sleep 2 }
+        }
+        if (Test-Path $rs) { $msg += ' ATENCAO: as contas do painel ainda nao foram trocadas pelas do backup; elas sao trocadas quando o servico do painel reiniciar (veja logs\painel.log).' }
+    }
+    Set-BkSituacao 'ok' $n $msg
 }
 # Backup da desinstalacao (ProgramData\backup-desinstalacao-AAAAMMDD-HHMMSS): o restaurador
 # (nginx-acesso-restrito-restaurar.exe) o devolve a uma instalacao nova. Vira um backup do Sentinela

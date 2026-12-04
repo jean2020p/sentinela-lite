@@ -83,11 +83,35 @@ def _trocar_banco_restaurado(dados):
         return
     guarda = os.path.join(dados, "antes-de-restaurar-" + time.strftime("%Y%m%d-%H%M%S", hora.local()))
     os.makedirs(guarda, exist_ok=True)
-    for n in ("painel.db", "painel.db-wal", "painel.db-shm", "chave-2fa"):
-        a = os.path.join(dados, n)
-        if os.path.isfile(a):
-            os.replace(a, os.path.join(guarda, n))
-    os.replace(novo, os.path.join(dados, "painel.db"))
+
+    def mover(de, para):
+        # no Windows, um arquivo aberto por outro processo (o painel anterior terminando, um antivírus
+        # lendo o arquivo recém-copiado) não pode ser movido: tenta de novo por até 30 s
+        for i in range(60):
+            try:
+                os.replace(de, para)
+                return
+            except PermissionError:
+                if i == 59:
+                    raise
+                time.sleep(0.5)
+    try:
+        for n in ("painel.db", "painel.db-wal", "painel.db-shm", "chave-2fa"):
+            a = os.path.join(dados, n)
+            if os.path.isfile(a):
+                mover(a, os.path.join(guarda, n))
+        mover(novo, os.path.join(dados, "painel.db"))
+    except OSError as x:
+        # não derruba o painel: as contas em uso voltam para o lugar e a troca fica para o próximo início
+        for n in ("painel.db", "painel.db-wal", "painel.db-shm", "chave-2fa"):
+            if os.path.isfile(os.path.join(guarda, n)) and not os.path.exists(os.path.join(dados, n)):
+                try:
+                    os.replace(os.path.join(guarda, n), os.path.join(dados, n))
+                except OSError:
+                    pass
+        print(f"AVISO: não consegui trocar as contas do painel pelas do backup ({x}); tento de novo ao reiniciar",
+              file=sys.stderr, flush=True)
+        return
     if os.path.isfile(os.path.join(r, "chave-2fa")):
         os.replace(os.path.join(r, "chave-2fa"), os.path.join(dados, "chave-2fa"))
     shutil.rmtree(r, ignore_errors=True)

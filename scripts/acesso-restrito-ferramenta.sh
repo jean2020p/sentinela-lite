@@ -731,8 +731,18 @@ _bk_restaurar_agora() { # nome (roda destacado do painel)
     return 1
   fi
   printf '%s\t%s\t%s\t%s\t%s\n' "$(date '+%d/%m/%Y %H:%M:%S')" "$QUEM" "backup-restaurado" "$n" "" >> "$LOG"
-  _bk_situacao ok "$n" "Sentinela restaurado. Para desfazer, restaure o backup $(basename "$antes")."
-  if printf '%s' "$out" | grep -q '^PAINEL=1'; then systemctl restart sentinela-painel >/dev/null 2>&1 || true; fi
+  local msg="Sentinela restaurado. Para desfazer, restaure o backup $(basename "$antes")." t i
+  if printf '%s' "$out" | grep -q '^PAINEL=1'; then   # contas do painel: o painel troca o banco ao reiniciar; espera e confere
+    for t in 1 2; do
+      [ -d "$PDADOS_BK/restaurar" ] || break
+      systemctl restart sentinela-painel >/dev/null 2>&1 || true
+      for i in $(seq 1 45); do [ -d "$PDADOS_BK/restaurar" ] || break; sleep 2; done
+    done
+    # painel desligado (PAINEL=0): a troca fica para quando ele for ligado
+    [ -d "$PDADOS_BK/restaurar" ] && systemctl is-active --quiet sentinela-painel && \
+      msg="$msg ATENÇÃO: as contas do painel ainda não foram trocadas pelas do backup; elas são trocadas quando o painel reiniciar (journalctl -u sentinela-painel)."
+  fi
+  _bk_situacao ok "$n" "$msg"
   return 0
 }
 _bk_restaurar_sentinela() { # nome -> agenda em segundo plano

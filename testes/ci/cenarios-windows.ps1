@@ -681,6 +681,11 @@ Confere 'estado de antes da restauracao guardado (da para desfazer)' 'True' ([bo
 for ($i = 0; $i -lt 30 -and (Test-Path "$pd\painel\restaurar"); $i++) { Start-Sleep 2 }   # o painel troca o banco ao reiniciar
 [void](Invoke-Ferramenta @('painel', 'setup', '--arquivo', $arqSetup))   # com administrador, o setup e recusado (sem chave)
 Confere 'contas do painel de volta (administrador restaurado)' 'False' (Test-Path $arqSetup)
+if (Test-Path $arqSetup) {
+    Write-Anotacao 'error' 'contas do painel (diagnostico)' ((@("restaurar: $(Test-Path "$pd\painel\restaurar")", "pasta: $((Get-ChildItem "$pd\painel" -Force | ForEach-Object Name) -join ', ')",
+        "restauracao: $(Get-Content "$pd\sentinela\restauracao.txt" -Raw -ErrorAction SilentlyContinue)", '--- painel.log:') + @(Get-Content "$N\logs\painel.log" -Tail 20 -ErrorAction SilentlyContinue)) -join "`n")
+    Remove-Item $arqSetup -Force -ErrorAction SilentlyContinue
+}
 
 Secao '12. Instalacao nova sem perguntas: so o painel; o primeiro sistema vem depois'
 $p = Start-Process "$N\nginx-acesso-restrito-desinstalar.exe" -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES') -PassThru; [void]$p.WaitForExit(300000); Start-Sleep 10

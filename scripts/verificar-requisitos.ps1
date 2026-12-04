@@ -114,14 +114,17 @@ if (-not $Agente -and (Test-Comando 'Get-NetTCPConnection')) {
         }
         return $r
     }
+    $saisAqui = (Test-Path 'C:\sais\.env') -or [bool](Get-Service 'SAISRelatorios' -ErrorAction SilentlyContinue)
     foreach ($porta in 80, 443) {
         $donos = @(Get-Donos $porta)
         if ($donos.Count -eq 0) { Ok "porta $porta livre"; continue }
         $outros = @($donos | Where-Object {
             -not ($_.Nome -eq 'nginx' -and ((-not $nossoExe) -or $_.Caminho -eq $nossoExe -or $_.Caminho -like '*nginx-acesso-restrito*')) -and
-            -not ($_.Caminho -like '*\e-SUS\*')
+            -not ($_.Caminho -like '*\e-SUS\*') -and
+            -not ($_.Nome -eq 'node' -and $saisAqui)
         })
-        if ($outros.Count -eq 0) { Ok "porta $porta com a propria proxy ou com o e-SUS (o instalador ajusta, com backup)"; continue }
+        # e-SUS ou SAIS nelas: a instalacao nao mexe; o painel oferece ajustar depois, com backup
+        if ($outros.Count -eq 0) { Ok "porta $porta livre para a proxy (ou com o e-SUS/SAIS: nada muda agora; o painel oferece ajustar depois, com backup)"; continue }
         $desc = @(foreach ($o in $outros) {
             if ($o.Pid -eq 4) {
                 $iis = Get-Svc 'W3SVC'
@@ -134,8 +137,13 @@ if (-not $Agente -and (Test-Comando 'Get-NetTCPConnection')) {
     $ev = @{}; if ($Pasta) { foreach ($ea in @((Join-Path $Pasta 'proxy\.env'), (Join-Path $Pasta 'proxy\painel.env'))) { if (Test-Path $ea) { foreach ($l in [IO.File]::ReadAllLines($ea)) { if ($l -match '^\s*([A-Z_]+)=(.*)$') { $ev[$Matches[1]] = $Matches[2].Trim().Trim('"') } } } } }
     $internas = @(@{ P = $(if ($ev['INSPECAO_PORTA']) { $ev['INSPECAO_PORTA'] } else { '18089' }); D = 'inspecao do GraphQL'; E = 'nginx' })
     if ($ev['OUVINTE'] -eq '1') { $internas += @{ P = $(if ($ev['OUVINTE_PORTA']) { $ev['OUVINTE_PORTA'] } else { '18090' }); D = 'ouvinte dos agentes'; E = 'powershell' } }
+    if ($ev['PAINEL'] -ne '0') {   # o painel e a tela de configuracao: sem essas portas, nao abre
+        $internas += @{ P = $(if ($ev['PAINEL_PORTA']) { $ev['PAINEL_PORTA'] } else { '18091' }); D = 'painel administrativo'; E = 'python' }
+        $internas += @{ P = $(if ($ev['PAINEL_PORTA_REDE']) { $ev['PAINEL_PORTA_REDE'] } else { '8090' }); D = 'painel pela rede interna'; E = 'nginx' }
+    }
     foreach ($i in $internas) {
-        $donos = @(Get-Donos ([int]$i.P) | Where-Object { $_.Nome -ne $i.E })
+        # nginx e python: so os da propria proxy (outro Python ou nginx na porta do painel impede)
+        $donos = @(Get-Donos ([int]$i.P) | Where-Object { $_.Nome -ne $i.E -or ($i.E -in 'nginx', 'python' -and $_.Caminho -and $_.Caminho -notlike '*nginx-acesso-restrito*') })
         if ($donos.Count -eq 0) { Ok "porta $($i.P) livre ou da propria proxy ($($i.D))" }
         else { Falta "porta $($i.P) ($($i.D)) ocupada por: $(@($donos | ForEach-Object { $_.Nome }) -join ', ')" }
     }

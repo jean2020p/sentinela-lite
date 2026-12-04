@@ -20,7 +20,8 @@ CONF_NOME="${CONF_NOME:-acesso-restrito.conf}"
 if [ "${REQUISITOS_OK:-0}" != 1 ]; then
   [ -x ./verificar-requisitos.sh ] || { echo "ERRO: verificar-requisitos.sh não encontrado (gere de novo com ./gerar.sh)."; exit 1; }
   OUVINTE="${OUVINTE:-0}" OUVINTE_PORTA="${OUVINTE_PORTA:-18090}" INSPECAO_PORTA="${INSPECAO_PORTA:-18089}" \
-  FIREWALL_PROXY_RESTRITA="${FIREWALL_PROXY_RESTRITA:-0}" PORTA_AGENTES="${PORTA_AGENTES:-8443}" ./verificar-requisitos.sh || exit 1
+  FIREWALL_PROXY_RESTRITA="${FIREWALL_PROXY_RESTRITA:-0}" PORTA_AGENTES="${PORTA_AGENTES:-8443}" \
+  PAINEL="${PAINEL:-0}" PAINEL_PORTA="${PAINEL_PORTA:-18091}" PAINEL_PORTA_REDE="${PAINEL_PORTA_REDE:-8090}" ./verificar-requisitos.sh || exit 1
 fi
 
 # ---- Versão: instalação nova, atualização ou reinstalação ----------------------

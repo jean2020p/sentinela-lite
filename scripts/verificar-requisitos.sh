@@ -73,14 +73,18 @@ else faltou "o systemd não está em uso: a proteção usa serviços e timers do
 if [ "${BASH_VERSINFO[0]:-0}" -ge 4 ]; then ok "bash ${BASH_VERSION%%(*}"; else faltou "bash 4 ou mais novo (este: ${BASH_VERSION:-?})"; fi
 
 # ---- comandos ------------------------------------------------------------------------
-for par in python3:python3 curl:curl openssl:openssl nft:nftables tar:tar sha256sum:coreutils sort:coreutils ip:iproute2 ss:iproute2 sed:sed awk:gawk; do
+# sudo e visudo: o painel (a tela de configuração) age pela ferramenta com sudo restrito
+for par in python3:python3 curl:curl openssl:openssl nft:nftables tar:tar sha256sum:coreutils sort:coreutils ip:iproute2 ss:iproute2 sed:sed awk:gawk sudo:sudo visudo:sudo; do
   c="${par%%:*}"; p="${par#*:}"
   command -v "$c" >/dev/null && continue
   if [ -n "$gp" ]; then instala "comando $c (pacote $p)"; else faltou "comando $c (instale o pacote $p)"; fi
 done
 if command -v python3 >/dev/null; then
-  if python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 6) else 1)'; then ok "python3 $(python3 -c 'import platform; print(platform.python_version())')"
-  else faltou "python3 3.6 ou mais novo (este: $(python3 -V 2>&1))"; fi
+  # 3.8: o painel administrativo (toda a configuração é feita por ele)
+  if python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)'; then ok "python3 $(python3 -c 'import platform; print(platform.python_version())')"
+  else faltou "python3 3.8 ou mais novo, para o painel administrativo (este: $(python3 -V 2>&1)). Ubuntu 20.04+, Debian 11+ e AlmaLinux 8+ já têm"; fi
+  if python3 -c 'import sqlite3, ssl, hashlib, http.server, email.parser' 2>/dev/null; then ok "python3 com os módulos do painel (sqlite3, ssl)"
+  else faltou "o python3 deste servidor está sem módulos que o painel usa (sqlite3/ssl): instale o pacote completo (ex.: sudo apt-get install python3)"; fi
 fi
 if printf '1.10\n1.9\n' | sort -V >/dev/null 2>&1; then :; else faltou "o comando sort não aceita -V (coreutils antigo)"; fi
 if command -v nginx >/dev/null; then
@@ -91,26 +95,35 @@ if command -v nginx >/dev/null; then
 else instala "nginx oficial (nginx.org)"; fi
 
 # ---- portas -----------------------------------------------------------------------------
-# 80/443: livres, do próprio nginx (reinstalação) ou do e-SUS (o instalador o tira de lá,
-# com backup). Outro programa nelas (Apache, Caddy, Docker...) impede.
+# 80/443: livres, do próprio nginx (reinstalação), do e-SUS ou do SAIS (a instalação não mexe neles;
+# o painel oferece ajustar depois, com backup). Outro programa nelas (Apache, Caddy, Docker...) impede:
+# o primeiro sistema configurado no painel precisaria delas e não subiria.
 if command -v ss >/dev/null; then
   for porta in 80 443; do
     donos="$(dono_porta "$porta")"
     if [ -z "$donos" ]; then ok "porta $porta livre"
     elif [ "$donos" = nginx ]; then ok "porta $porta com o nginx (será reconfigurado)"
     elif [[ ",$donos," == *,java,* ]] && { [ -d /opt/e-SUS ] || systemctl cat e-SUS-PEC >/dev/null 2>&1; }; then
-      ok "porta $porta com o e-SUS ($donos): o instalador o tira de lá, com backup (ESUS_PREPARAR)"
+      ok "porta $porta com o e-SUS ($donos): nada muda agora; o painel oferece ajustá-lo depois, com backup"
+    elif [[ ",$donos," == *,node,* ]] && { [ -f "${SAIS_DIR:-/opt/sais}/.env" ] || systemctl cat sais >/dev/null 2>&1; }; then
+      ok "porta $porta com o SAIS ($donos): nada muda agora; o painel oferece ajustá-lo depois, com backup"
     else faltou "porta $porta ocupada por: $donos. Desative ou mude a porta desse programa (ex.: sudo systemctl disable --now apache2) e rode de novo"; fi
   done
   # portas internas da proxy (só em 127.0.0.1): livres ou já da própria proxy
   # porta:dono_esperado:descrição (o dono esperado é quem a própria proxy põe nela)
   internas=("$(cfg INSPECAO_PORTA 18089):nginx:inspeção do GraphQL")
   [ "$(cfg OUVINTE 0)" = 1 ] && internas+=("$(cfg OUVINTE_PORTA 18090):python3:ouvinte dos agentes")
+  if [ "$(cfg PAINEL 1)" = 1 ]; then   # o painel é a tela de configuração: sem essas portas, não abre
+    internas+=("$(cfg PAINEL_PORTA 18091):python3:painel administrativo")
+    internas+=("$(cfg PAINEL_PORTA_REDE 8090):nginx:painel pela rede interna")
+  fi
   [ "$(cfg FIREWALL_PROXY_RESTRITA 0)" = 1 ] && internas+=("$(cfg PORTA_AGENTES 8443):nginx:porta dos agentes")
   for item in "${internas[@]}"; do
     porta="${item%%:*}"; resto="${item#*:}"; esperado="${resto%%:*}"; nome="${resto#*:}"; donos="$(dono_porta "$porta")"
     if [ -z "$donos" ]; then ok "porta $porta livre ($nome)"
-    elif [ "$donos" = "$esperado" ]; then ok "porta $porta já é da própria proxy ($nome)"
+    elif [ "$donos" = "$esperado" ] && { [ "$nome" != "painel administrativo" ] || ss -Htlnp "( sport = :$porta )" 2>/dev/null |
+           grep -oE 'pid=[0-9]+' | cut -d= -f2 | while read -r pid; do tr '\0' ' ' < "/proc/$pid/cmdline"; done | grep -q sentinela-painel; }; then
+      ok "porta $porta já é da própria proxy ($nome)"
     else faltou "porta $porta ($nome) ocupada por: $donos. Libere-a ou escolha outra no .env"; fi
   done
 else avisa "não deu para conferir as portas (falta o comando ss, do pacote iproute2)"; fi

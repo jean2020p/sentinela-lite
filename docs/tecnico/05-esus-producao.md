@@ -26,24 +26,30 @@ A remoção da proxy devolve o e-SUS **exatamente ao estado anterior** (mesmos a
 
 1. Avise os usuários: o e-SUS **reinicia** (o PEC leva de 1 a 3 minutos para voltar).
 2. Faça o backup do banco do e-SUS como de costume (a proxy não mexe no banco, mas é boa prática antes de qualquer manutenção).
-3. Veja o que vai mudar, **sem mudar nada**:
-   - Linux: `sudo ./saida/linux/esus-preparar.sh verificar`
-   - Windows: `powershell -ExecutionPolicy Bypass -File proxy\scripts\esus-preparar.ps1 verificar` (na pasta da proxy, depois de instalar) ou rode o instalador, que mostra o resultado no log.
+3. Veja o que vai mudar, **sem mudar nada**: depois de instalar, o painel mostra, no quadro do e-SUS, como ele responde hoje e o que falta. Pela linha de comando:
+   - Linux: `sudo /var/backups/acesso-restrito/esus-preparar.sh verificar`
+   - Windows: `powershell -ExecutionPolicy Bypass -File "C:\Program Files
+ginx-acesso-restrito\proxy\scripts\esus-preparar.ps1" verificar`
 
 ## Linux
 
-```bash
-# 1) configurar
-cp .env.example .env            # seções 1 a 3; ESUS_UPSTREAM=http://127.0.0.1:8080
-./gerar.sh
-# 2) (se o nginx for o da distribuição) nginx oficial, com backup do estado original
-sudo ./saida/linux/instalar-nginx-oficial.sh
-# 3) instalar: backup de tudo -> prepara o e-SUS (com backup) -> proxy; qualquer falha desfaz tudo
-sudo ./saida/linux/instalar.sh
-# 4) conferir
-./testes/testar.sh esus.seumunicipio.uf.gov.br externo     # de fora
-./testes/testar.sh esus.seumunicipio.uf.gov.br interno     # de dentro
-```
+1. Instale (sem perguntas; o e-SUS não é alterado, só detectado e guardado no backup):
+
+   ```bash
+   tar -xzf sentinela-lite_v1.2.0_Linux.tar.gz
+   cd sentinela-lite-1.2.0
+   sudo ./instalar-linux.sh
+   ```
+
+2. No painel (o endereço aparece no fim da instalação), crie o administrador. No quadro **e-SUS PEC encontrado neste servidor**, use **Ajustar para mim** (com backup e volta automática) ou o passo a passo à mão. Depois, **Implantar o e-SUS PEC** e **Aplicar**.
+3. Confira:
+
+   ```bash
+   ./testes/testar.sh esus.seumunicipio.uf.gov.br externo     # de fora
+   ./testes/testar.sh esus.seumunicipio.uf.gov.br interno     # de dentro
+   ```
+
+**Sem o painel (automação):** com um `.env` pronto na pasta (seções 1 a 3, `ESUS_UPSTREAM=http://127.0.0.1:8080` e `ESUS_PREPARAR=auto`), o `sudo ./instalar-linux.sh` cadastra o e-SUS e já faz o ajuste na instalação: backup de tudo, ajuste do e-SUS com backup e a proxy. Qualquer falha desfaz tudo. Se o nginx da distribuição tiver falha conhecida, o instalador para antes de mudar qualquer coisa e indica o `sudo ./instalar-nginx-oficial.sh`.
 
 **Reverter no Linux:**
 
@@ -53,16 +59,17 @@ sudo ./saida/linux/instalar.sh
 | **Tirar a proxy e voltar o e-SUS como era** (rollback completo) | `sudo /var/backups/acesso-restrito/reverter.sh --remover` |
 | Rollback completo, incluindo o `/etc/nginx` inteiro de antes | `sudo /var/backups/acesso-restrito/reverter.sh --original --confirmar` |
 | Tirar a proxy mas manter o e-SUS como está | `sudo /var/backups/acesso-restrito/reverter.sh --remover --manter-esus` |
-| Voltar só o e-SUS ao original | `sudo /var/backups/acesso-restrito/esus-preparar.sh reverter` |
+| Voltar só o e-SUS ao original | painel → **Backups** → parte 1 → **Restaurar este**, ou `sudo /var/backups/acesso-restrito/esus-preparar.sh reverter` |
 | Voltar só a configuração da proxy (ex.: depois de uma mudança errada) | `sudo /var/backups/acesso-restrito/reverter.sh --ultimo` |
 | Desfazer uma reversão | o comando exato aparece na mensagem final de cada reversão |
 
 ## Windows
 
-1. Rode `sentinela-lite_setup_v<versão>_Windows.exe` como Administrador e preencha o assistente (IPs liberados, domínio, endereço interno `http://127.0.0.1:8080`, e-mail do Let's Encrypt, textos).
-   - Em lote: `setup.exe /VERYSILENT /IPS=203.0.113.10 /DOMINIO=esus.seumunicipio.uf.gov.br /EMAIL=ti@seumunicipio.uf.gov.br`
-2. O instalador: guarda o estado original da máquina (firewall etc.) → prepara o e-SUS **com backup** → instala a proxy com backup → serviço, firewall e tarefas. Se algo falhar, a proxy e o e-SUS voltam ao estado anterior.
-3. Confira o log: menu Iniciar → *Sentinela Lite* → *Log da instalação*.
+1. Rode `sentinela-lite_setup_v1.2.0_Windows.exe` como Administrador. Não há perguntas: o instalador guarda o estado original da máquina (firewall etc.), detecta o e-SUS e guarda o backup da configuração dele, **sem alterar nada**, e instala a proxy com o painel.
+2. Ao clicar em **Concluir**, o navegador abre o painel. Crie o administrador. No quadro **e-SUS PEC encontrado neste servidor**, use **Ajustar para mim** (com backup e volta automática) ou o passo a passo à mão. Depois, **Implantar o e-SUS PEC** e **Aplicar**.
+3. Confira o log: menu Iniciar → *Sentinela Lite* → *Log da instalação*. Uma cópia fica na pasta de onde o instalador foi executado (`sentinela-lite-instalacao.log`).
+
+**Sem o painel (em lote):** `sentinela-lite_setup_v1.2.0_Windows.exe /VERYSILENT /IPS=203.0.113.10 /DOMINIO=esus.seumunicipio.uf.gov.br /EMAIL=ti@seumunicipio.uf.gov.br`. Com `/DOMINIO=`, o e-SUS já sai cadastrado e ajustado na instalação (com backup). Se algo falhar, a proxy e o e-SUS voltam ao estado anterior.
 
 **Reverter no Windows:**
 
@@ -70,7 +77,7 @@ sudo ./saida/linux/instalar.sh
 |---|---|
 | **Tirar a proxy e voltar o e-SUS como era** (rollback completo) | menu Iniciar → *Desinstalar* (ou `C:\Program Files\nginx-acesso-restrito\nginx-acesso-restrito-desinstalar.exe`). Remove serviço, firewall e tarefas, guarda a configuração da proxy em ProgramData e **devolve o e-SUS ao original** |
 | Tirar a proxy mas manter o e-SUS como está | `nginx-acesso-restrito-desinstalar.exe /MANTER_ESUS=1` |
-| Voltar só o e-SUS ao original | `powershell -ExecutionPolicy Bypass -File "C:\Program Files\nginx-acesso-restrito\proxy\scripts\esus-preparar.ps1" reverter` |
+| Voltar só o e-SUS ao original | painel → **Backups** → parte 1 → **Restaurar este**, ou `powershell -ExecutionPolicy Bypass -File "C:\Program Files\nginx-acesso-restrito\proxy\scripts\esus-preparar.ps1" reverter` |
 | Voltar só a configuração da proxy | menu Iniciar → *Backups e reversão* (`reverter.ps1 -Ultimo` ou `-Backup <nome>`) |
 | Desfazer a desinstalação | rode o instalador de novo: ele encontra o backup e oferece restaurar (`/RESTAURAR=1` em lote) |
 | Firewall do Windows como era antes da 1ª instalação | `netsh advfirewall import "C:\ProgramData\nginx-acesso-restrito-ip\estado-original\firewall.wfw"` |

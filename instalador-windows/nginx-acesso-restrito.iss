@@ -4,14 +4,15 @@
 ;
 ;  Um unico .exe com tudo embutido: nginx oficial (assinatura PGP conferida no
 ;  build), NSSM (hash conferido), gerador, templates e scripts do projeto.
-;  - Instalacao nova: assistente pergunta rede interna, e-SUS, certificado e
-;    textos da pagina; vira o proxy\.env.
+;  - Instalacao nova: sem perguntas (so os termos). O .env minimo sobe so o
+;    painel (rede interna, porta 8090); o e-SUS e detectado, com backup, e nao e
+;    alterado. Administrador e sistemas: pelo painel, no navegador.
 ;  - Atualizacao: mesmo AppId; detecta a versao instalada, bloqueia downgrade,
 ;    para o servico, troca os arquivos e PRESERVA .env, ssl, logs e backups.
 ;  - Pos-instalacao: proxy\scripts\configurar-windows.ps1 (gera, instala com
 ;    backup/reversao, servico NSSM como LocalService, firewall, tarefas).
 ;  - Desinstalador: projeto separado (desinstalador.iss), com icone proprio.
-;  Instalacao sem perguntas (ex.: em lote):
+;  Instalacao automatizada (o e-SUS ja sai cadastrado e ajustado):
 ;    setup.exe /VERYSILENT /IPS=203.0.113.10 /DOMINIO=esus.seumunicipio.uf.gov.br
 ;      [/UPSTREAM=http://127.0.0.1:8080] [/EMAIL=ti@...] [/MUNICIPIO=...]
 ;  Codigo livre (licenca EUPL 1.2).

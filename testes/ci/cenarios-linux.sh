@@ -703,7 +703,7 @@ confere "pasta dos backups só do root" 700 "$(stat -c %a "$BKR/sentinela")"
 printf 'senha-do-pacote-ci' > "$TRAB/senha"; printf 'senha-errada-do-ci' > "$TRAB/senha-errada"
 env_antes="$(sha256sum < /etc/sentinela-lite/sentinela.env)"
 s="$(acesso-restrito backups exportar "$TRAB/senha" "$TRAB/migracao.slmig" 2>&1)"
-confere "exportar o pacote de migração" sim "$(grep -q '^OK: pacote de migração criado' <<<"$s" && head -c 18 "$TRAB/migracao.slmig" | grep -q SENTINELA-MIGRACAO && echo sim || echo nao)"
+confere "exportar o pacote de migração" sim "$(grep -q '^OK: pacote de migração criado' <<<"$s" && [ "$(head -c 18 "$TRAB/migracao.slmig")" = SENTINELA-MIGRACAO ] && echo sim || echo nao)"
 confere "pacote cifrado (o .env não aparece em texto)" nao "$(grep -qa 'IPS_LIBERADOS' "$TRAB/migracao.slmig" && echo sim || echo nao)"
 s="$(acesso-restrito backups importar "$TRAB/senha-errada" "$TRAB/migracao.slmig" 2>&1)"; r=$?
 confere "importar com a senha errada é recusado" "1 sim" "$r $(grep -q 'senha errada' <<<"$s" && echo sim || echo nao)"

@@ -522,6 +522,7 @@ function New-Alvo([string]$alvo) {
         $ie += "`nFIREWALL_PROXY_RESTRITA=`"`${FIREWALL_PROXY_RESTRITA:-$proxyRestrita}`"`nPORTA_AGENTES=`"`${PORTA_AGENTES:-$portaAgentes}`"`nINSPECAO_PORTA=$porta"
         Copy-Item (Join-Path $PSScriptRoot 'scripts\esus-preparar.sh') "$base\esus-preparar.sh" -Force
         Copy-Item (Join-Path $PSScriptRoot 'scripts\sais-preparar.sh') "$base\sais-preparar.sh" -Force
+        Copy-Item (Join-Path $PSScriptRoot 'scripts\sentinela-backup.py') "$base\sentinela-backup.py" -Force
         foreach ($f in 'ouvinte.py', 'redes-confiaveis.sh', 'geo-paises.py') { Copy-Item (Join-Path $PSScriptRoot "scripts\$f") "$cfgOut\$f" -Force }
         Write-Saida "$base\instalar.env" $ie
         Copy-Item (Join-Path $PSScriptRoot 'scripts\pos-atualizacao.sh') "$cfgOut\pos-atualizacao.sh" -Force

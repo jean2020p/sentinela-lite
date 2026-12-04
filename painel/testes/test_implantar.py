@@ -11,7 +11,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from sentinela import contas, executor, paginas, web  # noqa: E402
+from sentinela import contas, executor, implantar, paginas, web  # noqa: E402
 from test_web import SENHA, Cliente  # noqa: E402
 
 TEM_GERADOR = bool(executor.Simulado("")._bash())
@@ -32,6 +32,7 @@ class Implantar(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        implantar._cache["lista"] = None   # detecção de outro teste ainda em memória
         cls.dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         cls.conf = os.path.join(cls.dir.name, "conf")
         os.makedirs(os.path.join(cls.conf, "listas"))

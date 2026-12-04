@@ -12,7 +12,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from sentinela import contas, executor, paginas, web  # noqa: E402
+from sentinela import contas, executor, implantar, paginas, web  # noqa: E402
 from test_web import SENHA, Cliente  # noqa: E402
 
 DETECTADO = ("ESUS_ENCONTRADO=1\nESUS_PASTA=/opt/e-SUS/webserver\nESUS_SERVICO=e-SUS-PEC\nESUS_EXECUTANDO=1\nESUS_SSL=1\n"
@@ -49,6 +49,7 @@ class Backups(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.srv.shutdown()
+        implantar._cache["lista"] = None   # a detecção fica em memória por 30 s: não vaza para outros testes
         paginas.DEMO = False
         shutil.rmtree(cls.dir, ignore_errors=True)
 

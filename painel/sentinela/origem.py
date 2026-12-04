@@ -14,6 +14,8 @@ import threading
 import time
 import urllib.request
 
+from . import hora
+
 NOMES = {
     "BR": "Brasil", "PT": "Portugal", "AR": "Argentina", "UY": "Uruguai", "PY": "Paraguai", "CL": "Chile", "BO": "Bolívia",
     "PE": "Peru", "CO": "Colômbia", "VE": "Venezuela", "EC": "Equador", "MX": "México", "US": "Estados Unidos", "CA": "Canadá",
@@ -126,7 +128,7 @@ def ler_log(arq, desde, max_bytes=40 * 1024 * 1024):
 
 
 def resumo(arq_log, paises, horas=24, agora=None):
-    agora = time.time() if agora is None else agora
+    agora = hora.agora() if agora is None else agora
     por_pais, por_ip, por_host = {}, {}, {}
     total = 0
     for x in ler_log(arq_log, agora - horas * 3600):
@@ -173,7 +175,7 @@ def ipinfo(ip, token):
         return None
     with _cache_trava:
         c = _cache.get(ip)
-        if c and time.time() - c[0] < 86400:
+        if c and hora.agora() - c[0] < 86400:
             return c[1]
     try:
         req = urllib.request.Request(f"https://ipinfo.io/{a.compressed}/json", headers={"Authorization": f"Bearer {token}",
@@ -187,7 +189,7 @@ def ipinfo(ip, token):
     with _cache_trava:
         if len(_cache) > 5000:
             _cache.clear()
-        _cache[ip] = (time.time(), info)
+        _cache[ip] = (hora.agora(), info)
     return info
 
 
@@ -202,7 +204,7 @@ DEMO_FAIXAS = [("198.51.100.0", "198.51.100.255", "BR"), ("203.0.113.0", "203.0.
 def criar_demonstracao(conf_dir, agora=None):
     """paises.db pequeno e um registro de acessos de 3 dias (vários países) para a demonstração."""
     import random
-    agora = int(time.time() if agora is None else agora)
+    agora = int(hora.agora() if agora is None else agora)
     rnd = random.Random(7)
     linhas = ["# Sentinela Lite: faixas de IP por país (demonstração)"]
     for a, b, cc in sorted(DEMO_FAIXAS, key=lambda x: int(ipaddress.ip_address(x[0]))):
@@ -224,7 +226,7 @@ def criar_demonstracao(conf_dir, agora=None):
     for n in range(2500):
         ip, cc, estrangeiro = rnd.choices(origens, pesos)[0]
         q = agora - int(rnd.random() ** 1.6 * 3 * 86400)
-        t = time.localtime(q)
+        t = hora.local(q)
         off = -time.altzone if t.tm_isdst > 0 else -time.timezone
         tz = f"{'+' if off >= 0 else '-'}{abs(off) // 3600:02d}{abs(off) % 3600 // 60:02d}"
         quando = f"{t.tm_mday:02d}/{meses[t.tm_mon - 1]}/{t.tm_year}:{t.tm_hour:02d}:{t.tm_min:02d}:{t.tm_sec:02d} {tz}"

@@ -13,9 +13,8 @@ import hmac
 import ipaddress
 import os
 import sqlite3
-import time
 
-from . import auditoria, cifra, identidade, senhas, totp
+from . import auditoria, cifra, hora, identidade, senhas, totp
 
 MAX_SESSAO = 8 * 3600
 ESPERA_DEPOIS_DE = 3          # erros seguidos antes da primeira espera
@@ -36,7 +35,7 @@ class ErroConta(Exception):
 
 
 def _agora():
-    return int(time.time())
+    return int(hora.agora())
 
 
 def _h(token):

@@ -41,6 +41,38 @@
 # "nginx -t" e recarrega; se falhar, volta as listas. Tudo fica registrado em
 # listas/alteracoes.log (data, usuário, ação, IP, motivo).
 set -uo pipefail
+# --- hora oficial (igual em verificar-requisitos.sh, acesso-restrito-ferramenta.sh e agente-ubs.sh) ---
+# O relógio da máquina pode estar errado; o Sentinela usa a hora oficial da internet (Google,
+# Microsoft, Cloudflare e NTP.br, a hora legal do Brasil): mediana das fontes que concordam
+# (até 10 s entre si; precisa de 2). Não altera o relógio do sistema. Exibição: Brasília (UTC-3).
+hora_oficial() { # [limite] -> "DESVIO FONTES TOTAL" (DESVIO = oficial - este relógio, em s; "-" sem consenso)
+  local lim="${1:-4}" u t0 t1 d e v="" med bons=0 soma=0 x n=0
+  for u in https://www.google.com https://www.microsoft.com https://www.cloudflare.com https://ntp.br; do
+    n=$((n + 1)); t0=$(date +%s)
+    d="$(curl -sI -m "$lim" -A Sentinela-Lite "$u" 2>/dev/null | sed -n 's/^[Dd][Aa][Tt][Ee]: *//p' | tr -d '\r' | head -1)"
+    t1=$(date +%s)
+    [ -n "$d" ] && e=$(date -d "$d" +%s 2>/dev/null) && v="$v $(( e - (t0 + t1) / 2 ))"
+  done
+  [ -n "$v" ] || { echo "- 0 $n"; return 0; }
+  # shellcheck disable=SC2086  # $v: números separados por espaço (um por linha a seguir)
+  v="$(printf '%s\n' $v | sort -n)"
+  med="$(printf '%s\n' "$v" | sed -n "$(( ( $(printf '%s\n' "$v" | wc -l) + 1 ) / 2 ))p")"
+  for x in $v; do
+    if [ $(( x - med )) -le 10 ] && [ $(( med - x )) -le 10 ]; then bons=$((bons + 1)); soma=$((soma + x)); fi
+  done
+  [ "$bons" -ge 2 ] || { echo "- $bons $n"; return 0; }
+  echo "$(( soma / bons )) $bons $n"
+}
+hora_situacao() { # "DESVIO FONTES TOTAL" -> "NIVEL texto" (OK | AVISO)
+  local d f t a lado qto; read -r d f t <<<"$1"
+  if [ "$d" = - ]; then echo "AVISO não foi possível confirmar a hora oficial pela internet (Google, Microsoft, Cloudflare, NTP.br): sem internet? Enquanto isso vale o relógio desta máquina"; return 0; fi
+  a=${d#-}; lado=$([ "$d" -gt 0 ] && echo atrasado || echo adiantado)
+  if [ "$a" -ge 3600 ]; then qto="$((a / 3600)) h $(((a % 3600) / 60)) min"; elif [ "$a" -ge 120 ]; then qto="$((a / 60)) min"; else qto="$a s"; fi
+  if [ "$a" -le 120 ]; then echo "OK relógio certo: hora oficial de Brasília confirmada por $f de $t fontes (diferença de $qto)"
+  else echo "AVISO relógio desta máquina $qto $lado em relação à hora oficial de Brasília ($f de $t fontes): o Sentinela compensa sozinho, mas acerte a hora do sistema (sudo timedatectl set-ntp true)"; fi
+}
+export TZ='<-03>3'   # datas exibidas no horário de Brasília, qualquer que seja o fuso da máquina
+# --- fim da hora oficial ---
 AR_BACKUPS="${AR_BACKUPS:-/var/backups/acesso-restrito}"
 CONF_DIR=/etc/nginx/acesso-restrito
 if [ -f "$AR_BACKUPS/estado.env" ]; then
@@ -728,8 +760,11 @@ cmd_diagnostico() {
     nft list table inet ar_redes >/dev/null 2>&1 && r OK "firewall restrito às redes confiáveis ativo" || r ERRO "firewall restrito NÃO está ativo (FIREWALL_RESTRITO=1): $CONF_DIR/redes-confiaveis.sh aplicar"
     [ -n "${IPS_GESTAO:-}" ] || r AVISO "IPS_GESTAO vazio: defina o IP fixo da equipe de TI"
   fi
-  if [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = yes ]; then r OK "relógio sincronizado (NTP)"
-  else r "$([ "${OUVINTE:-0}" = 1 ] && echo ERRO || echo AVISO)" "relógio NÃO sincronizado: os sinais dos agentes podem ser recusados (timedatectl set-ntp true)"; fi
+  # relógio x hora oficial (internet). Na saúde do painel (a cada minuto) vale a última medição por 6 h.
+  local hc="$CONF_DIR/listas/.hora-oficial" hof="" sit
+  if [ "$rapido" = 1 ] && [ -s "$hc" ] && [ $(( $(date +%s) - $(stat -c %Y "$hc" 2>/dev/null || echo 0) )) -lt 21600 ]; then hof="$(head -1 "$hc")"; fi
+  if [ -z "$hof" ]; then hof="$(hora_oficial "$([ "$rapido" = 1 ] && echo 3 || echo 4)")"; printf '%s\n' "$hof" > "$hc" 2>/dev/null || true; fi
+  sit="$(hora_situacao "$hof")"; r "${sit%% *}" "${sit#* }"
   if [ "${GEOBLOQUEIO:-0}" = 1 ]; then
     local db="$CONF_DIR/listas/paises.db" ida
     if [ ! -s "$db" ]; then r ERRO "bloqueio por país ligado, mas a lista de países ainda não foi baixada: ninguém está sendo bloqueado por país (systemctl status acesso-restrito-geo)"

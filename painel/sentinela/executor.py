@@ -22,7 +22,7 @@ import tempfile
 import threading
 import time
 
-from . import listas
+from . import hora, listas
 
 RX_ZONA = re.compile(r"^[A-Z][A-Z0-9_]{1,30}$")
 RX_CLIENTE = re.compile(r"^[A-Z][A-Z0-9]{1,11}$")
@@ -252,7 +252,7 @@ class Simulado:
 
     def _log(self, quem, acao, ip, motivo=""):
         with open(self._a("alteracoes.log"), "a", encoding="utf-8", newline="\n") as f:
-            f.write(f"{time.strftime('%d/%m/%Y %H:%M:%S')}\t{quem}\t{acao}\t{ip}\t{motivo}\n")
+            f.write(f"{time.strftime('%d/%m/%Y %H:%M:%S', hora.local())}\t{quem}\t{acao}\t{ip}\t{motivo}\n")
 
     @staticmethod
     def _sem(texto, ip):
@@ -264,7 +264,7 @@ class Simulado:
 
     def _expirar(self):
         for arq in ["bloqueados.conf"] + sorted(f for f in os.listdir(self.l) if re.fullmatch(r"bloqueados-[A-Z0-9]+\.conf", f)):
-            t, agora, n = self._ler(arq), time.time(), 0
+            t, agora, n = self._ler(arq), hora.agora(), 0
             for i in listas.ler_conf(t):
                 if i["expira"] and i["expira"] <= agora:
                     t, n = self._sem(t, i["ip"]), n + 1
@@ -346,7 +346,7 @@ class Simulado:
     def _liberar(self, a, quem, _adm):
         ip, zona, com = a[1], self._zona_cli(a[2]), a[3]
         t = self._sem(self._ler("zonas.conf"), ip)
-        t += f"{ip:<22} {zona};   # {time.strftime('%d/%m/%Y')} {quem}: {com}\n"
+        t += f"{ip:<22} {zona};   # {time.strftime('%d/%m/%Y', hora.local())} {quem}: {com}\n"
         self._gravar("zonas.conf", t)
         self._log_cli(quem, "liberar", ip, f"{zona} {com}")
         return f"OK: liberar {ip} aplicado e nginx recarregado. (demonstração)"
@@ -381,7 +381,7 @@ class Simulado:
             raise ErroAcao(f"bloqueio não confirmado (nada foi alterado).\n{return_txt}")
         if confirma:
             motivo = listas.limpar_motivo(f"{motivo} (confirmado apesar de: {confirma[0][:60]})")
-        item = {"ip": ip, "motivo": motivo, "expira": int(time.time()) + SEGUNDOS[exp] if exp else 0}
+        item = {"ip": ip, "motivo": motivo, "expira": int(hora.agora()) + SEGUNDOS[exp] if exp else 0}
         t = self._sem(self._ler(self.blq), ip) + listas.linha_conf(item, "1", quem) + "\n"
         self._gravar(self.blq, t)
         self._log_cli(quem, "bloquear", ip, motivo)
@@ -415,7 +415,7 @@ class Simulado:
         if fp:
             ig = self._ler("autobloqueio-ignorar.conf") or "# IPs que o bloqueio automático NUNCA pega (falsos positivos revertidos).\n"
             if not self._tem(ig, ip):
-                ig += f"{ip:<22} # {time.strftime('%d/%m/%Y %H:%M')} {quem}: era: {antes['motivo'][:80]}\n"
+                ig += f"{ip:<22} # {time.strftime('%d/%m/%Y %H:%M', hora.local())} {quem}: era: {antes['motivo'][:80]}\n"
             self._gravar("autobloqueio-ignorar.conf", ig)
             return f"OK: {ip} desbloqueado e marcado como falso positivo. (demonstração)"
         return f"OK: desbloquear {ip} aplicado e nginx recarregado. (demonstração)"
@@ -437,7 +437,7 @@ class Simulado:
             if existe:
                 raise ErroAcao(f"a unidade {un} já tem token (revogue antes para gerar outro)")
             tok = secrets.token_hex(32)
-            self._gravar("agentes.conf", t + f"{un:<14} {tok}   # criado em {time.strftime('%d/%m/%Y %H:%M')} por {quem}\n")
+            self._gravar("agentes.conf", t + f"{un:<14} {tok}   # criado em {time.strftime('%d/%m/%Y %H:%M', hora.local())} por {quem}\n")
             self._log(quem, "agente-novo", un)
             return (f"Agente criado para a unidade {un}. Guarde o token (só aparece agora):\n\n  {tok}\n\n"
                     f"  Linux:    sudo ./instalar-agente.sh https://<domínio> {un} {tok}\n")
@@ -482,7 +482,7 @@ class Simulado:
     def _vencer_pendente(self):
         """Faz o papel do temporizador do servidor: passou do prazo sem confirmar, volta."""
         p = self._pendente()
-        if p and time.time() >= p["ate"]:
+        if p and hora.agora() >= p["ate"]:
             self._restaurar(p["id"], "automático")
 
     def _restaurar(self, ident, quem):
@@ -567,21 +567,21 @@ class Simulado:
                 saida = self._gerar(novo)
             finally:
                 os.remove(novo)
-            ident = time.strftime("%Y%m%d%H%M%S")
+            ident = time.strftime("%Y%m%d%H%M%S", hora.local())
             while os.path.exists(self._c(os.path.join("config-historico", f"painel-{ident}.env"))):
                 time.sleep(1)
-                ident = time.strftime("%Y%m%d%H%M%S")
+                ident = time.strftime("%Y%m%d%H%M%S", hora.local())
             os.makedirs(self._c("config-historico"), exist_ok=True)
             anterior = open(self._c("painel.env"), encoding="utf-8").read() if os.path.isfile(self._c("painel.env")) else ""
             open(self._c(os.path.join("config-historico", f"painel-{ident}.env")), "w", encoding="utf-8", newline="\n").write(anterior)
             open(self._c("painel.env"), "w", encoding="utf-8", newline="\n").write(
-                f"# Configuração feita pelo painel administrativo (demonstração)\n# {time.strftime('%d/%m/%Y %H:%M:%S')} por {quem}\n" + texto)
+                f"# Configuração feita pelo painel administrativo (demonstração)\n# {time.strftime('%d/%m/%Y %H:%M:%S', hora.local())} por {quem}\n" + texto)
             if saida:
                 self._instalar_demo(saida)
             self._log(quem, "config-aplicada", ident)
             r = ""
             if "--confirmar-em" in a:
-                ate = int(time.time()) + int(a[a.index("--confirmar-em") + 1])
+                ate = int(hora.agora()) + int(a[a.index("--confirmar-em") + 1])
                 json.dump({"id": ident, "ate": ate}, open(self._c("config-pendente.json"), "w", encoding="utf-8"))
                 r = f"PENDENTE {ident} {ate}\n"
             return r + f"OK: configuração aplicada ({ident}). (demonstração)"
@@ -615,7 +615,7 @@ class Simulado:
         pe = self._pendente()
         if pe:
             linhas.append(f"[AVISO] alteração da configuração esperando confirmação até "
-                          f"{time.strftime('%H:%M', time.localtime(pe['ate']))}: sem confirmar, volta sozinha")
+                          f"{time.strftime('%H:%M', hora.local(pe['ate']))}: sem confirmar, volta sozinha")
         linhas += ["[OK] relógio sincronizado (NTP)", "[OK] espaço livre em /var: 18240 MB"]
         return "\n".join(linhas)
 
@@ -688,13 +688,13 @@ def garantir_env_demonstracao(conf_dir):
 
 def criar_demonstracao(conf_dir, agora=None):
     """Pasta de teste parecida com um servidor que atende dois municípios (IPs de documentação)."""
-    agora = int(time.time() if agora is None else agora)
+    agora = int(hora.agora() if agora is None else agora)
     l = os.path.join(conf_dir, "listas")
     for p in (l, os.path.join(conf_dir, "sistemas"), os.path.join(conf_dir, "clientes")):
         os.makedirs(p, exist_ok=True)
-    d = lambda s: time.strftime("%d/%m/%Y %H:%M", time.localtime(agora - s))   # noqa: E731
-    dd = lambda s: time.strftime("%d/%m/%Y", time.localtime(agora - s))         # noqa: E731
-    fim = lambda s: f"[expira {time.strftime('%d/%m/%Y %H:%M', time.localtime(agora + s))} exp={agora + s}]"   # noqa: E731
+    d = lambda s: time.strftime("%d/%m/%Y %H:%M", hora.local(agora - s))   # noqa: E731
+    dd = lambda s: time.strftime("%d/%m/%Y", hora.local(agora - s))         # noqa: E731
+    fim = lambda s: f"[expira {time.strftime('%d/%m/%Y %H:%M', hora.local(agora + s))} exp={agora + s}]"   # noqa: E731
 
     def sistema(nome, dom, up, zonas, cliente="-", porta=443):
         return (f"# ar-cliente: {cliente}\n# ar-porta: {porta}\n# ar-zonas: {zonas}\n"
@@ -766,7 +766,7 @@ def criar_demonstracao(conf_dir, agora=None):
         (3600 * 3, "automático", "bloquear", "185.220.101.47", "robô na rota dos agentes (42 sinais errados em 10 min)"),
     ]
     arqs[os.path.join(l, "alteracoes.log")] = "".join(
-        f"{time.strftime('%d/%m/%Y %H:%M:%S', time.localtime(agora - s))}\t{q}\t{a}\t{ip}\t{m}\n" for s, q, a, ip, m in log)
+        f"{time.strftime('%d/%m/%Y %H:%M:%S', hora.local(agora - s))}\t{q}\t{a}\t{ip}\t{m}\n" for s, q, a, ip, m in log)
     for arq, t in arqs.items():
         with open(arq, "w", encoding="utf-8", newline="\n") as f:
             f.write(t)

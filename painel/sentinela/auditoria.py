@@ -3,7 +3,8 @@ Cada linha guarda o hash da anterior; apagar ou alterar uma linha quebra a cadei
 conferir() aponta onde. Nada de senha, token ou CPF inteiro nos detalhes."""
 import hashlib
 import json
-import time
+
+from . import hora
 
 GENESIS = "0" * 64
 
@@ -16,7 +17,7 @@ def _hash(anterior, quando, usuario, ip, acao, alvo, detalhes, resultado, id_req
 
 def registrar(banco, acao, resultado, usuario="", ip="", alvo="", detalhes=None, id_req=""):
     det = json.dumps(detalhes or {}, ensure_ascii=False, sort_keys=True, separators=(",", ":"))[:4000]
-    quando = int(time.time())
+    quando = int(hora.agora())
     with banco.trava_escrita:
         c = banco.con()
         c.execute("BEGIN IMMEDIATE")

@@ -13,6 +13,8 @@ import re
 import threading
 import time
 
+from . import hora
+
 OK, AVISO, ERRO = 0, 1, 2
 NIVEIS = {"OK": OK, "AVISO": AVISO, "ERRO": ERRO}
 INTERVALO = 60          # segundos entre verificações da ferramenta
@@ -67,12 +69,12 @@ class Saude:
         except Exception as x:   # nunca derruba a página por causa da verificação
             itens, falha = [], f"falha ao verificar: {x}"
         with self.trava:
-            self.itens, self.falha, self.quando, self.rodando = itens, falha, time.time(), False
+            self.itens, self.falha, self.quando, self.rodando = itens, falha, hora.agora(), False
 
     def obter(self):
         """(itens, quando, falha) do cache; dispara nova verificação em segundo plano se venceu."""
         with self.trava:
-            vencida = time.time() - self.quando > INTERVALO
+            vencida = hora.agora() - self.quando > INTERVALO
             if vencida and not self.rodando:
                 self.rodando = True
                 threading.Thread(target=self.verificar, daemon=True).start()
@@ -81,7 +83,7 @@ class Saude:
 
 def itens_painel(srv, agora=None):
     """Verificações que o próprio painel faz (sem privilégio)."""
-    agora = agora or time.time()
+    agora = agora or hora.agora()
     itens = []
     for a in srv.agentes():
         if a["situacao"] == "Problema":
@@ -91,7 +93,7 @@ def itens_painel(srv, agora=None):
     for alt in srv.alteracoes(200):
         if alt["acao"] == "config-revertida":
             try:
-                t = time.mktime(time.strptime(alt["quando"][:19], "%d/%m/%Y %H:%M:%S"))
+                t = hora.de_local(time.strptime(alt["quando"][:19], "%d/%m/%Y %H:%M:%S"))
             except ValueError:
                 continue
             if agora - t < 86400:
@@ -111,7 +113,7 @@ def estado(itens, falha=""):
 
 
 def ha_quanto(quando, agora=None):
-    s = int((agora or time.time()) - quando)
+    s = int((agora or hora.agora()) - quando)
     if s < 60:
         return "agora há pouco"
     if s < 3600:

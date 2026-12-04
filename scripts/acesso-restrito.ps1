@@ -131,7 +131,7 @@ if ($env:AR_QUEM -cmatch '^painel/[A-Za-z0-9_.@-]{1,30}$') { $quem = $env:AR_QUE
 
 function Invoke-Aplicar([string]$acao, [string]$ip, [string[]]$zonas, [string[]]$bloq, [string]$motivo) {
     if ($script:Cliente) { $motivo = "cliente $($script:Cliente): $motivo" }
-    $h = Join-Path $L ('historico\' + (Get-Date -Format 'yyyyMMdd-HHmmss') + "-$acao")
+    $h = Join-Path $L ('historico\' + (Get-HoraBr 'yyyyMMdd-HHmmss') + "-$acao")
     New-Item -ItemType Directory -Force $h | Out-Null; Copy-Item $ZON, $BLQ $h
     [IO.File]::WriteAllText($ZON, (($zonas -join "`n") + "`n"), $utf8)
     [IO.File]::WriteAllText($BLQ, (($bloq -join "`n") + "`n"), $utf8)
@@ -140,7 +140,7 @@ function Invoke-Aplicar([string]$acao, [string]$ip, [string[]]$zonas, [string[]]
         Write-Host 'ERRO: o nginx recusou a alteracao; listas restauradas.'; $script:rc = 1; return
     }
     Start-Sleep 1   # o reload e assincrono: espera os processos novos assumirem
-    Add-Content -Path $LOG -Encoding UTF8 -Value ("{0}`t{1}`t{2}`t{3}`t{4}" -f (Get-Date -Format 'dd/MM/yyyy HH:mm:ss'), $quem, $acao, $ip, $motivo)
+    Add-Content -Path $LOG -Encoding UTF8 -Value ("{0}`t{1}`t{2}`t{3}`t{4}" -f (Get-HoraBr 'dd/MM/yyyy HH:mm:ss'), $quem, $acao, $ip, $motivo)
     @(Get-ChildItem (Join-Path $L 'historico') -Directory | Sort-Object Name -Descending) | Select-Object -Skip 50 | Remove-Item -Recurse -Force
     $rc = Join-Path $Pasta 'redes-confiaveis.ps1'   # FIREWALL_RESTRITO=1: as zonas tambem sao redes confiaveis
     if (Test-Path $rc) { & powershell -NoProfile -ExecutionPolicy Bypass -File $rc aplicar -Automatico | Out-Null }
@@ -154,7 +154,7 @@ function Invoke-Liberar([string]$ip, [string]$zona, [string]$com) {
     if ($zona -cnotmatch '^[A-Z][A-Z0-9_]{1,30}$') { Write-Host "ERRO: nome de zona invalido: '$zona' (ex.: UBS_CENTRO; ate 31 com o cliente)"; $script:rc = 1; return }
     $com = Get-Limpo $com; if (-not $com) { $com = 'sem comentario' }
     $z = Get-SemIp $ZON $ip
-    $z += ('{0,-22} {1};   # {2} {3}: {4}' -f $ip, $zona, (Get-Date -Format 'dd/MM/yyyy'), $quem, $com)
+    $z += ('{0,-22} {1};   # {2} {3}: {4}' -f $ip, $zona, (Get-HoraBr 'dd/MM/yyyy'), $quem, $com)
     foreach ($b in Get-Entradas $BLQ) { if (Test-Contem $b.Rede $ip.Split('/')[0]) { Write-Host "AVISO: $ip tambem esta BLOQUEADO ($($b.Rede)); o bloqueio vence a zona." } }
     Invoke-Aplicar 'liberar' $ip $z ([IO.File]::ReadAllLines($BLQ, $utf8)) "$zona $com"
 }
@@ -224,9 +224,9 @@ function Invoke-Bloquear([string]$ip, [string]$com) {
     $com = Get-Limpo $com; if (-not $com) { $com = 'sem motivo' }
     if ($cfm.Count) { $c1 = $cfm[0]; if ($c1.Length -gt 60) { $c1 = $c1.Substring(0, 60) }; $com = Get-Limpo "$com (confirmado apesar de: $c1)" }
     $fim = ''   # validade: "[expira 03/12/2026 14:05 exp=<unix>]" no fim do comentario (igual ao Linux)
-    if ($seg -gt 0) { $ex = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + $seg; $fim = " [expira $([DateTimeOffset]::FromUnixTimeSeconds($ex).ToLocalTime().ToString('dd/MM/yyyy HH:mm')) exp=$ex]" }
+    if ($seg -gt 0) { $ex = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + $seg; $fim = " [expira $([DateTimeOffset]::FromUnixTimeSeconds($ex).ToOffset([TimeSpan]::FromHours(-3)).ToString('dd/MM/yyyy HH:mm', [Globalization.CultureInfo]::InvariantCulture)) exp=$ex]" }
     $b = Get-SemIp $BLQ $ip
-    $b += ('{0,-22} 1;   # {1} {2}: {3}{4}' -f $ip, (Get-Date -Format 'dd/MM/yyyy HH:mm'), $script:quem, $com, $fim)
+    $b += ('{0,-22} 1;   # {1} {2}: {3}{4}' -f $ip, (Get-HoraBr 'dd/MM/yyyy HH:mm'), $script:quem, $com, $fim)
     Invoke-Aplicar 'bloquear' $ip ([IO.File]::ReadAllLines($ZON, $utf8)) $b "$com$fim"
 }
 function Invoke-Desbloquear([string]$ip) {
@@ -238,7 +238,7 @@ function Invoke-Desbloquear([string]$ip) {
     if ($script:rc -ne 0) { return }
     if ($script:FalsoPositivo) {
         if (-not (Test-Path $IGN)) { [IO.File]::WriteAllText($IGN, "# IPs que o bloqueio automatico NUNCA pega (falsos positivos revertidos).`n# Tirar daqui: acesso-restrito.ps1 falso-positivo remover <IP>`n", $utf8) }
-        if (-not (Get-Ignorado $ip)) { [IO.File]::AppendAllText($IGN, ('{0,-22} # {1} {2}: {3}' -f $ip, (Get-Date -Format 'dd/MM/yyyy HH:mm'), $script:quem, (Get-Limpo "era: $era")) + "`n", $utf8) }
+        if (-not (Get-Ignorado $ip)) { [IO.File]::AppendAllText($IGN, ('{0,-22} # {1} {2}: {3}' -f $ip, (Get-HoraBr 'dd/MM/yyyy HH:mm'), $script:quem, (Get-Limpo "era: $era")) + "`n", $utf8) }
         Write-Host "OK: $ip marcado como falso positivo; o bloqueio automatico nao vai bloquea-lo de novo."
     }
 }
@@ -249,7 +249,7 @@ function Invoke-FalsoPositivo([string]$sub, [string]$ip) {
             $linhas = $(if (Test-Path $IGN) { @([IO.File]::ReadAllLines($IGN, $utf8)) } else { @() })
             if (-not @($linhas | Where-Object { $_ -match '^\s*(\S+)' -and $Matches[1] -ieq $ip })) { Write-Host "ERRO: $ip nao esta na lista de falsos positivos"; $script:rc = 1; return }
             [IO.File]::WriteAllText($IGN, ((Get-SemIp $IGN $ip) -join "`n") + "`n", $utf8)
-            Add-Content -Path $LOG -Encoding UTF8 -Value ("{0}`t{1}`tfalso-positivo-removido`t{2}`t" -f (Get-Date -Format 'dd/MM/yyyy HH:mm:ss'), $script:quem, $ip)
+            Add-Content -Path $LOG -Encoding UTF8 -Value ("{0}`t{1}`tfalso-positivo-removido`t{2}`t" -f (Get-HoraBr 'dd/MM/yyyy HH:mm:ss'), $script:quem, $ip)
             Write-Host "OK: $ip saiu da lista de falsos positivos (o bloqueio automatico volta a valer para ele)."
         }
         default {
@@ -301,7 +301,7 @@ function Show-BloqueiosLista([string]$cl) {
             $val = 'permanente'
             if ($motivo -match '\s*\[expira [^\]]* exp=(\d{1,12})\]$') {
                 $ex = [int64]$Matches[1]; $motivo = $motivo.Substring(0, $motivo.Length - $Matches[0].Length)
-                $val = $(if ($ex -le $agora) { 'vencido (sai em 1 min)' } else { 'ate ' + [DateTimeOffset]::FromUnixTimeSeconds($ex).ToLocalTime().ToString('dd/MM HH:mm') })
+                $val = $(if ($ex -le $agora) { 'vencido (sai em 1 min)' } else { 'ate ' + [DateTimeOffset]::FromUnixTimeSeconds($ex).ToOffset([TimeSpan]::FromHours(-3)).ToString('dd/MM HH:mm', [Globalization.CultureInfo]::InvariantCulture) })
             }
             if ($por -eq 'automatico') { $auto++ }
             Write-Host ('  {0,-22} {1,-17} {2,-12} {3,-22} {4}' -f $e.Rede, $quando, $por, $val, $motivo)
@@ -435,11 +435,11 @@ function Invoke-Agente([string]$sub, [string]$un) {
                     return @{ erro = "ERRO: a unidade $un ja tem token (revogue antes)" }
                 }
                 $b = New-Object byte[] 32; (New-Object Security.Cryptography.RNGCryptoServiceProvider).GetBytes($b); $tok = -join ($b | ForEach-Object { $_.ToString('x2') })
-                $novaLinha = '{0,-14} {1}   # criado em {2} por {3}' -f $un, $tok, (Get-Date -Format 'dd/MM/yyyy HH:mm'), $quem
+                $novaLinha = '{0,-14} {1}   # criado em {2} por {3}' -f $un, $tok, (Get-HoraBr 'dd/MM/yyyy HH:mm'), $quem
                 $novoTexto = ((@($linhas) + @($novaLinha)) -join "`n") + "`n"
                 Write-TextoAtomico $AGT $novoTexto
                 & icacls $AGT /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' | Out-Null   # token e segredo
-                Add-Content -Path $LOG -Encoding UTF8 -Value ("{0}`t{1}`tagente-novo`t{2}`t" -f (Get-Date -Format 'dd/MM/yyyy HH:mm:ss'), $quem, $un)
+                Add-Content -Path $LOG -Encoding UTF8 -Value ("{0}`t{1}`tagente-novo`t{2}`t" -f (Get-HoraBr 'dd/MM/yyyy HH:mm:ss'), $quem, $un)
                 return @{ tok = $tok }
             }
             if ($resNovo.erro) { Write-Host $resNovo.erro; $script:rc = 1; return }
@@ -487,7 +487,7 @@ function Invoke-Agente([string]$sub, [string]$un) {
                 if ($p -and $p[0] -gt $ultimo -and ($agora - $p[0]) -lt 3600) { $sit = 'Problema' }
                 $cont[$sit] = 1 + [int]$cont[$sit]
                 $ver = $(if ($d -and $d.versao) { $d.versao } elseif ($d) { '1.1.0 ou ant.' } else { '-' })
-                $sinal = $(if ($ultimo) { [DateTimeOffset]::FromUnixTimeSeconds($ultimo).ToLocalTime().ToString('dd/MM HH:mm') + ' ' + (Format-Ha ($agora - $ultimo)) } else { 'nunca' })
+                $sinal = $(if ($ultimo) { [DateTimeOffset]::FromUnixTimeSeconds($ultimo).ToOffset([TimeSpan]::FromHours(-3)).ToString('dd/MM HH:mm', [Globalization.CultureInfo]::InvariantCulture) + ' ' + (Format-Ha ($agora - $ultimo)) } else { 'nunca' })
                 Write-Host ('  {0,-16} {1,-15} {2,-24} {3,-22} {4,-12} {5}' -f $u, $sit, $sinal, $(if ($d) { $d.ip } else { '-' }), $ver, $maq)
                 if ($sit -eq 'Problema') { Write-Host ('  {0,-16} -> {1} {2}: {3}' -f '', $p[1], (Format-Ha ($agora - $p[0])), $p[2]) }
             }
@@ -506,7 +506,7 @@ function Invoke-Agente([string]$sub, [string]$un) {
                 }
                 if ($sub -eq 'desvincular') {
                     $v = Get-JsonHash $VINC; $v.Remove($un); Write-TextoAtomico $VINC (ConvertTo-Json $v -Compress -Depth 3)
-                    Add-Content -Path $LOGA -Encoding UTF8 -Value ("{0}`tDESVINCULADO`t{1}`tpor {2}" -f (Get-Date -Format 'dd/MM/yyyy HH:mm:ss'), $un, $quem)
+                    Add-Content -Path $LOGA -Encoding UTF8 -Value ("{0}`tDESVINCULADO`t{1}`tpor {2}" -f (Get-HoraBr 'dd/MM/yyyy HH:mm:ss'), $un, $quem)
                     return @{ msg = "OK: $un desvinculada; o proximo sinal valido vincula a maquina nova." }
                 }
                 $novasAgt = @($linhasAgt | Where-Object { $_ -notmatch "^\s*$un\s" })
@@ -522,7 +522,7 @@ function Invoke-Agente([string]$sub, [string]$un) {
                 }
                 Update-ArNginx $Pasta | Out-Null
                 $rc = Join-Path $Pasta 'redes-confiaveis.ps1'; if (Test-Path $rc) { & powershell -NoProfile -ExecutionPolicy Bypass -File $rc aplicar -Automatico | Out-Null }
-                Add-Content -Path $LOGA -Encoding UTF8 -Value ("{0}`tREVOGADO`t{1}`tpor {2}" -f (Get-Date -Format 'dd/MM/yyyy HH:mm:ss'), $un, $quem)
+                Add-Content -Path $LOGA -Encoding UTF8 -Value ("{0}`tREVOGADO`t{1}`tpor {2}" -f (Get-HoraBr 'dd/MM/yyyy HH:mm:ss'), $un, $quem)
                 return @{ msg = "OK: agente $un revogado; o IP dele saiu da lista e o nginx foi recarregado." }
             }
             if ($resRev.erro) { Write-Host $resRev.erro; $script:rc = 1; return }
@@ -553,7 +553,7 @@ function Invoke-ConfigInstalar {   # reaplica com o .env + painel.env atuais; 0 
     return $LASTEXITCODE
 }
 function Write-ConfigLog([string]$acao, [string]$id) {
-    Add-Content -Path $LOG -Encoding UTF8 -Value ("{0}`t{1}`t{2}`t{3}`t" -f (Get-Date -Format 'dd/MM/yyyy HH:mm:ss'), $quem, $acao, $id)
+    Add-Content -Path $LOG -Encoding UTF8 -Value ("{0}`t{1}`t{2}`t{3}`t" -f (Get-HoraBr 'dd/MM/yyyy HH:mm:ss'), $quem, $acao, $id)
 }
 function Invoke-Config([string]$sub, [string]$arg) {
     switch ($sub) {
@@ -574,7 +574,7 @@ function Invoke-Config([string]$sub, [string]$arg) {
             if (-not (Test-Path (Join-Path $PROXY 'gerar.ps1'))) { Write-Host "ERRO: o gerador nao esta em $PROXY"; $script:rc = 1; return }
             if (-not $arg -or -not (Test-Path $arg)) { Write-Host "ERRO: arquivo da configuracao nao encontrado: $arg"; $script:rc = 1; return }
             if (Test-Path $PPEND) { Write-Host 'ERRO: ha uma configuracao esperando confirmacao; confirme ou reverta antes'; $script:rc = 1; return }
-            $linhas = @("# Configuracao feita pelo painel administrativo (vale por cima do .env). Gerado: nao edite a mao.", "# $(Get-Date -Format 'dd/MM/yyyy HH:mm:ss') por $quem")
+            $linhas = @("# Configuracao feita pelo painel administrativo (vale por cima do .env). Gerado: nao edite a mao.", "# $(Get-HoraBr 'dd/MM/yyyy HH:mm:ss') por $quem")
             $vistos = @{}; $n = 0
             foreach ($l in [IO.File]::ReadAllLines($arg, $utf8)) {
                 $n++
@@ -604,7 +604,7 @@ function Invoke-Config([string]$sub, [string]$arg) {
                 Remove-Item $tst -Recurse -Force -ErrorAction SilentlyContinue; $script:rc = 1; return
             }
             # 2) guarda a anterior e reaplica pelo configurar-windows.ps1
-            $id = Get-Date -Format 'yyyyMMddHHmmss'
+            $id = Get-HoraBr 'yyyyMMddHHmmss'
             New-Item -ItemType Directory -Force $PHIST | Out-Null
             $hist = Join-Path $PHIST "painel-$id.env"
             if (Test-Path $PENV) { Copy-Item $PENV $hist -Force } else { [IO.File]::WriteAllText($hist, '', $utf8) }
@@ -665,7 +665,7 @@ function Show-Diagnostico([switch]$SemSair, [switch]$Rapido) {
     foreach ($ea in @((Join-Path $Pasta 'proxy\.env'), (Join-Path $Pasta 'proxy\painel.env'))) {
         if (Test-Path $ea) { foreach ($l in [IO.File]::ReadAllLines($ea, $utf8)) { if ($l -match '^\s*([A-Z_][A-Z0-9_]*)\s*=(.*)$') { $env_[$Matches[1]] = $Matches[2].Trim().Trim('"') } } }
     }
-    Write-Host "== Diagnostico da maquina principal ($(Get-Date -Format 'dd/MM/yyyy HH:mm:ss')) =="
+    Write-Host "== Diagnostico da maquina principal ($(Get-HoraBr 'dd/MM/yyyy HH:mm:ss')) =="
     $va = Join-Path $Pasta 'versao.env'
     if (Test-Path $va) {
         $vv = @{}; foreach ($l in [IO.File]::ReadAllLines($va, $utf8)) { if ($l -match '^([A-Z_]+)=(.*)$') { $vv[$Matches[1]] = $Matches[2] } }
@@ -727,17 +727,17 @@ function Show-Diagnostico([switch]$SemSair, [switch]$Rapido) {
     if ($env_['FIREWALL_RESTRITO'] -eq '1') {
         if (Get-NetFirewallRule -DisplayName 'nginx-acesso-restrito-ip: redes nao confiaveis*' -ErrorAction SilentlyContinue) { Add-Resultado 'OK' 'firewall restrito as redes confiaveis ativo' } else { Add-Resultado 'ERRO' 'firewall restrito NAO esta ativo (.\redes-confiaveis.ps1 aplicar)' }
     }
-    $w = (& w32tm /query /source 2>$null | Out-String).Trim(); $wOk = $LASTEXITCODE -eq 0
-    $st = Get-Service W32Time -ErrorAction SilentlyContinue
-    # Parado mas nao desativado: no Windows 10/11 fora de dominio o W32Time inicia sob demanda (gatilho) e
-    # para sozinho; vale a configuracao (Type/NtpServer no registro), nao o estado do servico.
-    if ($st -and $st.Status -ne 'Running' -and $st.StartType -ne 'Disabled') {
-        $pw = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\W32Time\Parameters' -ErrorAction SilentlyContinue
-        if ($pw -and $pw.Type -and $pw.Type -ne 'NoSync') { $wOk = $true; $w = "sob demanda, $($pw.Type) $(($pw.NtpServer -split ',')[0])".Trim() }
-        else { $wOk = $false; $w = 'W32Time configurado sem sincronizacao (NoSync)' }
+    # relogio x hora oficial (internet). Na saude do painel (a cada minuto) vale a ultima medicao por 6 h.
+    $hc = Join-Path $Pasta 'logs\hora-oficial.txt'; $hOf = $null
+    if ($Rapido -and (Test-Path $hc) -and ((Get-Date) - (Get-Item $hc).LastWriteTime).TotalHours -lt 6) {
+        $p_ = ([IO.File]::ReadAllText($hc, $utf8).Trim() -split ' ')
+        if ($p_.Count -eq 3) { $hOf = @{ desvio = $(if ($p_[0] -eq '-') { $null } else { [int]$p_[0] }); fontes = [int]$p_[1]; total = [int]$p_[2] } }
     }
-    elseif (-not $st -or $st.Status -ne 'Running') { $wOk = $false; $w = 'servico Horario do Windows (W32Time) desativado' }
-    if (-not $wOk -or $w -match 'Local CMOS Clock|Free-running|Rel.gio CMOS' -or -not $w) { Add-Resultado $(if ($env_['OUVINTE'] -eq '1') { 'ERRO' } else { 'AVISO' }) "relogio sem sincronizacao de rede ($w): os sinais dos agentes podem ser recusados (w32tm /resync)" } else { Add-Resultado 'OK' "relogio sincronizado (fonte: $w)" }
+    if (-not $hOf) {
+        $hOf = Get-HoraOficial $(if ($Rapido) { 3 } else { 4 })
+        try { [IO.File]::WriteAllText($hc, "$(if ($null -eq $hOf.desvio) { '-' } else { $hOf.desvio }) $($hOf.fontes) $($hOf.total)", $utf8) } catch { }
+    }
+    $sit = Get-HoraSituacao $hOf; Add-Resultado $sit[0] $sit[1]
     try { $det = @(Get-MpThreatDetection -ErrorAction Stop | Where-Object { ($_.Resources -join ' ') -match 'nginx-acesso-restrito' })
         if ($det) { Add-Resultado 'ERRO' "o antivirus (Defender) detectou/bloqueou arquivos da proxy ($($det.Count) ocorrencia(s))" } else { Add-Resultado 'OK' 'antivirus (Defender): nenhuma deteccao nos arquivos da proxy' } }
     catch { Add-Resultado 'AVISO' 'antivirus: nao foi possivel consultar o Defender (outro antivirus?): confira se ele nao bloqueia nginx.exe/PowerShell' }
@@ -756,13 +756,13 @@ function Show-Diagnostico([switch]$SemSair, [switch]$Rapido) {
     $pend = Join-Path $Pasta 'proxy\painel-pendente.env'
     if (Test-Path $pend) {
         $ate = 0; foreach ($l in [IO.File]::ReadAllLines($pend, $utf8)) { if ($l -match '^ATE=(\d+)') { $ate = [long]$Matches[1] } }
-        Add-Resultado 'AVISO' "alteracao da configuracao esperando confirmacao ate $([DateTimeOffset]::FromUnixTimeSeconds($ate).ToLocalTime().ToString('HH:mm')): sem confirmar, volta sozinha"
+        Add-Resultado 'AVISO' "alteracao da configuracao esperando confirmacao ate $([DateTimeOffset]::FromUnixTimeSeconds($ate).ToOffset([TimeSpan]::FromHours(-3)).ToString('HH:mm', [Globalization.CultureInfo]::InvariantCulture)): sem confirmar, volta sozinha"
     }
     $livre = [int]((Get-PSDrive ($Pasta.Substring(0, 1))).Free / 1MB)
     if ($livre -ge 500) { Add-Resultado 'OK' "espaco livre no disco: $livre MB" } else { Add-Resultado 'AVISO' "pouco espaco livre no disco: $livre MB" }
     $resumo = "Diagnostico: $($script:dErros) erro(s), $($script:dAvisos) aviso(s)."; Write-Host "== $resumo"
     if ($Rapido) { return }
-    try { [IO.File]::WriteAllText((Join-Path $Pasta 'logs\diagnostico.txt'), "== $(Get-Date -Format 'dd/MM/yyyy HH:mm:ss')`r`n" + ($res -join "`r`n") + "`r`n== $resumo`r`n", $utf8) } catch { }
+    try { [IO.File]::WriteAllText((Join-Path $Pasta 'logs\diagnostico.txt'), "== $(Get-HoraBr 'dd/MM/yyyy HH:mm:ss')`r`n" + ($res -join "`r`n") + "`r`n== $resumo`r`n", $utf8) } catch { }
     try { if (-not [Diagnostics.EventLog]::SourceExists('nginx-acesso-restrito')) { New-EventLog -LogName Application -Source 'nginx-acesso-restrito' }
           Write-EventLog -LogName Application -Source 'nginx-acesso-restrito' -EventId 1010 -EntryType $(if ($script:dErros) { 'Error' } elseif ($script:dAvisos) { 'Warning' } else { 'Information' }) -Message ($resumo + "`n" + ($res -join "`n")) } catch { }
     if ($script:dErros -and -not $SemSair) { exit 1 }

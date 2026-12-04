@@ -7,6 +7,47 @@
 
 $ArItens = @('conf\nginx.conf', 'conf\acesso-restrito', 'html\acme', 'html\__erro', 'ssl', 'recarregar-nginx.bat')
 $ArManter = 15
+# --- hora oficial (igual em acesso-restrito-backup.ps1, verificar-requisitos.ps1 e agente-ubs.ps1) ---
+# O relogio da maquina pode estar errado; o Sentinela usa a hora oficial da internet (Google,
+# Microsoft, Cloudflare e NTP.br, a hora legal do Brasil): mediana das fontes que concordam
+# (ate 10 s entre si; precisa de 2). Nao altera o relogio do Windows. Exibicao: Brasilia (UTC-3).
+function Get-HoraOficial {   # @{ desvio = segundos (oficial - este relogio) ou $null; fontes = concordam; total }
+    param([int]$Limite = 4)
+    try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
+    $fontes = @('https://www.google.com', 'https://www.microsoft.com', 'https://www.cloudflare.com', 'https://ntp.br')
+    $v = @()
+    foreach ($u in $fontes) {
+        try {
+            $q = [Net.HttpWebRequest]::Create($u); $q.Method = 'HEAD'; $q.Timeout = $Limite * 1000; $q.ReadWriteTimeout = $Limite * 1000
+            $q.AllowAutoRedirect = $false; $q.UserAgent = 'Sentinela-Lite'
+            $t0 = [DateTime]::UtcNow
+            try { $r = $q.GetResponse() } catch [Net.WebException] { $r = $_.Exception.Response }
+            $t1 = [DateTime]::UtcNow
+            if (-not $r) { continue }
+            $d = $r.Headers['Date']; $r.Close()
+            $f = [DateTime]::ParseExact($d, 'r', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]'AssumeUniversal, AdjustToUniversal')
+            $v += ($f.AddMilliseconds(500) - $t0.AddTicks([long](($t1 - $t0).Ticks / 2))).TotalSeconds
+        } catch { }
+    }
+    $v = @($v | Sort-Object)
+    if ($v.Count -eq 0) { return @{ desvio = $null; fontes = 0; total = $fontes.Count } }
+    $med = $v[[int][Math]::Floor(($v.Count - 1) / 2)]
+    $bons = @($v | Where-Object { [Math]::Abs($_ - $med) -le 10 })
+    if ($bons.Count -lt 2) { return @{ desvio = $null; fontes = $bons.Count; total = $fontes.Count } }
+    return @{ desvio = [int][Math]::Round(($bons | Measure-Object -Average).Average); fontes = $bons.Count; total = $fontes.Count }
+}
+function Get-HoraSituacao($h) {   # @(nivel, texto) para diagnosticos
+    if ($null -eq $h.desvio) { return @('AVISO', "nao foi possivel confirmar a hora oficial pela internet (Google, Microsoft, Cloudflare, NTP.br): sem internet? Enquanto isso vale o relogio desta maquina") }
+    $a = [Math]::Abs([int]$h.desvio); $lado = $(if ($h.desvio -gt 0) { 'atrasado' } else { 'adiantado' })
+    $qto = $(if ($a -ge 3600) { "$([int][Math]::Floor($a / 3600)) h $([int][Math]::Floor(($a % 3600) / 60)) min" } elseif ($a -ge 120) { "$([int][Math]::Floor($a / 60)) min" } else { "$a s" })
+    if ($a -le 120) { return @('OK', "relogio certo: hora oficial de Brasilia confirmada por $($h.fontes) de $($h.total) fontes (diferenca de $qto)") }
+    return @('AVISO', "relogio desta maquina $qto $lado em relacao a hora oficial de Brasilia ($($h.fontes) de $($h.total) fontes): o Sentinela compensa sozinho, mas acerte a hora do Windows (Configuracoes > Hora e idioma > Sincronizar agora)")
+}
+function Get-HoraBr([string]$Formato = 'dd/MM/yyyy HH:mm:ss') {   # agora, no horario de Brasilia
+    $d = 0; if ($script:HoraDesvio) { $d = [int]$script:HoraDesvio }
+    return [DateTime]::UtcNow.AddSeconds($d).AddHours(-3).ToString($Formato, [Globalization.CultureInfo]::InvariantCulture)
+}
+# --- fim da hora oficial ---
 
 function Get-ArPastaBackups([string]$Pasta) { Join-Path $Pasta 'backup-acesso-restrito' }
 
@@ -57,7 +98,7 @@ function New-ArBackup([string]$Pasta, [string]$Motivo) {
     if ((Test-Path $conf) -and -not (Test-Path $orig) -and -not (Select-String -Path $conf -Pattern 'GERADO por gerar' -Quiet)) {
         Copy-Item $conf $orig
     }
-    $base = Join-Path $raiz ((Get-Date -Format 'yyyyMMdd-HHmmss') + "-$Motivo"); $d = $base; $n = 0
+    $base = Join-Path $raiz ((Get-HoraBr 'yyyyMMdd-HHmmss') + "-$Motivo"); $d = $base; $n = 0
     while (Test-Path $d) { $n++; $d = "$base-$n" }
     New-Item -ItemType Directory $d | Out-Null
     $existiam = @()
@@ -73,7 +114,7 @@ function New-ArBackup([string]$Pasta, [string]$Motivo) {
     [IO.File]::WriteAllText((Join-Path $d 'existiam.txt'), ($existiam -join "`n"))
     $dom = @(Get-ChildItem (Join-Path $Pasta 'conf\acesso-restrito\sistemas\*.conf') -ErrorAction SilentlyContinue |
              Select-String -Pattern 'server_name ([^_;][^;]*);' | ForEach-Object { $_.Matches[0].Groups[1].Value } | Sort-Object -Unique)
-    [IO.File]::WriteAllText((Join-Path $d 'info.txt'), "data=$(Get-Date -Format 'dd/MM/yyyy HH:mm:ss')`nmotivo=$Motivo`ndominios=$($dom -join ' ')")
+    [IO.File]::WriteAllText((Join-Path $d 'info.txt'), "data=$(Get-HoraBr 'dd/MM/yyyy HH:mm:ss')`nmotivo=$Motivo`ndominios=$($dom -join ' ')")
     # mantem so os $ArManter mais recentes
     @(Get-ChildItem $raiz -Directory | Where-Object { $_.Name -match '^\d{8}-' } | Sort-Object Name -Descending) |
         Select-Object -Skip $ArManter | Remove-Item -Recurse -Force

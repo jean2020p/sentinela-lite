@@ -27,6 +27,27 @@ $VIN = Join-Path $L 'agentes-maquinas.json'   # unidade -> maquina vinculada
 $EVT = Join-Path $L 'agentes-eventos.jsonl'; $EVT_MAX = 20MB; $agreg = @{}
 $utf8 = New-Object Text.UTF8Encoding($false)
 $JANELA = 300; $nonces = @{}; $falhas = @{}
+# Hora oficial (internet; Get-HoraOficial em acesso-restrito-backup.ps1): o relogio deste Windows
+# pode estar errado e a janela das assinaturas usa a hora oficial. Medida em segundo plano (nao
+# trava os sinais) no inicio e a cada 6 h; sem consenso, tenta de novo em 5 min.
+$script:HoraDesvio = 0; $script:horaProx = Get-Date; $script:horaTarefa = $null
+function Update-HoraOficial {
+    if ($script:horaTarefa) {
+        if (-not $script:horaTarefa[1].IsCompleted) { return }
+        $h = $null; try { $h = @($script:horaTarefa[0].EndInvoke($script:horaTarefa[1]))[0] } catch { }
+        $script:horaTarefa[0].Dispose(); $script:horaTarefa = $null
+        if ($h -and $null -ne $h.desvio) {
+            if ([Math]::Abs($h.desvio) -gt 60 -and [Math]::Abs($h.desvio - $script:HoraDesvio) -gt 5) {
+                Write-Log ("RELOGIO`to relogio deste servidor esta {0} s {1} em relacao a hora oficial ({2} de {3} fontes); compensado nas assinaturas" -f [Math]::Abs($h.desvio), $(if ($h.desvio -gt 0) { 'atrasado' } else { 'adiantado' }), $h.fontes, $h.total)
+            }
+            $script:HoraDesvio = [int]$h.desvio; $script:horaProx = (Get-Date).AddHours(6)
+        } else { $script:horaProx = (Get-Date).AddMinutes(5) }
+        return
+    }
+    if ((Get-Date) -lt $script:horaProx) { return }
+    $p = [PowerShell]::Create(); [void]$p.AddScript("function Get-HoraOficial { ${function:Get-HoraOficial} }`nGet-HoraOficial 4")
+    $script:horaTarefa = @($p, $p.BeginInvoke())
+}
 $AutoLimite = [Math]::Min([Math]::Max($AutoLimite, 5), 1000); $AutoHoras = [Math]::Min([Math]::Max($AutoHoras, 0), 8760)
 $AUTO_JANELA = 600; $AUTO_MAX_HORA = 30; $SUSPEITAS = @('DESCONHECIDO', 'FALHA', 'REPETIDO')
 $suspeitos = @{}; $tentados = @{}; $bloqHora = New-Object System.Collections.Generic.List[int64]; $autoProcs = New-Object System.Collections.ArrayList
@@ -35,7 +56,7 @@ $PS = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 
 function Write-Log([string]$m) {   # nada de quebra de linha forjada no log
     $m = $m -replace '[\x00-\x08\x0a-\x1f\x7f]', '?'
-    [IO.File]::AppendAllText($LOG, (Get-Date -Format 'dd/MM/yyyy HH:mm:ss') + "`t$m`n", $utf8)
+    [IO.File]::AppendAllText($LOG, (Get-HoraBr 'dd/MM/yyyy HH:mm:ss') + "`t$m`n", $utf8)
 }
 function Write-LogFalha([string]$chave, [string]$m) {   # no maximo 1 registro por minuto por unidade/origem
     $agora = Get-Unix
@@ -131,7 +152,7 @@ function Write-EventosPendentes {
     foreach ($k in @($agreg.Keys)) {
         $a = $agreg[$k]
         if ($agora - $a.t -ge $a.j) {
-            if ($a.n) { Write-EventoLinha ([ordered]@{ quando = $agora; cat = $a.cat; ip = $a.ip; unidade = $a.un; det = "repetido $($a.n) vez(es) desde $([DateTimeOffset]::FromUnixTimeSeconds($a.t).ToLocalTime().ToString('HH:mm:ss'))"; repeticoes = $a.n }) }
+            if ($a.n) { Write-EventoLinha ([ordered]@{ quando = $agora; cat = $a.cat; ip = $a.ip; unidade = $a.un; det = "repetido $($a.n) vez(es) desde $([DateTimeOffset]::FromUnixTimeSeconds($a.t).ToOffset([TimeSpan]::FromHours(-3)).ToString('HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture))"; repeticoes = $a.n }) }
             $agreg.Remove($k)
         }
     }
@@ -143,7 +164,7 @@ function Get-IpNormal([string]$t) {   # IP canonico ou '' (recusa scope-id "%x",
     if ($s -match '%' -or $s -in '127.0.0.1', '::1', '0.0.0.0', '::') { return '' }
     return $s
 }
-function Get-Unix { [int64]([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) }
+function Get-Unix { [int64]([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) + $script:HoraDesvio }   # hora oficial
 function Get-Tokens {
     $t = @{}
     if (Test-Path $AGT) { foreach ($l in [IO.File]::ReadAllLines($AGT, $utf8)) { if ($l -match '^\s*([A-Z][A-Z0-9_]{1,30})\s+([0-9a-f]{64})\b') { $t[$Matches[1]] = $Matches[2] } } }
@@ -207,7 +228,7 @@ function Test-Igual([string]$a, [string]$b) {   # comparacao em tempo constante
 function Set-Dinamicas($e) {
     $cab = @(); if (Test-Path $DIN) { $cab = @([IO.File]::ReadAllLines($DIN, $utf8) | Where-Object { $_.StartsWith('#') }) }
     $linhas = foreach ($un in ($e.Keys | Sort-Object)) {
-        $desde = [DateTimeOffset]::FromUnixTimeSeconds($e[$un].desde).ToLocalTime().ToString('dd/MM/yyyy HH:mm')
+        $desde = [DateTimeOffset]::FromUnixTimeSeconds($e[$un].desde).ToOffset([TimeSpan]::FromHours(-3)).ToString('dd/MM/yyyy HH:mm', [Globalization.CultureInfo]::InvariantCulture)
         '{0,-40} {1};   # agente: desde {2}' -f $e[$un].ip, $un, $desde
     }
     $novo = -not (Test-Path $DIN)
@@ -329,6 +350,7 @@ while ($ouv.IsListening) {
         try { Invoke-Sinal $ctx } catch { Write-Log "ERRO`t$($_.Exception.Message)"; try { Send-Resposta $ctx 404 "nao encontrado`n" } catch { } }
     }
     if ($autoProcs.Count) { try { Update-Ferramenta } catch { Write-Log "ERRO`tbloqueio automatico: $($_.Exception.Message)" } }
+    try { Update-HoraOficial } catch { $script:horaTarefa = $null; $script:horaProx = (Get-Date).AddMinutes(5) }
     if ((Get-Date) -ge $proxima) {
         $proxima = (Get-Date).AddSeconds(60); try { Write-EventosPendentes } catch { }
         try { Invoke-Varredura } catch { Write-Log "ERRO`tvarredura: $($_.Exception.Message)" }

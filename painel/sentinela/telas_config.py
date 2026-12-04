@@ -6,13 +6,13 @@ com o gerador, reinstala com reversão automática e, se a mudança puder cortar
 espera a confirmação ("Manter") por 2 minutos antes de voltar sozinha."""
 import re
 import threading
-import time
 import urllib.parse
 
 from . import configuracao as C
 from . import executor
 from .paginas import campo as _campo
 from .paginas import cartao, e, escolha, form, icone, layout, oculto, selo, tabela, url
+from . import hora
 
 GRUPO = "/config"
 
@@ -499,7 +499,7 @@ def aplicar_get(h):
         else:
             rq.descartar_pendente()
     if pend:
-        resta = max(0, pend[1] - int(time.time()))
+        resta = max(0, pend[1] - int(hora.agora()))
         corpo = cartao("Confirme a configuração nova",
                        f'<div class="msg msg-aviso">{icone("relogio")}<p>A configuração nova <strong>já está valendo</strong>. '
                        f'Como ela pode cortar o seu acesso, ela volta sozinha à anterior em '

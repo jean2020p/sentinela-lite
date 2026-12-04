@@ -7,6 +7,38 @@
 # O sinal é assinado (HMAC-SHA256) com o token da unidade. Requer: bash, curl, openssl.
 # Configuração: /etc/nginx-acesso-restrito-agente/agente.conf (SERVIDOR, UNIDADE, TOKEN).
 set -uo pipefail
+# --- hora oficial (igual em verificar-requisitos.sh, acesso-restrito-ferramenta.sh e agente-ubs.sh) ---
+# O relógio da máquina pode estar errado; o Sentinela usa a hora oficial da internet (Google,
+# Microsoft, Cloudflare e NTP.br, a hora legal do Brasil): mediana das fontes que concordam
+# (até 10 s entre si; precisa de 2). Não altera o relógio do sistema. Exibição: Brasília (UTC-3).
+hora_oficial() { # [limite] -> "DESVIO FONTES TOTAL" (DESVIO = oficial - este relógio, em s; "-" sem consenso)
+  local lim="${1:-4}" u t0 t1 d e v="" med bons=0 soma=0 x n=0
+  for u in https://www.google.com https://www.microsoft.com https://www.cloudflare.com https://ntp.br; do
+    n=$((n + 1)); t0=$(date +%s)
+    d="$(curl -sI -m "$lim" -A Sentinela-Lite "$u" 2>/dev/null | sed -n 's/^[Dd][Aa][Tt][Ee]: *//p' | tr -d '\r' | head -1)"
+    t1=$(date +%s)
+    [ -n "$d" ] && e=$(date -d "$d" +%s 2>/dev/null) && v="$v $(( e - (t0 + t1) / 2 ))"
+  done
+  [ -n "$v" ] || { echo "- 0 $n"; return 0; }
+  # shellcheck disable=SC2086  # $v: números separados por espaço (um por linha a seguir)
+  v="$(printf '%s\n' $v | sort -n)"
+  med="$(printf '%s\n' "$v" | sed -n "$(( ( $(printf '%s\n' "$v" | wc -l) + 1 ) / 2 ))p")"
+  for x in $v; do
+    if [ $(( x - med )) -le 10 ] && [ $(( med - x )) -le 10 ]; then bons=$((bons + 1)); soma=$((soma + x)); fi
+  done
+  [ "$bons" -ge 2 ] || { echo "- $bons $n"; return 0; }
+  echo "$(( soma / bons )) $bons $n"
+}
+hora_situacao() { # "DESVIO FONTES TOTAL" -> "NIVEL texto" (OK | AVISO)
+  local d f t a lado qto; read -r d f t <<<"$1"
+  if [ "$d" = - ]; then echo "AVISO não foi possível confirmar a hora oficial pela internet (Google, Microsoft, Cloudflare, NTP.br): sem internet? Enquanto isso vale o relógio desta máquina"; return 0; fi
+  a=${d#-}; lado=$([ "$d" -gt 0 ] && echo atrasado || echo adiantado)
+  if [ "$a" -ge 3600 ]; then qto="$((a / 3600)) h $(((a % 3600) / 60)) min"; elif [ "$a" -ge 120 ]; then qto="$((a / 60)) min"; else qto="$a s"; fi
+  if [ "$a" -le 120 ]; then echo "OK relógio certo: hora oficial de Brasília confirmada por $f de $t fontes (diferença de $qto)"
+  else echo "AVISO relógio desta máquina $qto $lado em relação à hora oficial de Brasília ($f de $t fontes): o Sentinela compensa sozinho, mas acerte a hora do sistema (sudo timedatectl set-ntp true)"; fi
+}
+export TZ='<-03>3'   # datas exibidas no horário de Brasília, qualquer que seja o fuso da máquina
+# --- fim da hora oficial ---
 # --agora: verificação de EMERGÊNCIA (depois de queda de energia/reinício): confere a
 # comunicação, vê se o IP mudou e envia na hora, mostrando o resultado.
 AGORA=0; [ "${1:-}" = --agora ] && AGORA=1
@@ -49,10 +81,28 @@ identidade() {
     printf 'MAQ_ID=%q\nMAQ_GUID=%q\nMAQ_PLACA=%q\n' "$MAQ_ID" "$MAQ_GUID" "$MAQ_PLACA" > "$DADOS/maquina"; chmod 600 "$DADOS/maquina"
   fi
 }
+# Hora do agente: a oficial (internet), guardada por 6 h em $DADOS/hora; se as fontes estiverem
+# bloqueadas na rede da UBS, a do servidor Sentinela (cabeçalho Date). O relógio do sistema não muda.
+HORA_DESVIO=0; HORA_ORIGEM=relogio
+hora_agente() { # [1 = renovar: guardada vale só 10 min]
+  local lim=21600 g="" d=0 f t m agora h ds e
+  agora=$(date +%s); [ "${1:-0}" = 1 ] && lim=600
+  [ -s "$DADOS/hora" ] && g="$(cat "$DADOS/hora")"
+  if [ -n "$g" ]; then
+    read -r d f t m <<<"$g"
+    if [[ "$d$m" =~ ^-?[0-9]+[0-9]+$ ]] && [ $(( agora - m )) -lt "$lim" ] && [ $(( m - agora )) -lt "$lim" ]; then HORA_DESVIO=$d; HORA_ORIGEM=oficial; return 0; fi
+  fi
+  h="$(hora_oficial 4)"
+  if [ "${h%% *}" != - ]; then HORA_DESVIO="${h%% *}"; HORA_ORIGEM=oficial; printf '%s %s\n' "$h" "$agora" > "$DADOS/hora"; return 0; fi
+  ds="$(curl "${k[@]}" -sI -m 10 "$SERVIDOR/__ar/ip" 2>/dev/null | sed -n 's/^[Dd][Aa][Tt][Ee]: *//p' | tr -d '\r' | head -1)"
+  if [ -n "$ds" ] && e=$(date -d "$ds" +%s 2>/dev/null); then HORA_DESVIO=$(( e - $(date +%s) )); HORA_ORIGEM=servidor; return 0; fi
+  if [ -n "$g" ] && [[ "$d" =~ ^-?[0-9]+$ ]]; then HORA_DESVIO=$d; HORA_ORIGEM=oficial; return 0; fi
+  HORA_DESVIO=0; HORA_ORIGEM=relogio
+}
 # Monta o corpo assinado e envia para a rota ($1: /__ar/sinal ou /__ar/teste). Saída: a resposta.
 assinado() {
   local rota="$1" nome placa nonce corpo hash msg ipad opad sig agora
-  agora="$(date +%s)"
+  agora="$(( $(date +%s) + HORA_DESVIO ))"   # hora oficial
   nome="$(hostname | tr -cd 'A-Za-z0-9_.-' | cut -c1-40)"; placa="$(printf '%s' "$MAQ_PLACA" | tr -cd 'A-Za-z0-9 *')"
   nonce="$(openssl rand -hex 16)"
   corpo="$(printf '{"unidade":"%s","ip":"%s","nonce":"%s","maquina":"%s","nome":"%s","placa":"%s"%s}' "$UNIDADE" "$ip" "$nonce" "$MAQ_ID" "$nome" "$placa" "${VERSAO_AG:+,\"versao\":\"$VERSAO_AG\"}")"
@@ -71,7 +121,7 @@ assinado() {
 pad() { local i b s=""; for ((i = 0; i < 64; i++)); do b=0; [ $i -lt 32 ] && b=$((16#${TOKEN:i*2:2})); s+="$(printf '\\x%02x' $((b ^ $1)))"; done; printf '%s' "$s"; }
 
 testar() {
-  local h hp d ips cod rc hdr corpo dsrv dif falhou=0 resp vinc
+  local h hp d ips cod rc hdr corpo dsrv hof sit falhou=0 resp vinc
   hp="${SERVIDOR#https://}"; h="${hp%%:*}"; [[ "$h" == \[* ]] && h="${hp%%]*}" && h="${h#[}"
   echo "Testando a conexão com $SERVIDOR (unidade $UNIDADE)"
   ips="$(getent ahosts "$h" 2>/dev/null | awk '{print $1}' | sort -u | head -3 | paste -sd, -)"
@@ -96,13 +146,15 @@ testar() {
     rm -f "$hdr" "$corpo"; echo "Resultado: FALHOU"; return 1
   fi
   echo "[OK]     servidor Sentinela respondeu; IP desta rede visto pelo servidor: $ip"
-  d="$(sed -n 's/^[Dd]ate: *//p' "$hdr" | tr -d '\r' | head -1)"; dsrv="$(date -d "$d" +%s 2>/dev/null)"
-  if [ -n "$dsrv" ]; then
-    dif=$(( $(date +%s) - dsrv ))
-    if [ "${dif#-}" -gt 300 ]; then
-      echo "[FALHA]  o relógio deste computador está $(( ${dif#-} / 60 )) min $([ "$dif" -gt 0 ] && echo adiantado || echo atrasado): o servidor recusa sinais com mais de 5 min de diferença (acerte a hora/NTP)"; falhou=1
-    elif [ "${dif#-}" -gt 60 ]; then echo "[AVISO]  relógio com ${dif#-} s de diferença do servidor (o limite é 5 min; confira o NTP)"
-    else echo "[OK]     relógio certo (diferença de ${dif#-} s)"; fi
+  hof="$(hora_oficial 4)"
+  if [ "${hof%% *}" != - ]; then
+    HORA_DESVIO="${hof%% *}"; sit="$(hora_situacao "$hof")"; printf '%-9s%s\n' "[${sit%% *}]" "${sit#* }"
+  else
+    d="$(sed -n 's/^[Dd]ate: *//p' "$hdr" | tr -d '\r' | head -1)"; dsrv="$(date -d "$d" +%s 2>/dev/null)"
+    if [ -n "$dsrv" ]; then
+      HORA_DESVIO=$(( dsrv - $(date +%s) ))
+      echo "[AVISO]  hora oficial indisponível nesta rede (Google, Microsoft, Cloudflare e NTP.br bloqueados?): o agente usa a hora do servidor Sentinela (diferença de ${HORA_DESVIO#-} s)"
+    else echo "[AVISO]  não foi possível confirmar a hora (nem oficial, nem do servidor): vale o relógio deste computador"; fi
   fi
   if [ "$falhou" = 0 ]; then
     if grep -qi '^x-ar-recursos:.*teste' "$hdr"; then
@@ -139,8 +191,12 @@ agora="$(date +%s)"
 if [ "$ip" = "$ULTIMO_IP" ] && [ $((agora - ULTIMO_ENVIO)) -lt "$INTERVALO" ] && [ "$AGORA" = 0 ]; then exit 0; fi   # nada a fazer
 
 identidade || exit 1
+hora_agente "$AGORA"
+if [ "$AGORA" = 1 ]; then case "$HORA_ORIGEM" in
+  oficial) echo "Hora: oficial de Brasília (internet)";; servidor) echo "Hora: a do servidor Sentinela (hora oficial bloqueada nesta rede)";;
+  *) echo "Hora: a deste computador (hora oficial indisponível)";; esac; fi
 resp="$(assinado /__ar/sinal)"
-if ! [[ "$resp" =~ \"ok\":[[:space:]]*true ]]; then log "sinal NÃO aceito pelo servidor (token revogado/errado, outra máquina vinculada ou relógio fora de hora?)"; [ "$AGORA" = 1 ] && echo "FALHA: o servidor recusou o sinal (token, máquina vinculada ou relógio)"; exit 1; fi
+if ! [[ "$resp" =~ \"ok\":[[:space:]]*true ]]; then rm -f "$DADOS/hora"; log "sinal NÃO aceito pelo servidor (token revogado/errado, outra máquina vinculada ou relógio fora de hora?)"; [ "$AGORA" = 1 ] && echo "FALHA: o servidor recusou o sinal (token, máquina vinculada ou relógio)"; exit 1; fi
 [ "$AGORA" = 1 ] && echo "Servidor ATUALIZADO e confirmou: esta unidade está liberada."
 [ "$ip" != "$ULTIMO_IP" ] && log "IP público ${ULTIMO_IP:+mudou de $ULTIMO_IP para }$ip: servidor atualizado"
 printf 'ULTIMO_IP=%q\nULTIMO_ENVIO=%q\n' "$ip" "$agora" > "$DADOS/estado"

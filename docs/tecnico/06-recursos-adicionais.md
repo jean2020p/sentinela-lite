@@ -146,6 +146,19 @@ sudo ./instalar-agente.sh https://esus.seumunicipio.uf.gov.br UBS_CENTRO <token>
 
 Com a [proxy fechada no firewall](#4-proxy-fechada-no-firewall-o-sistema-só-existe-para-as-redes-confiáveis-e-as-ubs-com-agente) ligada, o servidor leva a porta dos agentes: `https://esus.seumunicipio.uf.gov.br:8443`.
 
+### Hora oficial de Brasília (não depende do relógio da máquina)
+
+O sinal do agente vale por 5 minutos. Por isso a proxy e os agentes **não confiam no relógio da máquina**: eles consultam a hora na internet em 4 fontes, **Google, Microsoft, Cloudflare e NTP.br** (a hora legal do Brasil, do Observatório Nacional), e usam a mediana das que concordam entre si (pelo menos 2, até 10 s de diferença).
+
+| Onde | Quando consulta | Sem as fontes |
+|---|---|---|
+| Proxy (ouvinte dos agentes e painel) | ao iniciar e a cada 6 h, em segundo plano | usa o relógio da máquina |
+| Agente da UBS | a cada 6 h, e de novo se o servidor recusar um sinal | usa a hora do servidor Sentinela; sem ela, o relógio da máquina |
+
+- **O relógio do sistema não é alterado.** A diferença é compensada só dentro do Sentinela. Com o relógio adiantado ou atrasado, os sinais continuam valendo.
+- **Datas sempre no horário de Brasília (UTC-3)**, qualquer que seja o fuso configurado na máquina. Isso vale para o painel, os logs dos agentes e as listas.
+- O instalador e o diagnóstico conferem o relógio pela hora oficial, e não pelo serviço de horário do Windows: o W32Time pode estar parado com a hora certa. Diferença de até 2 min é **OK**. Acima disso, aparece um **AVISO** para acertar a hora da máquina, porque outros programas dependem dela.
+
 ### Portas que precisam estar liberadas para o agente funcionar
 
 O agente só **faz** conexões (HTTPS, TCP), nunca recebe. Na UBS não é preciso abrir porta de entrada; no servidor, a porta do sinal precisa chegar da internet.

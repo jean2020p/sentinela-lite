@@ -13,8 +13,49 @@ function Ok([string]$m) { $script:linhas += "[OK]      $m" }
 function Aviso([string]$m) { $script:linhas += "[AVISO]   $m"; $script:aviso++ }
 function Falta([string]$m) { $script:linhas += "[FALTA]   $m"; $script:falta++ }
 function Test-Comando([string]$c) { return [bool](Get-Command $c -ErrorAction SilentlyContinue) }
+# --- hora oficial (igual em acesso-restrito-backup.ps1, verificar-requisitos.ps1 e agente-ubs.ps1) ---
+# O relogio da maquina pode estar errado; o Sentinela usa a hora oficial da internet (Google,
+# Microsoft, Cloudflare e NTP.br, a hora legal do Brasil): mediana das fontes que concordam
+# (ate 10 s entre si; precisa de 2). Nao altera o relogio do Windows. Exibicao: Brasilia (UTC-3).
+function Get-HoraOficial {   # @{ desvio = segundos (oficial - este relogio) ou $null; fontes = concordam; total }
+    param([int]$Limite = 4)
+    try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
+    $fontes = @('https://www.google.com', 'https://www.microsoft.com', 'https://www.cloudflare.com', 'https://ntp.br')
+    $v = @()
+    foreach ($u in $fontes) {
+        try {
+            $q = [Net.HttpWebRequest]::Create($u); $q.Method = 'HEAD'; $q.Timeout = $Limite * 1000; $q.ReadWriteTimeout = $Limite * 1000
+            $q.AllowAutoRedirect = $false; $q.UserAgent = 'Sentinela-Lite'
+            $t0 = [DateTime]::UtcNow
+            try { $r = $q.GetResponse() } catch [Net.WebException] { $r = $_.Exception.Response }
+            $t1 = [DateTime]::UtcNow
+            if (-not $r) { continue }
+            $d = $r.Headers['Date']; $r.Close()
+            $f = [DateTime]::ParseExact($d, 'r', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]'AssumeUniversal, AdjustToUniversal')
+            $v += ($f.AddMilliseconds(500) - $t0.AddTicks([long](($t1 - $t0).Ticks / 2))).TotalSeconds
+        } catch { }
+    }
+    $v = @($v | Sort-Object)
+    if ($v.Count -eq 0) { return @{ desvio = $null; fontes = 0; total = $fontes.Count } }
+    $med = $v[[int][Math]::Floor(($v.Count - 1) / 2)]
+    $bons = @($v | Where-Object { [Math]::Abs($_ - $med) -le 10 })
+    if ($bons.Count -lt 2) { return @{ desvio = $null; fontes = $bons.Count; total = $fontes.Count } }
+    return @{ desvio = [int][Math]::Round(($bons | Measure-Object -Average).Average); fontes = $bons.Count; total = $fontes.Count }
+}
+function Get-HoraSituacao($h) {   # @(nivel, texto) para diagnosticos
+    if ($null -eq $h.desvio) { return @('AVISO', "nao foi possivel confirmar a hora oficial pela internet (Google, Microsoft, Cloudflare, NTP.br): sem internet? Enquanto isso vale o relogio desta maquina") }
+    $a = [Math]::Abs([int]$h.desvio); $lado = $(if ($h.desvio -gt 0) { 'atrasado' } else { 'adiantado' })
+    $qto = $(if ($a -ge 3600) { "$([int][Math]::Floor($a / 3600)) h $([int][Math]::Floor(($a % 3600) / 60)) min" } elseif ($a -ge 120) { "$([int][Math]::Floor($a / 60)) min" } else { "$a s" })
+    if ($a -le 120) { return @('OK', "relogio certo: hora oficial de Brasilia confirmada por $($h.fontes) de $($h.total) fontes (diferenca de $qto)") }
+    return @('AVISO', "relogio desta maquina $qto $lado em relacao a hora oficial de Brasilia ($($h.fontes) de $($h.total) fontes): o Sentinela compensa sozinho, mas acerte a hora do Windows (Configuracoes > Hora e idioma > Sincronizar agora)")
+}
+function Get-HoraBr([string]$Formato = 'dd/MM/yyyy HH:mm:ss') {   # agora, no horario de Brasilia
+    $d = 0; if ($script:HoraDesvio) { $d = [int]$script:HoraDesvio }
+    return [DateTime]::UtcNow.AddSeconds($d).AddHours(-3).ToString($Formato, [Globalization.CultureInfo]::InvariantCulture)
+}
+# --- fim da hora oficial ---
 $quem = $(if ($Agente) { 'agente da UBS' } else { 'proxy' })
-$script:linhas += "== Sentinela Lite ($quem): verificacao previa ($(Get-Date -Format 'dd/MM/yyyy HH:mm:ss'))"
+$script:linhas += "== Sentinela Lite ($quem): verificacao previa ($(Get-HoraBr) horario de Brasilia)"
 
 # ---- quem executa ---------------------------------------------------------------------
 $adm = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -60,13 +101,6 @@ if (-not $Agente) {
     if ($s -and $s.StartMode -ne 'Disabled') { Ok 'servico do Firewall do Windows disponivel' }
     else { Falta 'servico do Firewall do Windows (MpsSvc) desativado: a protecao das portas internas depende dele' }
 }
-$s = Get-Svc 'W32Time'
-# No Windows 10/11 fora de dominio o W32Time e "Manual (inicio por gatilho)": sobe para sincronizar e para
-# sozinho. Parado NAO e problema; so avisa se estiver desativado ou configurado sem sincronizacao (NoSync).
-$tipoW32 = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\W32Time\Parameters' -Name Type -ErrorAction SilentlyContinue).Type
-if (-not $s -or $s.StartMode -eq 'Disabled') { Aviso 'Horario do Windows (W32Time) desativado: os sinais dos agentes e os certificados dependem da hora certa' }
-elseif ($tipoW32 -eq 'NoSync') { Aviso 'Horario do Windows sem sincronizacao de rede (W32Time Type=NoSync): os sinais dos agentes e os certificados dependem da hora certa' }
-else { Ok 'sincronizacao de horario do Windows ativa' }
 
 # ---- portas (so a proxy) ----------------------------------------------------------------------
 if (-not $Agente -and (Test-Comando 'Get-NetTCPConnection')) {
@@ -126,6 +160,10 @@ try {
     $wr = [Net.WebRequest]::Create('https://nginx.org/'); $wr.Timeout = 8000; $wr.Method = 'HEAD'; $resp = $wr.GetResponse(); $resp.Close()
     Ok 'acesso a internet (nginx.org)'
 } catch { Aviso 'sem acesso a https://nginx.org: a atualizacao automatica do nginx e o certificado Let''s Encrypt precisam da internet' }
+# relogio: conferido contra a hora oficial na internet (nao pelo servico W32Time, que pode estar
+# parado ou desativado com a hora certa); o Sentinela usa a hora oficial de qualquer forma
+$sit = Get-HoraSituacao (Get-HoraOficial)
+if ($sit[0] -eq 'OK') { Ok $sit[1] } else { Aviso $sit[1] }
 
 $script:linhas += "== Verificacao previa: $($script:falta) impedimento(s), $($script:aviso) aviso(s)."
 if ($script:falta) { $script:linhas += 'Corrija os itens [FALTA] e rode de novo. NADA foi alterado nesta maquina.' }

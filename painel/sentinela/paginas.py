@@ -6,7 +6,7 @@ import re
 import time
 import urllib.parse
 
-from . import identidade
+from . import hora, identidade
 
 DEMO = False          # PAINEL_EXECUTOR=simulado: faixa "demonstração" no topo
 TEMAS = ("auto", "claro", "escuro")
@@ -17,7 +17,7 @@ def e(x):
 
 
 def data(ts):
-    return time.strftime("%d/%m/%Y %H:%M", time.localtime(ts)) if ts else "-"
+    return time.strftime("%d/%m/%Y %H:%M", hora.local(ts)) if ts else "-"
 
 
 def url(caminho, **q):

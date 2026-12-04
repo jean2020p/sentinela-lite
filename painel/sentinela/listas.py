@@ -23,6 +23,8 @@ import json
 import re
 import time
 
+from . import hora
+
 MAX_BYTES = 5 * 1024 * 1024
 MAX_ITENS = 50000
 MIN_PREFIXO = {4: 8, 6: 16}
@@ -75,7 +77,7 @@ def expira_para_unix(texto, agora=None):
     t = str(texto or "").strip()
     if not t:
         return 0, ""
-    agora = time.time() if agora is None else agora
+    agora = hora.agora() if agora is None else agora
     if re.fullmatch(r"[0-9]{9,12}", t):
         v = int(t)
     else:
@@ -86,9 +88,9 @@ def expira_para_unix(texto, agora=None):
             except ValueError:
                 continue
             if fmt in ("%Y-%m-%d", "%d/%m/%Y"):   # só a data: vale até o fim do dia
-                v = int(time.mktime(st)) + 86399
+                v = int(hora.de_local(st)) + 86399
             else:
-                v = int(time.mktime(st))
+                v = int(hora.de_local(st))
             break
         if v is None:
             return 0, "validade inválida (use 2026-12-31 ou 31/12/2026 10:00)"
@@ -275,17 +277,17 @@ def ler_conf(texto):
 
 def linha_conf(item, valor, quem, agora=None):
     """Uma linha no formato das listas do nginx (o mesmo da ferramenta acesso-restrito)."""
-    agora = time.time() if agora is None else agora
+    agora = hora.agora() if agora is None else agora
     fim = ""
     if item.get("expira"):
-        fim = f" [expira {time.strftime('%d/%m/%Y %H:%M', time.localtime(item['expira']))} exp={int(item['expira'])}]"
+        fim = f" [expira {time.strftime('%d/%m/%Y %H:%M', hora.local(item['expira']))} exp={int(item['expira'])}]"
     quem = re.sub(r"[^A-Za-z0-9_.@/ áéíóúâêôãõçÁÉÍÓÚÂÊÔÃÕÇ-]", "", quem or "")[:40] or "painel"
-    return f"{item['ip']:<22} {valor};   # {time.strftime('%d/%m/%Y %H:%M', time.localtime(agora))} {quem}: {limpar_motivo(item.get('motivo')) or 'sem motivo'}{fim}"
+    return f"{item['ip']:<22} {valor};   # {time.strftime('%d/%m/%Y %H:%M', hora.local(agora))} {quem}: {limpar_motivo(item.get('motivo')) or 'sem motivo'}{fim}"
 
 
 # ---- exportar ----------------------------------------------------------------------------
 def _data_iso(v):
-    return time.strftime("%Y-%m-%dT%H:%M", time.localtime(v)) if v else ""
+    return time.strftime("%Y-%m-%dT%H:%M", hora.local(v)) if v else ""
 
 
 def exportar(itens, formato, tipo="bloqueio", lista="TODOS"):
@@ -294,7 +296,7 @@ def exportar(itens, formato, tipo="bloqueio", lista="TODOS"):
         raise ValueError("tipo inválido")
     if formato == "json":
         d = {"formato": "sentinela-lista", "versao": 1, "tipo": tipo, "lista": lista,
-             "exportado_em": time.strftime("%Y-%m-%dT%H:%M:%S"),
+             "exportado_em": time.strftime("%Y-%m-%dT%H:%M:%S", hora.local()),
              "itens": [{"ip": i["ip"], "motivo": i.get("motivo", ""), "expira": _data_iso(i.get("expira"))} for i in itens]}
         return (json.dumps(d, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     if formato == "csv":
@@ -310,7 +312,7 @@ def exportar(itens, formato, tipo="bloqueio", lista="TODOS"):
         return ("﻿" + b.getvalue()).encode("utf-8")   # BOM: o Excel abre os acentos certos
     if formato == "texto":
         linhas = [f"# Sentinela Lite: lista de {'bloqueio' if tipo == 'bloqueio' else 'exceção'} {lista}",
-                  f"# exportada em {time.strftime('%d/%m/%Y %H:%M')}; um IP ou faixa por linha, motivo depois do #"]
+                  f"# exportada em {time.strftime('%d/%m/%Y %H:%M', hora.local())}; um IP ou faixa por linha, motivo depois do #"]
         for i in itens:
             m = i.get("motivo", "")
             linhas.append(f"{i['ip']}" + (f"  # {m}" if m else ""))

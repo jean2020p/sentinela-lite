@@ -19,7 +19,7 @@ import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import auditoria, cifra, contas, executor, identidade, implantar, origem, paginas, qr, saude, servidor, setup, telas, telas_config, totp
+from . import auditoria, cifra, contas, executor, hora, identidade, implantar, origem, paginas, qr, saude, servidor, setup, telas, telas_config, totp
 from .banco import Banco
 from .paginas import e
 
@@ -46,6 +46,7 @@ class Config:
         self.escutar = env.get("PAINEL_ESCUTAR") or "127.0.0.1"   # testes usam outro 127.x
         # listas da proxy (só leitura) e quem executa as ações (lista fechada)
         self.executor = env.get("PAINEL_EXECUTOR") or "ferramenta"          # ferramenta | simulado
+        self.hora_oficial = (env.get("PAINEL_HORA_OFICIAL") or "1") == "1"  # 0: só o relógio da máquina
         self.conf_dir = env.get("PAINEL_CONF_DIR") or (
             os.path.join(self.dados, "demonstracao") if self.executor == "simulado" else servidor.conf_dir_padrao())
         self.ferramenta = env.get("PAINEL_FERRAMENTA") or None
@@ -285,12 +286,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def avisar(self, aviso="", erro=""):
         if self.sessao:
-            self._avisos[self.sessao["token_hash"]] = (aviso, erro, time.time())
+            self._avisos[self.sessao["token_hash"]] = (aviso, erro, hora.agora())
 
     def pegar_aviso(self):
         a = self._avisos.pop(self.sessao["token_hash"], None) if self.sessao else None
         if len(self._avisos) > 200:   # sessões que nunca voltaram
-            for k in [k for k, v in list(self._avisos.items()) if time.time() - v[2] > 600]:
+            for k in [k for k, v in list(self._avisos.items()) if hora.agora() - v[2] > 600]:
                 self._avisos.pop(k, None)
         return (a[0], a[1]) if a else ("", "")
 
@@ -517,10 +518,10 @@ def setup_post(h):
         return h.ir("/2fa/cadastro")
     contas.concluir_login(b, u, h.ip, u["login"])
     if implantar.sem_sistema(h):   # instalação nova: segue direto para a implantação do primeiro sistema
-        h._avisos[contas._h(tok)] = ("Administrador criado. Agora informe o sistema que a proxy vai proteger.", "", time.time())
+        h._avisos[contas._h(tok)] = ("Administrador criado. Agora informe o sistema que a proxy vai proteger.", "", hora.agora())
         return h.ir("/implantar")
     h._avisos[contas._h(tok)] = ("Administrador criado. Configure o resto por aqui; recomendado: ligue a verificação "
-                                 "em duas etapas em Minha conta.", "", time.time())
+                                 "em duas etapas em Minha conta.", "", hora.agora())
     h.ir("/")
 
 
@@ -649,7 +650,7 @@ def _detalhe_auditoria(txt):
         v = d.get(k)
         if v:
             v = re.sub(r"PENDENTE ([0-9]{14}) ([0-9]{9,12})",
-                       lambda m: f"aguardando confirmação até {time.strftime('%H:%M', time.localtime(int(m.group(2))))}", str(v)).strip()
+                       lambda m: f"aguardando confirmação até {time.strftime('%H:%M', hora.local(int(m.group(2))))}", str(v)).strip()
             partes.append(e(v if len(v) <= 160 else v[:157] + "..."))
     alts = d.get("alteracoes")
     if isinstance(alts, list) and alts:
@@ -917,6 +918,8 @@ def servir(cfg=None, pronto=None):
         daemon_threads = True
         request_queue_size = 64
 
+    if cfg.hora_oficial:
+        hora.iniciar()   # hora oficial de Brasília (internet), em segundo plano
     srv = Servidor((cfg.escutar, cfg.porta), Handler)
     print(f"painel em http://{cfg.escutar}:{cfg.porta} (dados em {cfg.dados})", flush=True)
     if pronto:

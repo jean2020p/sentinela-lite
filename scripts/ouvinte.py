@@ -63,6 +63,92 @@ falhas, falhas_lock = {}, threading.Lock()   # limita o registro de falhas (não
 agreg, agreg_lock = {}, threading.Lock()     # eventos repetidos: (categoria, ip, unidade) -> contador
 RX_VERSAO = re.compile(r"^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$")
 
+# ---- hora oficial de Brasília ----------------------------------------------------------
+# O relógio deste servidor pode estar errado: a janela das assinaturas (5 min) usa a hora
+# oficial da internet (Google, Microsoft, Cloudflare, NTP.br; mediana das que concordam),
+# medida no início e a cada 6 h. O relógio do sistema não é alterado. Sem internet: usa o
+# relógio da máquina. Mesma medição do painel (sentinela/hora.py; um teste confere).
+# --- início da medição (igual no ouvinte.py) ---
+FONTES = ("https://www.google.com", "https://www.microsoft.com", "https://www.cloudflare.com", "https://ntp.br")
+CONCORDA = 10            # segundos: fontes mais distantes que isso da mediana não contam
+
+
+def _consultar(url, limite):
+    """Desvio (s, float) entre a hora da fonte (cabeçalho Date) e este relógio; None se falhar."""
+    import email.utils
+    import urllib.error
+    import urllib.request
+    req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "Sentinela-Lite"})
+    t0 = time.time()
+    try:
+        with urllib.request.urlopen(req, timeout=limite) as r:
+            data = r.headers.get("Date")
+    except urllib.error.HTTPError as x:      # 3xx/4xx também trazem a hora
+        data = x.headers.get("Date")
+    except Exception:
+        return None
+    t1 = time.time()
+    try:
+        fonte = email.utils.parsedate_to_datetime(data).timestamp() + 0.5   # Date vem em segundos inteiros
+    except Exception:
+        return None
+    return fonte - (t0 + t1) / 2
+
+
+def consenso(desvios):
+    """(desvio inteiro ou None, quantas fontes concordam). Precisa de pelo menos 2 concordando."""
+    v = sorted(d for d in desvios if d is not None)
+    if not v:
+        return None, 0
+    med = v[(len(v) - 1) // 2]
+    bons = [d for d in v if abs(d - med) <= CONCORDA]
+    if len(bons) < 2:
+        return None, len(bons)
+    return int(round(sum(bons) / len(bons))), len(bons)
+
+
+def medir(limite=4, fontes=FONTES):
+    """Consulta as fontes em paralelo -> (desvio ou None, fontes que concordam, total)."""
+    res = [None] * len(fontes)
+
+    def um(i, u):
+        res[i] = _consultar(u, limite)
+    ts = [threading.Thread(target=um, args=(i, u), daemon=True) for i, u in enumerate(fontes)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(limite + 2)
+    d, n = consenso(list(res))
+    return d, n, len(fontes)
+# --- fim da medição ---
+
+
+DESVIO = [0]                 # hora oficial - relógio desta máquina (s)
+
+
+def agora():
+    return time.time() + DESVIO[0]
+
+
+def local(ts=None):
+    """struct_time no horário de Brasília (UTC-3), qualquer que seja o fuso da máquina."""
+    return time.gmtime(int(agora() if ts is None else ts) - 3 * 3600)
+
+
+def hora_oficial():
+    while True:
+        try:
+            d, n, total = medir()
+        except Exception:
+            d, n, total = None, 0, 0
+        if d is not None:
+            if abs(d) > 60 and abs(d - DESVIO[0]) > 5:
+                registrar(f"RELOGIO\to relógio deste servidor está {abs(d)} s {'atrasado' if d > 0 else 'adiantado'} "
+                          f"em relação à hora oficial ({n} de {total} fontes); compensado nas assinaturas")
+            DESVIO[0] = d
+        time.sleep(6 * 3600 if d is not None else 300)
+
+
 # ---- bloqueio automático ---------------------------------------------------------------
 def _num(nome, padrao, minimo, maximo):
     try:
@@ -90,7 +176,7 @@ def contar_suspeito(cat, ip):
     """Conta a tentativa suspeita; ao passar do limite, põe o IP na fila do bloqueio."""
     if not AUTO or cat not in SUSPEITAS or not ip or ip == "?":
         return
-    agora = time.time()
+    agora = agora()
     with susp_lock:
         d = suspeitos.setdefault(ip, collections.deque())
         d.append(agora)
@@ -110,7 +196,7 @@ def autobloqueador():
     while True:
         ip, n, cat = fila_auto.get()
         try:
-            agora = time.time()
+            agora = agora()
             while bloqueios_hora and agora - bloqueios_hora[0] > 3600:
                 bloqueios_hora.popleft()
             if len(bloqueios_hora) >= AUTO_MAX_HORA:
@@ -143,7 +229,7 @@ def expirar_bloqueios():
             texto += open(arq, encoding="utf-8").read()
         except OSError:
             pass
-    agora = time.time()
+    agora = agora()
     if any(int(x) <= agora for x in re.findall(r"exp=([0-9]{1,12})\]", texto)):
         r = subprocess.run([FERRAMENTA, "expirar"], capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
         if r.returncode == 0:
@@ -157,13 +243,13 @@ def registrar(msg):
     msg = re.sub(r"[\x00-\x08\x0a-\x1f\x7f]", "?", msg)   # nada de quebra de linha forjada no log
     fd = os.open(LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o640)
     with os.fdopen(fd, "a", encoding="utf-8") as f:
-        f.write(time.strftime("%d/%m/%Y %H:%M:%S") + "\t" + msg + "\n")
+        f.write(time.strftime("%d/%m/%Y %H:%M:%S", local()) + "\t" + msg + "\n")
 
 
 def registrar_falha(chave, msg):
     """No máximo um registro por minuto para cada unidade/origem."""
     with falhas_lock:
-        agora = time.time()
+        agora = agora()
         for k in [k for k, v in falhas.items() if agora - v > 60]: del falhas[k]
         if chave in falhas:
             return
@@ -193,7 +279,7 @@ def evento(cat, ip, un="", det="", janela=60):
     ip = re.sub(r"[^0-9A-Fa-f:.]", "", ip or "")[:45] or "?"
     det = re.sub(r"[\x00-\x1f\x7f]", "?", det or "")[:200]
     contar_suspeito(cat, ip)
-    k = (cat, ip, un); agora = time.time()
+    k = (cat, ip, un); agora = agora()
     with agreg_lock:
         a = agreg.get(k)
         if a and agora - a["t"] < a["j"]:
@@ -204,7 +290,7 @@ def evento(cat, ip, un="", det="", janela=60):
 
 def eventos_pendentes(forcar=False):
     """Grava o contador das repetições que passaram de 1 min (chamado pela varredura)."""
-    agora = time.time(); saida = []
+    agora = agora(); saida = []
     with agreg_lock:
         for k, a in list(agreg.items()):
             if forcar or agora - a["t"] >= a["j"]:
@@ -212,7 +298,7 @@ def eventos_pendentes(forcar=False):
                 del agreg[k]
     for (cat, ip, un), a in saida:
         _gravar_evento({"quando": int(agora), "cat": cat, "ip": ip, "unidade": un,
-                        "det": f"repetido {a['n']} vez(es) desde {time.strftime('%H:%M:%S', time.localtime(a['t']))}",
+                        "det": f"repetido {a['n']} vez(es) desde {time.strftime('%H:%M:%S', local(a['t']))}",
                         "repeticoes": a["n"]})
 
 
@@ -253,7 +339,7 @@ def gravar(arq, texto):
 
 def montar_din(est):
     cab = "".join(l for l in open(DIN, encoding="utf-8") if l.startswith("#")) if os.path.exists(DIN) else ""
-    linhas = [f"{d['ip']:<40} {un};   # agente: desde {time.strftime('%d/%m/%Y %H:%M', time.localtime(d['desde']))}\n"
+    linhas = [f"{d['ip']:<40} {un};   # agente: desde {time.strftime('%d/%m/%Y %H:%M', local(d['desde']))}\n"
               for un, d in sorted(est.items())]
     return cab + "".join(linhas)
 
@@ -325,8 +411,8 @@ class Handler(BaseHTTPRequestHandler):
         token = ler_tokens().get(un)
         if token is None:
             return nega("DESCONHECIDO", "unidade inexistente")
-        if abs(time.time() - int(ts)) > JANELA:
-            return nega("FORA_DA_JANELA", f"relógio do agente {int(ts) - int(time.time()):+d} s")
+        if abs(agora() - int(ts)) > JANELA:
+            return nega("FORA_DA_JANELA", f"relógio do agente {int(ts) - int(agora()):+d} s")
         msg = f"POST\n{rota}\n{hashlib.sha256(corpo).hexdigest()}\n{ts}\n{un}".encode()
         if not hmac.compare_digest(hmac.new(token, msg, hashlib.sha256).hexdigest(), sig):
             registrar_falha(un + origem, f"FALHA\t{un}\tassinatura inválida vinda de {origem}")
@@ -344,7 +430,7 @@ class Handler(BaseHTTPRequestHandler):
         if dados.get("unidade") != un or not re.fullmatch(r"[0-9a-f]{16,64}", nonce) or not re.fullmatch(r"[0-9a-f]{16,64}", maquina):
             return nega("FALHA", "corpo inválido")
         with nonces_lock:
-            agora = time.time()
+            agora = agora()
             for k in [k for k, v in nonces.items() if agora - v > 2 * JANELA]: del nonces[k]
             if nonce in nonces:
                 return nega("REPETIDO", "sinal repetido (replay)")
@@ -362,7 +448,7 @@ class Handler(BaseHTTPRequestHandler):
             situacao = "livre" if not id_v else ("este" if id_v == maquina else "outro")
             evento("TESTE", origem, un, f"vínculo {situacao}" + (f"; agente {versao}" if versao else ""))
             return self.responder(200, json.dumps({"ok": True, "teste": True, "unidade": un, "ip": origem, "vinculo": situacao,
-                                                   "hora_servidor": int(time.time()), "expira_em": EXPIRA}).encode() + b"\n",
+                                                   "hora_servidor": int(agora()), "expira_em": EXPIRA}).encode() + b"\n",
                                   "application/json")
         mudou = False
         with Trava():
@@ -381,20 +467,20 @@ class Handler(BaseHTTPRequestHandler):
             vinc = ler_json(VINCULOS)
             atual_v = vinc.get(un); id_v = atual_v.get("maquina") if isinstance(atual_v, dict) else atual_v
             if not id_v:
-                vinc[un] = {"maquina": maquina, "nome": nome, "placa": placa, "desde": time.time()}; gravar(VINCULOS, json.dumps(vinc))
+                vinc[un] = {"maquina": maquina, "nome": nome, "placa": placa, "desde": agora()}; gravar(VINCULOS, json.dumps(vinc))
                 registrar(f"VINCULADO\t{un}\tmáquina {maquina[:12]} ({nome}, placa {placa})")
             elif id_v != maquina:
                 registrar(f"ALERTA\t{un}\toutra máquina ({maquina[:12]}, {nome}, placa {placa}) usou o token da unidade, vinda de {origem}; recusado")
                 return nega("ALERTA", f"token usado em outra máquina ({nome})")
             if atual and atual.get("ip") == origem:
-                atual["ultimo"] = time.time(); atual["ts"] = int(ts)   # nada muda no nginx
+                atual["ultimo"] = agora(); atual["ts"] = int(ts)   # nada muda no nginx
                 if versao: atual["versao"] = versao
                 gravar(ESTADO, json.dumps(est))
                 evento("AUTENTICADO", origem, un, "mesmo IP", janela=3600)   # rotina: 1 linha por hora
             else:
                 anterior = open(DIN, encoding="utf-8").read() if os.path.exists(DIN) else ""
                 velho = atual.get("ip") if atual else None
-                est[un] = {"ip": origem, "desde": time.time(), "ultimo": time.time(), "ts": int(ts)}
+                est[un] = {"ip": origem, "desde": agora(), "ultimo": agora(), "ts": int(ts)}
                 if versao: est[un]["versao"] = versao
                 if aplicar(est, anterior):
                     gravar(ESTADO, json.dumps(est)); mudou = True
@@ -416,7 +502,7 @@ def varredura():
             registrar(f"ERRO\texpirar bloqueios: {e}")
         try:
             with Trava():
-                est = ler_estado(); agora = time.time()
+                est = ler_estado(); agora = agora()
                 vencidos = [un for un, d in est.items() if agora - d.get("ultimo", 0) > EXPIRA]
                 if not vencidos:
                     continue
@@ -429,6 +515,7 @@ def varredura():
 
 if __name__ == "__main__":
     os.makedirs(L, exist_ok=True)
+    threading.Thread(target=hora_oficial, daemon=True).start()
     threading.Thread(target=varredura, daemon=True).start()
     threading.Thread(target=autobloqueador, daemon=True).start()
     srv = ThreadingHTTPServer(("127.0.0.1", PORTA), Handler)

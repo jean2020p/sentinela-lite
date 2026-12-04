@@ -12,7 +12,8 @@ import json
 import os
 import secrets
 import threading
-import time
+
+from . import hora
 
 ARQUIVO = "setup-chave.json"
 VALIDADE = 24 * 3600
@@ -65,14 +66,14 @@ def gerar(dados, validade=VALIDADE):
     """Chave nova (5 grupos de 5, cerca de 140 bits). Quem chama confere antes que não há administrador."""
     chave = "-".join("".join(secrets.choice(_ALFABETO) for _ in range(5)) for _ in range(5))
     with _trava:
-        _gravar(dados, {"hash": _h(chave), "expira": int(time.time()) + int(validade), "erros": 0})
+        _gravar(dados, {"hash": _h(chave), "expira": int(hora.agora()) + int(validade), "erros": 0})
     return chave
 
 
 def pendente(dados):
     """Há uma chave válida esperando (setup ainda não feito)."""
     d = _ler(dados)
-    if d and d["expira"] <= time.time():
+    if d and d["expira"] <= hora.agora():
         apagar(dados)
         return False
     return d is not None
@@ -86,7 +87,7 @@ def conferir(dados, chave):
         d = _ler(dados)
         if not d:
             return False
-        if d["expira"] <= time.time():
+        if d["expira"] <= hora.agora():
             apagar(dados)
             return False
         if chave and hmac.compare_digest(_h(chave), d["hash"]):

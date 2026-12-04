@@ -6,7 +6,7 @@ import re
 import time
 import urllib.parse
 
-from . import auditoria, executor, implantar, origem, saude, servidor
+from . import auditoria, executor, hora, implantar, origem, saude, servidor
 from .paginas import (POR_PAGINA, abas, campo, cartao, copiavel, e, escolha, form, icone, layout, numero, oculto, pagina_de,
                       paginacao, selo, tabela, url)
 
@@ -88,7 +88,7 @@ def _validade(b, agora):
     if b["expira"] <= agora:
         return selo("Vencido (sai em 1 min)", "aviso")
     resta = b["expira"] - agora
-    txt = f"até {time.strftime('%d/%m %H:%M', time.localtime(b['expira']))}"
+    txt = f"até {time.strftime('%d/%m %H:%M', hora.local(b['expira']))}"
     return selo(txt, "aviso" if resta < 3 * 3600 else "info") + f'<span class="sub">{e(_resta(resta))}</span>'
 
 
@@ -139,7 +139,7 @@ def _quem_selo(q):
 def visao_geral(h):
     s, b = _srv(h), h.painel.banco
     u = _u(h)
-    agora = time.time()
+    agora = hora.agora()
     res = s.resumo()
     sit = res["situacoes"]
     con = sit.get("Conectado", 0)
@@ -178,7 +178,7 @@ def visao_geral(h):
     for bl in s.bloqueios(agora):
         if bl["expira"] and 0 < bl["expira"] - agora < 86400:
             itens.append(("ok", f'Bloqueio de <span class="ip">{e(bl["ip"])}</span> vence em '
-                                f'{e(time.strftime("%d/%m %H:%M", time.localtime(bl["expira"])))}.'))
+                                f'{e(time.strftime("%d/%m %H:%M", hora.local(bl["expira"])))}.'))
     if not u["totp_segredo_cifrado"]:
         itens.append(("aviso", 'A verificação em duas etapas está <strong>desligada</strong>. '
                                '<a href="/conta">Ligar em Minha conta</a> (obrigatória para entrar de fora da rede interna).'))
@@ -198,7 +198,7 @@ def visao_geral(h):
     ult = b.todos("SELECT ip, quando, ok, motivo FROM tentativas_login ORDER BY quando DESC LIMIT 6")
     # lista compacta: uma linha por acesso (data, IP, resultado)
     tent = "".join(
-        f'<li><span class="data">{e(time.strftime("%d/%m %H:%M", time.localtime(r["quando"])))}</span>'
+        f'<li><span class="data">{e(time.strftime("%d/%m %H:%M", hora.local(r["quando"])))}</span>'
         f'<span class="mono">{e(r["ip"])}</span>{selo("entrou", "ok") if r["ok"] else selo("recusado", "perigo")}'
         f'{"" if r["ok"] else "<span class=motivo>" + e(r["motivo"] or "") + "</span>"}</li>' for r in ult)
     tent = f'<ul class="lista-compacta">{tent}</ul>' if tent else '<p class="miudo">Nenhum acesso ainda.</p>'
@@ -237,8 +237,8 @@ _ORIGEM_CACHE = {}
 def _cartao_origem(h):
     """Visão geral: os países com mais acessos nas últimas 24 h (lido do log no máximo 1 vez por minuto)."""
     c = _ORIGEM_CACHE.get("v")
-    if not c or time.time() - c[0] > 60:
-        c = (time.time(), origem.resumo(h.painel.cfg.log_acesso, h.painel.paises, 24))
+    if not c or hora.agora() - c[0] > 60:
+        c = (hora.agora(), origem.resumo(h.painel.cfg.log_acesso, h.painel.paises, 24))
         _ORIGEM_CACHE["v"] = c
     res = c[1]
     if not res["total"]:
@@ -292,7 +292,7 @@ def origem_get(h):
         li.append(f'<tr><td class="mono">{e(i["ip"])}</td><td>{e(origem.nome_pais(i["cc"]))}<span class="sub">{e(i["cc"])}</span></td>'
                   f'<td>{i["acessos"]}{"<span class=sub>" + str(i["negados"]) + " negado(s)</span>" if i["negados"] else ""}</td>'
                   f'<td class="mono">{e(i["host"])}</td>'
-                  f'<td class="data">{e(time.strftime("%d/%m %H:%M", time.localtime(i["ultimo"])))}</td><td class="acoes">{st}</td></tr>')
+                  f'<td class="data">{e(time.strftime("%d/%m %H:%M", hora.local(i["ultimo"])))}</td><td class="acoes">{st}</td></tr>')
     lh = [f'<tr><td class="mono">{e(x["host"])}</td><td>{x["acessos"]}</td><td>{x["negados"]}</td></tr>' for x in res["hosts"][:15]]
     corpo = (aviso + ab + nums
              + cartao("Países", tabela(["País", "Acessos", "IPs", "Barrados por país", "Bloqueados pela lista"], lp,
@@ -432,7 +432,7 @@ def excecoes_remover(h):
 # ======================================================================== bloqueios
 def bloqueios(h, confirmar=None):
     s, cs, q = _srv(h), h.sessao["csrf"], _q(h)
-    agora = time.time()
+    agora = hora.agora()
     filtro = q.get("filtro", "")
     todos = s.bloqueios(agora)
     vis = [b for b in todos if not filtro or (filtro == "auto") == b["automatico"]]
@@ -482,7 +482,7 @@ def bloqueios(h, confirmar=None):
                   f'Tirar {f["ip"]} da lista de falsos positivos? O bloqueio automático volta a valer para ele.', "perigo-leve")
            + "</td></tr>" for f in fps]
     sus = [c for c in s.suspeitos(24, agora) if not c["bloqueado"]][:10]
-    lsus = [f'<tr><td class="mono">{e(c["ip"])}</td><td>{c["n"]}</td><td>{e(time.strftime("%d/%m %H:%M", time.localtime(c["ultimo"])))}</td>'
+    lsus = [f'<tr><td class="mono">{e(c["ip"])}</td><td>{c["n"]}</td><td>{e(time.strftime("%d/%m %H:%M", hora.local(c["ultimo"])))}</td>'
             f'<td class="acoes">'
             + form("/bloqueios/bloquear", cs, oculto("ip", c["ip"]) + oculto("motivo", f'{c["n"]} sinais errados na rota dos agentes')
                    + oculto("validade", "24h"), "Bloquear 24 h", "", f'Bloquear {c["ip"]} por 24 horas?', "perigo")
@@ -607,7 +607,7 @@ def agentes(h, criado=None):
     for a in ags:
         maq = (f'<span class="nowrap">{e(a["maquina"])}</span><span class="sub mono">{e(a["maquina_id"])}</span>'
                if a["maquina"] or a["maquina_id"] else "-")
-        sinal = (f'{e(time.strftime("%d/%m %H:%M", time.localtime(a["ultimo"])))}<span class="sub">{e(a["ha"])}</span>'
+        sinal = (f'{e(time.strftime("%d/%m %H:%M", hora.local(a["ultimo"])))}<span class="sub">{e(a["ha"])}</span>'
                  if a["ultimo"] else '<span class="miudo">nunca</span>')
         prob = f'<span class="sub">{e(a["problema"])}</span>' if a["problema"] else ""
         acoes = ((form("/agentes/desvincular", cs, oculto("unidade", a["unidade"]), "Trocar de PC", "",
@@ -684,7 +684,7 @@ def registros(h):
             elif v["cat"] in servidor.SUSPEITAS:
                 acao = selo("bloqueado", "neutro") if v["ip"] not in ("", "?") else ""
             rep = f' <span class="sub">repetido {v["repeticoes"]} vez(es)</span>' if v["repeticoes"] else ""
-            linhas.append(f'<tr><td class="data">{e(time.strftime("%d/%m/%Y %H:%M:%S", time.localtime(v["quando"])))}</td>'
+            linhas.append(f'<tr><td class="data">{e(time.strftime("%d/%m/%Y %H:%M:%S", hora.local(v["quando"])))}</td>'
                           f'<td>{selo(v["cat"], CAT_TIPO.get(v["cat"], "neutro"))}</td><td class="mono">{e(v["ip"])}</td>'
                           f'<td>{e(v["unidade"] or "-")}</td><td class="det">{e(v["det"])}{rep}</td>'
                           f'<td class="acoes">{acao}</td></tr>')
@@ -832,7 +832,7 @@ def saude_get(h, diag=None):
         partes = ([f"{erros} problema(s)"] if erros else []) + ([f"{avisos} aviso(s)"] if avisos else [])
         resumo = ("Proxy, certificados, sistemas e agentes funcionando." if nivel == saude.OK
                   else "Encontrado: " + ", ".join(partes) + ". Veja abaixo o que fazer.")
-        quando_txt = time.strftime("%d/%m/%Y %H:%M:%S", time.localtime(quando))
+        quando_txt = time.strftime("%d/%m/%Y %H:%M:%S", hora.local(quando))
         falha_html = (f'<div class="msg msg-aviso">{icone("alerta")}<p>Não foi possível verificar pela ferramenta: {e(falha)}</p></div>'
                       if falha else "")
         topo = cartao("", f'<div class="estado-saude {CLASSE_ESTADO[nivel]}">{icone(ICONE_ESTADO[nivel])}<div>'

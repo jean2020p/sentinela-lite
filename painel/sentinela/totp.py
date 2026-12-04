@@ -7,8 +7,9 @@ import hmac
 import os
 import secrets
 import struct
-import time
 import urllib.parse
+
+from . import hora
 
 PASSO, DIGITOS, JANELAS = 30, 6, 1
 
@@ -26,7 +27,7 @@ def codigo(segredo, passo):
 
 
 def passo_atual(agora=None):
-    return int((time.time() if agora is None else agora) // PASSO)
+    return int((hora.agora() if agora is None else agora) // PASSO)
 
 
 def conferir(segredo, informado, ultimo_passo=None, agora=None):

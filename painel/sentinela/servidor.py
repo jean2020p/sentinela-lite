@@ -9,10 +9,9 @@ import ipaddress
 import json
 import os
 import re
-import time
 from collections import deque
 
-from . import listas
+from . import hora, listas
 
 RX_UN = re.compile(r"^\s*([A-Z][A-Z0-9_]{1,30})\s+(?:[0-9a-f]{64}\b|-(?=\s|$))(?:.*#\s*criado em (.*?) por (.*))?")
 INTERVALO = 300            # o agente confirma a cada 5 min
@@ -113,7 +112,7 @@ class Servidor:
         """Validade do IP do agente EM VIGOR (pode ser mudada pelo painel, em Recursos): lida do
         servidor, não do ambiente do serviço (mudar o ambiente reiniciaria o painel no meio da aplicação)."""
         quando, v = self._expira_cache
-        if time.time() - quando < 60:
+        if hora.agora() - quando < 60:
             return v
         base = os.path.dirname(os.path.dirname(self.conf))   # Windows: <pasta>/conf/acesso-restrito
         v = self._expira_padrao
@@ -124,7 +123,7 @@ class Servidor:
             if m:
                 v = int(m.group(1))
                 break
-        self._expira_cache = (time.time(), v)
+        self._expira_cache = (hora.agora(), v)
         return v
 
     def _l(self, nome):
@@ -173,7 +172,7 @@ class Servidor:
 
     def bloqueios(self, agora=None, cliente=None):
         """Lista geral (cliente "") e a de cada cliente. cliente=None: todas; "": só a geral."""
-        agora = time.time() if agora is None else agora
+        agora = hora.agora() if agora is None else agora
         fontes = [("", "bloqueados.conf")] + [(c, f"bloqueados-{c}.conf") for c in self.codigos_clientes()]
         saida = []
         for c, arq in fontes:
@@ -224,7 +223,7 @@ class Servidor:
 
     # ---- agentes -------------------------------------------------------------------
     def agentes(self, agora=None):
-        agora = time.time() if agora is None else agora
+        agora = hora.agora() if agora is None else agora
         est, vin = _json(self._l("agentes-estado.json")), _json(self._l("agentes-maquinas.json"))
         uns, criado = [], {}
         # agentes.conf tem os tokens (só root); a conta do painel lê a cópia sem eles
@@ -302,7 +301,7 @@ class Servidor:
 
     def suspeitos(self, horas=24, agora=None):
         """IPs com mais sinais errados na rota dos agentes nas últimas horas (candidatos a bloqueio)."""
-        agora = time.time() if agora is None else agora
+        agora = hora.agora() if agora is None else agora
         cont = {}
         for ev in self.eventos(20000, so_suspeitos=True):
             if agora - ev["quando"] > horas * 3600:

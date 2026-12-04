@@ -47,6 +47,8 @@ O instalador **só instala**, sem perguntas e sem mexer no e-SUS. No fim, ele ab
 
 O agente das UBS (opcional) também está em Releases, para Windows e Linux.
 
+**Dois caminhos de configuração, com o mesmo resultado:** pelo painel, com cliques, ou pelo arquivo `.env`, para quem automatiza ou administra pelo terminal. Vale a última alteração, feita por qualquer um dos dois ([detalhes](docs/tecnico/02-configuracao.md#dois-caminhos-o-mesmo-resultado-painel-ou-env)).
+
 O passo a passo, tela por tela, está no **[Guia](docs/GUIA.md)**.
 
 O que mudou em cada versão: [CHANGELOG.md](CHANGELOG.md).

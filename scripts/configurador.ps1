@@ -1,6 +1,9 @@
 ﻿# Sentinela Lite - janela "Alterar configuração" (Windows).
 # Para quem não quer editar o .env: mostra os campos, valida, salva e aplica
 # (configurar-windows.ps1). Se a aplicação falhar, o .env anterior volta sozinho.
+# Dois caminhos, o mesmo resultado: o painel grava no proxy\painel.env (vale por cima do .env) e
+# esta janela grava no .env. Vale a ÚLTIMA alteração: a janela mostra o que está valendo (painel.env
+# por cima do .env) e, ao salvar, as chaves dela saem do painel.env e passam a valer pelo .env.
 # Menu Iniciar > Sentinela Lite > Alterar configuração.
 param([switch]$SoMontar, [string]$TesteIps = '')   # testes: monta a janela e sai / simula "Salvar e aplicar" com outros IPs
 $ErrorActionPreference = 'Stop'
@@ -18,7 +21,14 @@ if (-not (Test-Path $envArq)) { [Windows.Forms.MessageBox]::Show("Configuração
 # ---- .env -----------------------------------------------------------------------
 $linhas = New-Object System.Collections.Generic.List[string]
 foreach ($l in [IO.File]::ReadAllLines($envArq, $utf8)) { $linhas.Add($l) }
-function Get-Val([string]$k, [string]$padrao = '') {
+$penvArq = Join-Path $Pasta 'proxy\painel.env'   # configuração feita pelo painel (vale por cima do .env)
+$penv = @{}
+if (Test-Path $penvArq) { foreach ($lp in [IO.File]::ReadAllLines($penvArq, $utf8)) { if ($lp -match '^\s*([A-Z_][A-Z0-9_]*)\s*=(.*)$') { $penv[$Matches[1]] = $Matches[2].Trim().Trim('"') } } }
+# chaves desta janela: ao salvar, saem do painel.env (o que a janela gravou no .env passa a valer)
+$CHAVES_JANELA = @('IPS_LIBERADOS', 'LIBERAR_REDE_LOCAL', 'ESUS_ATIVO', 'ESUS_DOMINIO', 'ESUS_UPSTREAM', 'ESUS_SSL', 'LETSENCRYPT_EMAIL',
+    'ORG_NOME', 'ORG_SETOR', 'RESPONSAVEL', 'ESUS_ZONAS', 'OUVINTE', 'FIREWALL_RESTRITO', 'FIREWALL_PROXY_RESTRITA', 'PORTA_AGENTES', 'IPS_GESTAO')
+function Get-Val([string]$k, [string]$padrao = '') {   # o que está valendo: painel.env, depois .env
+    if ($penv.ContainsKey($k)) { return $penv[$k] }
     foreach ($l in $linhas) { if ($l -match "^\s*$k\s*=(.*)$") { return $Matches[1].Trim().Trim('"') } }
     return $padrao
 }
@@ -91,6 +101,8 @@ function Add-Link([string]$texto, [string]$url) {
 }
 function Add-Espaco { $script:y += 10 }
 
+Add-Texto 'Mostra a configuração que está valendo, inclusive o que foi feito pelo painel administrativo. O painel e esta janela dão o mesmo resultado: vale a última alteração, por qualquer um dos dois.'
+Add-Espaco
 Add-Titulo '1. Quem pode abrir o /reset do e-SUS'
 Add-Texto 'O IP público da Secretaria de Saúde e outras redes internas, separados por vírgula. O restante do e-SUS continua acessível de qualquer lugar.'
 $cIps = Add-Campo 'IPs liberados:' $ipsSemLocais
@@ -100,6 +112,7 @@ $cLocal = Add-Opcao "Liberar também a rede local deste servidor ($txtLocal). Re
 Add-Espaco
 
 Add-Titulo '2. Sistema protegido: e-SUS PEC'
+Add-Texto 'Deixe o domínio vazio se o e-SUS ainda não deve passar pela proteção (ou cadastre-o pelo painel administrativo).'
 $cDom = Add-Campo 'Domínio público:' (Get-Val 'ESUS_DOMINIO')
 $cUps = Add-Campo 'Endereço interno do e-SUS:' (Get-Val 'ESUS_UPSTREAM' 'http://127.0.0.1:8080')
 Add-Espaco
@@ -140,11 +153,12 @@ $acaoSalvar = {
     # ---- validação (mesmas regras do instalador) ----
     if ($cIps.Text.Trim() -and -not (Test-Ips $cIps.Text)) { Show-Aviso 'Em "IPs liberados" use só IPs e faixas, separados por vírgula (ex.: 203.0.113.10, 192.168.0.0/24).'; return }
     if (-not $cIps.Text.Trim() -and -not $cLocal.Checked) { Show-Aviso 'Informe pelo menos um IP ou faixa em "IPs liberados" (ex.: 203.0.113.10).'; return }
-    $dom = Get-DominioLimpo $cDom.Text
-    if (-not (Test-Dominio $dom)) { Show-Aviso "Domínio público inválido: `"$($cDom.Text)`".`n`nInforme só o nome, por exemplo: esus.seumunicipio.uf.gov.br (sem https://, sem caminho, sem porta). Endereço IP não serve."; return }
+    # domínio vazio: o e-SUS ainda não é protegido (instalação nova; cadastre aqui ou pelo painel)
+    $dom = $(if ($cDom.Text.Trim()) { Get-DominioLimpo $cDom.Text } else { '' })
+    if ($dom -and -not (Test-Dominio $dom)) { Show-Aviso "Domínio público inválido: `"$($cDom.Text)`".`n`nInforme só o nome, por exemplo: esus.seumunicipio.uf.gov.br (sem https://, sem caminho, sem porta). Endereço IP não serve."; return }
     $ups = Get-UpstreamLimpo $cUps.Text
-    if ($ups -notmatch '^https?://[A-Za-z0-9.\[\]:-]+$' -or $ups -match ':(\d{6,}|0)$') { Show-Aviso "Endereço interno inválido: `"$($cUps.Text)`".`n`nUse http://endereço:porta, por exemplo: http://127.0.0.1:8080 (sem caminho depois da porta)."; return }
-    if ($cMail.Text -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$') { Show-Aviso 'Informe um e-mail válido para o certificado (ex.: ti@seumunicipio.uf.gov.br).'; return }
+    if ($dom -and ($ups -notmatch '^https?://[A-Za-z0-9.\[\]:-]+$' -or $ups -match ':(\d{6,}|0)$')) { Show-Aviso "Endereço interno inválido: `"$($cUps.Text)`".`n`nUse http://endereço:porta, por exemplo: http://127.0.0.1:8080 (sem caminho depois da porta)."; return }
+    if ($dom -and $cMail.Text -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$') { Show-Aviso 'Informe um e-mail válido para o certificado (ex.: ti@seumunicipio.uf.gov.br).'; return }
     $portaAg = $cPortaAg.Text.Trim(); if (-not $portaAg) { $portaAg = '8443' }
     $reservadas = @('80', '443', (Get-Val 'OUVINTE_PORTA' '18090'), (Get-Val 'INSPECAO_PORTA' '18089'))
     if ($portaAg -notmatch '^\d{2,5}$' -or [int]$portaAg -lt 1 -or [int]$portaAg -gt 65535 -or $reservadas -contains $portaAg) {
@@ -166,11 +180,14 @@ $acaoSalvar = {
     }
     # ---- grava (guardando o anterior) ----
     $anterior = [IO.File]::ReadAllText($envArq, $utf8)
+    $penvAnterior = $(if (Test-Path $penvArq) { [IO.File]::ReadAllText($penvArq, $utf8) } else { $null })
     $ips = @(($cIps.Text -split '[,\s]+') | Where-Object { $_ })
     if ($cLocal.Checked) { $ips += $locais }
     Set-Val 'IPS_LIBERADOS' ((@($ips) | Select-Object -Unique) -join ',')
     Set-Val 'LIBERAR_REDE_LOCAL' $(if ($cLocal.Checked) { '1' } else { '0' })
-    Set-Val 'ESUS_DOMINIO' $dom; Set-Val 'ESUS_UPSTREAM' $ups; Set-Val 'ESUS_SSL' 'letsencrypt'
+    Set-Val 'ESUS_DOMINIO' $dom; Set-Val 'ESUS_UPSTREAM' $ups
+    if ($dom) { Set-Val 'ESUS_ATIVO' '1'; Set-Val 'ESUS_SSL' $(if ((Get-Val 'ESUS_SSL' '') -eq 'arquivo') { 'arquivo' } else { 'letsencrypt' }) }
+    else { Set-Val 'ESUS_ATIVO' '0' }
     Set-Val 'LETSENCRYPT_EMAIL' $cMail.Text.Trim()
     Set-Val 'ORG_NOME' ($cOrg.Text.Trim() -replace '[\r\n]', ' '); Set-Val 'ORG_SETOR' ($cSetor.Text.Trim() -replace '[\r\n]', ' '); Set-Val 'RESPONSAVEL' ($cResp.Text.Trim() -replace '[\r\n]', ' ')
     Set-Val 'ESUS_ZONAS' $(if ($cZonas.Checked) { if ($zonasAtual) { $zonasAtual } else { 'TODAS' } } else { '' })
@@ -180,6 +197,11 @@ $acaoSalvar = {
     Set-Val 'PORTA_AGENTES' $portaAg
     Set-Val 'IPS_GESTAO' ((@(($cGestao.Text -split '[,\s]+') | Where-Object { $_ })) -join ',')
     [IO.File]::WriteAllText($envArq, (($linhas -join "`n") + "`n"), $utf8)
+    # vale a última alteração: as chaves desta janela deixam de ser sobrepostas pelo painel
+    if ($null -ne $penvAnterior) {
+        $resto = @([IO.File]::ReadAllLines($penvArq, $utf8) | Where-Object { -not ($_ -match '^\s*([A-Z_][A-Z0-9_]*)\s*=' -and $CHAVES_JANELA -contains $Matches[1]) })
+        [IO.File]::WriteAllText($penvArq, (($resto -join "`n") + "`n"), $utf8)
+    }
     # ---- aplica ----
     $bSalvar.Enabled = $false; $bCancelar.Enabled = $false
     $status.Text = 'Aplicando a configuração... (pode levar até 3 minutos se o certificado for emitido)'; $f.Refresh()
@@ -193,10 +215,12 @@ $acaoSalvar = {
         $pend = Join-Path $Pasta 'logs\certificado-pendente.txt'
         if (Test-Path $pend) { $msg += "`n`n" + [IO.File]::ReadAllText($pend) }
         Show-Aviso $msg 'Information'
+        $script:penv = @{}   # o painel.env já não sobrepõe as chaves desta janela
         $script:zonasAtual = Get-Val 'ESUS_ZONAS' ''
         $script:portaAgAtual = Get-Val 'PORTA_AGENTES' '8443'
     } else {
         [IO.File]::WriteAllText($envArq, $anterior, $utf8)
+        if ($null -ne $penvAnterior) { [IO.File]::WriteAllText($penvArq, $penvAnterior, $utf8) }
         $status.Text = 'A aplicação falhou: a configuração anterior foi mantida.'
         Show-Aviso "A configuração NÃO pôde ser aplicada e a anterior foi mantida (nada mudou).`n`nVeja o motivo em:`n$(Join-Path $Pasta 'logs\instalacao.log')" 'Error'
     }

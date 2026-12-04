@@ -58,6 +58,34 @@ PY
 novo=0
 if [ -f .env ]; then
   echo "Configuração existente (.env) mantida. Para mudar: pelo painel administrativo, ou edite o .env e rode de novo."
+  # Dois caminhos, o mesmo resultado: o painel grava em /etc/sentinela-lite/painel.env (vale por cima
+  # do .env) e este .env é o outro caminho. Vale a ÚLTIMA alteração: o que mudou neste .env desde a
+  # instalação anterior deixa de ser sobreposto pelo painel (o painel.env anterior fica no histórico).
+  if [ -f /etc/sentinela-lite/painel.env ] && [ -f /etc/sentinela-lite/sentinela.env ]; then
+    mudou="$(python3 - .env /etc/sentinela-lite/sentinela.env /etc/sentinela-lite/painel.env <<'PY'
+import re, sys
+def ler(a):
+    v = {}
+    for l in open(a, encoding="utf-8", errors="replace"):
+        m = re.match(r"^\s*([A-Z_][A-Z0-9_]*)\s*=(.*)$", l.rstrip("\r\n"))
+        if m:
+            v[m.group(1)] = m.group(2).strip().strip('"')
+    return v
+novo, antes, painel = ler(sys.argv[1]), ler(sys.argv[2]), ler(sys.argv[3])
+mudou = sorted(k for k in painel if novo.get(k) != antes.get(k))
+if mudou:
+    linhas = [l for l in open(sys.argv[3], encoding="utf-8") if not any(re.match(rf"^\s*{k}\s*=", l) for k in mudou)]
+    open(sys.argv[3] + ".novo", "w", encoding="utf-8").writelines(linhas)
+print(" ".join(mudou))
+PY
+)"
+    if [ -n "$mudou" ]; then
+      mkdir -p /etc/sentinela-lite/historico
+      cp -a /etc/sentinela-lite/painel.env "/etc/sentinela-lite/historico/painel-$(date +%Y%m%d%H%M%S).env"
+      mv /etc/sentinela-lite/painel.env.novo /etc/sentinela-lite/painel.env
+      echo "Mudou no .env e passa a valer por ele (antes vinha do painel): $mudou"
+    fi
+  fi
   # atualização de uma versão anterior à 1.2.0 (sem PAINEL no .env): liga o painel, a novidade da 1.2.0.
   # Quem pôs PAINEL=0 de propósito continua sem ele.
   if ! grep -qE '^[[:space:]]*PAINEL[[:space:]]*=' .env; then

@@ -2,6 +2,8 @@
 
 O painel administrativo é onde o Sentinela Lite é configurado e acompanhado, pelo navegador. Este é um passeio pelas telas, na ordem em que você costuma usá-las. As imagens são do modo de demonstração, com dados de exemplo.
 
+O painel é um dos **dois caminhos de configuração**. O outro é o arquivo `.env`, e os dois dão o mesmo resultado: vale a última alteração, feita por qualquer um deles ([detalhes](tecnico/02-configuracao.md#dois-caminhos-o-mesmo-resultado-painel-ou-env)).
+
 **Endereço:** na rede interna, `http://<IP do servidor>:8090`; no próprio servidor, `http://localhost:8090`. Se o painel tiver domínio próprio, ele também abre por esse domínio, com HTTPS. De fora da rede interna, o painel só abre com a verificação em duas etapas ligada.
 
 **Índice**

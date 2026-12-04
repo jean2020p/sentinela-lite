@@ -2,11 +2,34 @@
 
 Todas as variáveis, os recursos de segurança que podem ser desligados e o certificado HTTPS.
 
+## Dois caminhos, o mesmo resultado: painel ou `.env`
+
+O Sentinela Lite pode ser configurado de duas formas, e as duas geram exatamente a mesma configuração do nginx:
+
+| | Painel administrativo | Arquivo `.env` |
+|---|---|---|
+| **Para quem** | Quem prefere telas, sem editar arquivos | Quem automatiza, administra por terminal ou já tem um `.env` pronto |
+| **Onde fica** | `painel.env`: no Linux, `/etc/sentinela-lite/painel.env`; no Windows, `proxy\painel.env` | O `.env`: no Linux, na pasta de onde se instalou (a cópia em uso fica em `/etc/sentinela-lite/sentinela.env`); no Windows, `proxy\.env` |
+| **Como aplica** | **Aplicar alterações**, com a volta automática se a mudança cortar o acesso | Linux: `sudo ./instalar-linux.sh`; Windows: menu Iniciar → **Alterar configuração** → **Salvar e aplicar** |
+
+**Regra: vale a última alteração, feita por qualquer um dos dois.**
+- O que é mudado pelo painel vai para o `painel.env`, que vale por cima do `.env`.
+- O que é mudado no `.env` e aplicado passa a valer, mesmo que o painel tenha definido aquela chave antes. Ao aplicar, a chave sai do `painel.env`, e a versão anterior dele fica no histórico.
+- O que um caminho não mexeu continua como o outro deixou.
+- A janela **Alterar configuração** (Windows) e o painel mostram sempre o que está valendo de fato.
+
+**Só pelo `.env`:** os ajustes de instalação, que o painel não altera de propósito, porque podem tirar o próprio painel do ar:
+- as portas internas (`INSPECAO_PORTA`, `OUVINTE_PORTA`);
+- as configurações do próprio painel (`PAINEL`, `PAINEL_PORTA`, `PAINEL_PORTA_REDE`, `PAINEL_DOMINIO` e as demais `PAINEL_*`);
+- as opções de instalação do Linux (seção 6 do `.env.example`).
+
+O resto, do dia a dia, pode ser feito pelos dois caminhos.
+
 ## Variáveis
 
 O [`.env.example`](../../.env.example) é organizado em seções numeradas, na ordem de preenchimento: **1** rede interna, **2** sistemas (um bloco por sistema: *Sistema A* e-SUS, *Sistema B* SAIS, e um **modelo** comentado para acrescentar outros), **3** certificados, **4** página, **5** segurança, **6** instalação no Linux, **7** avançado. As seções 1 a 3 são obrigatórias; o resto já vem no modo mais seguro.
 
-Ordem de prioridade: **variável de ambiente** › `.env` › padrão.
+Ordem de prioridade: **variável de ambiente** › `painel.env` (o painel) › `.env` › padrão. Ao aplicar o `.env`, o que mudou nele sai do `painel.env` (vale a última alteração, acima).
 
 | Variável | Exemplo / padrão | Descrição |
 |---|---|---|

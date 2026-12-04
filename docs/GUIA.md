@@ -211,14 +211,16 @@ Cada item aparece como **OK**, **AVISO** ou **ERRO**, e cada ERRO diz o que faze
 
 **Quando:** o IP público da Secretaria mudou, outra rede precisa acessar o `/reset`, ou você quer trocar o e-mail ou os textos.
 
-**Pelo painel (recomendado):** abra o painel e use o menu **Configuração**:
+Há **dois caminhos, com o mesmo resultado**: o painel ou o arquivo `.env`. Use o que preferir. **Vale a última alteração, feita por qualquer um dos dois** (detalhes em [Configuração](tecnico/02-configuracao.md#dois-caminhos-o-mesmo-resultado-painel-ou-env)).
+
+**Pelo painel:** abra o painel e use o menu **Configuração**:
 - **Hosts**: domínio, endereço interno e certificado de cada sistema;
 - **Rede e acesso**: IP da Secretaria e redes internas;
 - **Página de bloqueio**: os textos.
 
-Depois, clique em **Aplicar alterações**. O que foi configurado pelo painel vale por cima do `.env`, então mude **por ele** o que foi cadastrado nele (como o e-SUS na configuração inicial).
+Depois, clique em **Aplicar alterações**.
 
-Sem o painel, pelo `.env`:
+**Pelo `.env`:**
 
 **Windows**
 
@@ -226,7 +228,7 @@ Sem o painel, pelo `.env`:
 2. Mude o que precisar na janela. Para mais de um IP, separe por vírgula.
 3. Clique em **Salvar e aplicar** e aguarde a mensagem de conclusão.
 
-Se algo der errado, a configuração anterior volta sozinha e nada muda.
+A janela mostra a configuração que está valendo, inclusive o que foi feito pelo painel. Se algo der errado, a configuração anterior volta sozinha e nada muda.
 
 **Linux**
 
@@ -236,7 +238,7 @@ nano .env                       # mude o valor e salve (Ctrl+O, Enter, Ctrl+X)
 sudo ./instalar-linux.sh        # usa o .env da pasta
 ```
 
-Os nomes de cada variável estão explicados no próprio `.env` e em [Configuração](tecnico/02-configuracao.md).
+Se uma chave que você mudou no `.env` tinha sido definida pelo painel, o instalador avisa e o valor do `.env` passa a valer. Os nomes de cada variável estão explicados no próprio `.env` e em [Configuração](tecnico/02-configuracao.md).
 
 ### 2.4 Bloquear ou desbloquear um IP
 

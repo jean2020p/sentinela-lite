@@ -682,7 +682,7 @@ function Invoke-Sbk([string[]]$a) {   # @(codigo, saida) do sentinela-backup.py
 }
 function Save-BkSentinela([string]$motivo) {   # pasta do backup ou '' se falhou
     $v = ''; $va = Join-Path $Pasta 'versao.env'
-    if (Test-Path $va) { foreach ($l in [IO.File]::ReadAllLines($va, $utf8)) { if ($l -match '^VERSAO=(.+)$') { $v = $Matches[1] } } }
+    if (Test-Path $va) { foreach ($linhaV in [IO.File]::ReadAllLines($va, $utf8)) { if ($linhaV -match '^VERSAO=(.+)$') { $v = $Matches[1] } } }
     $r = Invoke-Sbk @('guardar-sentinela', $RAIZ_BK, $motivo, (Join-Path $PROXY '.env'), $PENV, $L, (Join-Path $cfg 'extras'), $DADOS_PNL, $v)
     if ($r[0] -ne 0) { Write-Host $r[1]; return '' }
     return (($r[1] -split "`n")[-1]).Trim()

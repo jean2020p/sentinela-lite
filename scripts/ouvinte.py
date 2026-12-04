@@ -126,13 +126,13 @@ def medir(limite=4, fontes=FONTES):
 DESVIO = [0]                 # hora oficial - relógio desta máquina (s)
 
 
-def agora():
+def hora_agora():
     return time.time() + DESVIO[0]
 
 
 def local(ts=None):
     """struct_time no horário de Brasília (UTC-3), qualquer que seja o fuso da máquina."""
-    return time.gmtime(int(agora() if ts is None else ts) - 3 * 3600)
+    return time.gmtime(int(hora_agora() if ts is None else ts) - 3 * 3600)
 
 
 def hora_oficial():
@@ -176,7 +176,7 @@ def contar_suspeito(cat, ip):
     """Conta a tentativa suspeita; ao passar do limite, põe o IP na fila do bloqueio."""
     if not AUTO or cat not in SUSPEITAS or not ip or ip == "?":
         return
-    agora = agora()
+    agora = hora_agora()
     with susp_lock:
         d = suspeitos.setdefault(ip, collections.deque())
         d.append(agora)
@@ -196,7 +196,7 @@ def autobloqueador():
     while True:
         ip, n, cat = fila_auto.get()
         try:
-            agora = agora()
+            agora = hora_agora()
             while bloqueios_hora and agora - bloqueios_hora[0] > 3600:
                 bloqueios_hora.popleft()
             if len(bloqueios_hora) >= AUTO_MAX_HORA:
@@ -229,7 +229,7 @@ def expirar_bloqueios():
             texto += open(arq, encoding="utf-8").read()
         except OSError:
             pass
-    agora = agora()
+    agora = hora_agora()
     if any(int(x) <= agora for x in re.findall(r"exp=([0-9]{1,12})\]", texto)):
         r = subprocess.run([FERRAMENTA, "expirar"], capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
         if r.returncode == 0:
@@ -249,7 +249,7 @@ def registrar(msg):
 def registrar_falha(chave, msg):
     """No máximo um registro por minuto para cada unidade/origem."""
     with falhas_lock:
-        agora = agora()
+        agora = hora_agora()
         for k in [k for k, v in falhas.items() if agora - v > 60]: del falhas[k]
         if chave in falhas:
             return
@@ -279,7 +279,7 @@ def evento(cat, ip, un="", det="", janela=60):
     ip = re.sub(r"[^0-9A-Fa-f:.]", "", ip or "")[:45] or "?"
     det = re.sub(r"[\x00-\x1f\x7f]", "?", det or "")[:200]
     contar_suspeito(cat, ip)
-    k = (cat, ip, un); agora = agora()
+    k = (cat, ip, un); agora = hora_agora()
     with agreg_lock:
         a = agreg.get(k)
         if a and agora - a["t"] < a["j"]:
@@ -290,7 +290,7 @@ def evento(cat, ip, un="", det="", janela=60):
 
 def eventos_pendentes(forcar=False):
     """Grava o contador das repetições que passaram de 1 min (chamado pela varredura)."""
-    agora = agora(); saida = []
+    agora = hora_agora(); saida = []
     with agreg_lock:
         for k, a in list(agreg.items()):
             if forcar or agora - a["t"] >= a["j"]:
@@ -411,8 +411,8 @@ class Handler(BaseHTTPRequestHandler):
         token = ler_tokens().get(un)
         if token is None:
             return nega("DESCONHECIDO", "unidade inexistente")
-        if abs(agora() - int(ts)) > JANELA:
-            return nega("FORA_DA_JANELA", f"relógio do agente {int(ts) - int(agora()):+d} s")
+        if abs(hora_agora() - int(ts)) > JANELA:
+            return nega("FORA_DA_JANELA", f"relógio do agente {int(ts) - int(hora_agora()):+d} s")
         msg = f"POST\n{rota}\n{hashlib.sha256(corpo).hexdigest()}\n{ts}\n{un}".encode()
         if not hmac.compare_digest(hmac.new(token, msg, hashlib.sha256).hexdigest(), sig):
             registrar_falha(un + origem, f"FALHA\t{un}\tassinatura inválida vinda de {origem}")
@@ -430,7 +430,7 @@ class Handler(BaseHTTPRequestHandler):
         if dados.get("unidade") != un or not re.fullmatch(r"[0-9a-f]{16,64}", nonce) or not re.fullmatch(r"[0-9a-f]{16,64}", maquina):
             return nega("FALHA", "corpo inválido")
         with nonces_lock:
-            agora = agora()
+            agora = hora_agora()
             for k in [k for k, v in nonces.items() if agora - v > 2 * JANELA]: del nonces[k]
             if nonce in nonces:
                 return nega("REPETIDO", "sinal repetido (replay)")
@@ -448,7 +448,7 @@ class Handler(BaseHTTPRequestHandler):
             situacao = "livre" if not id_v else ("este" if id_v == maquina else "outro")
             evento("TESTE", origem, un, f"vínculo {situacao}" + (f"; agente {versao}" if versao else ""))
             return self.responder(200, json.dumps({"ok": True, "teste": True, "unidade": un, "ip": origem, "vinculo": situacao,
-                                                   "hora_servidor": int(agora()), "expira_em": EXPIRA}).encode() + b"\n",
+                                                   "hora_servidor": int(hora_agora()), "expira_em": EXPIRA}).encode() + b"\n",
                                   "application/json")
         mudou = False
         with Trava():
@@ -467,20 +467,20 @@ class Handler(BaseHTTPRequestHandler):
             vinc = ler_json(VINCULOS)
             atual_v = vinc.get(un); id_v = atual_v.get("maquina") if isinstance(atual_v, dict) else atual_v
             if not id_v:
-                vinc[un] = {"maquina": maquina, "nome": nome, "placa": placa, "desde": agora()}; gravar(VINCULOS, json.dumps(vinc))
+                vinc[un] = {"maquina": maquina, "nome": nome, "placa": placa, "desde": hora_agora()}; gravar(VINCULOS, json.dumps(vinc))
                 registrar(f"VINCULADO\t{un}\tmáquina {maquina[:12]} ({nome}, placa {placa})")
             elif id_v != maquina:
                 registrar(f"ALERTA\t{un}\toutra máquina ({maquina[:12]}, {nome}, placa {placa}) usou o token da unidade, vinda de {origem}; recusado")
                 return nega("ALERTA", f"token usado em outra máquina ({nome})")
             if atual and atual.get("ip") == origem:
-                atual["ultimo"] = agora(); atual["ts"] = int(ts)   # nada muda no nginx
+                atual["ultimo"] = hora_agora(); atual["ts"] = int(ts)   # nada muda no nginx
                 if versao: atual["versao"] = versao
                 gravar(ESTADO, json.dumps(est))
                 evento("AUTENTICADO", origem, un, "mesmo IP", janela=3600)   # rotina: 1 linha por hora
             else:
                 anterior = open(DIN, encoding="utf-8").read() if os.path.exists(DIN) else ""
                 velho = atual.get("ip") if atual else None
-                est[un] = {"ip": origem, "desde": agora(), "ultimo": agora(), "ts": int(ts)}
+                est[un] = {"ip": origem, "desde": hora_agora(), "ultimo": hora_agora(), "ts": int(ts)}
                 if versao: est[un]["versao"] = versao
                 if aplicar(est, anterior):
                     gravar(ESTADO, json.dumps(est)); mudou = True
@@ -502,7 +502,7 @@ def varredura():
             registrar(f"ERRO\texpirar bloqueios: {e}")
         try:
             with Trava():
-                est = ler_estado(); agora = agora()
+                est = ler_estado(); agora = hora_agora()
                 vencidos = [un for un, d in est.items() if agora - d.get("ultimo", 0) > EXPIRA]
                 if not vencidos:
                     continue

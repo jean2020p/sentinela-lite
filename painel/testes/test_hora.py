@@ -73,6 +73,17 @@ class TestCopiasIguais(unittest.TestCase):
         self.assertEqual(a[0], a[1])
         self.assertEqual(a[0], a[2])
 
+    def test_ouvinte_sem_nome_local_sombreando_funcao(self):
+        """Uma variável local com o nome de uma função do módulo quebra a chamada (UnboundLocalError)."""
+        import ast
+        arv = ast.parse(_ler("scripts/ouvinte.py"))
+        funcoes = {n.name for n in arv.body if isinstance(n, ast.FunctionDef)}
+        for f in ast.walk(arv):
+            if isinstance(f, ast.FunctionDef):
+                locais = {t.id for n in ast.walk(f) if isinstance(n, ast.Assign) for t in n.targets if isinstance(t, ast.Name)}
+                chamadas = {n.func.id for n in ast.walk(f) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+                self.assertFalse(locais & chamadas & funcoes, f"{f.name}: {locais & chamadas & funcoes}")
+
     def test_mesmas_fontes(self):
         for f in ("scripts/acesso-restrito-backup.ps1", "scripts/verificar-requisitos.sh", "scripts/ouvinte.py"):
             t = _ler(f)

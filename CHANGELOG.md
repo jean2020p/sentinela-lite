@@ -6,7 +6,7 @@ O número segue `MAIOR.MENOR.CORREÇÃO`: **MENOR** traz melhorias e correções
 
 ## 1.2.0 (dezembro de 2026)
 
-A configuração passa a ser feita **pelo navegador**, no painel administrativo. O instalador só instala e confere o servidor; o resto é feito com cliques. Quem já usa a 1.1.0 atualiza por cima e mantém a configuração (o `.env` continua valendo).
+A configuração passa a ser feita **pelo navegador**, no painel administrativo. O instalador só instala e confere o servidor; o resto é feito com cliques. Quem já usa a 1.1.0 atualiza por cima e mantém a configuração (o `.env` continua valendo); na atualização, o painel é ligado (abre só pela rede interna; `PAINEL=0` no `.env` desliga).
 
 **Painel administrativo (novo)** — passeio pelas telas: [Conhecendo o painel](docs/PAINEL.md)
 - **Configuração inicial pelo navegador:** no fim da instalação abre a tela para criar o administrador, com uma chave de uso único (24 horas).

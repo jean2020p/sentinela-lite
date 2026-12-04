@@ -807,6 +807,18 @@ begin
   end;
 end;
 
+{ A chave existe no .env (com qualquer valor)? }
+function EnvTemChave(chave: string): Boolean;
+var
+  linhas: TArrayOfString;
+  i: Integer;
+begin
+  Result := False;
+  if not LoadStringsFromFile(ExpandConstant('{app}\proxy\.env'), linhas) then exit;
+  for i := 0 to GetArrayLength(linhas) - 1 do
+    if Pos(chave + '=', Trim(linhas[i])) = 1 then Result := True;
+end;
+
 { Valor de uma chave do .env (a última definição vale) ou o padrão. }
 function ValorEnv(chave, padrao: string): string;
 var
@@ -970,6 +982,10 @@ begin
       'if(Test-Path $s -PathType Container){ New-Item -ItemType Directory -Force $d | Out-Null; Copy-Item (Join-Path $s ''*'') $d -Recurse -Force } ' +
       'elseif(Test-Path $s){ New-Item -ItemType Directory -Force (Split-Path $d) | Out-Null; Copy-Item $s $d -Force } }"', rc);
   end;
+  { Atualização de uma versão anterior à 1.2.0 (sem PAINEL no .env): liga o painel, a novidade da 1.2.0.
+    Quem pôs PAINEL=0 de propósito continua sem ele. }
+  if FileExists(ExpandConstant('{app}\proxy\.env')) and not EnvTemChave('PAINEL') then
+    SaveStringToFile(ExpandConstant('{app}\proxy\.env'), #13#10 + 'PAINEL=1' + #13#10, True);
   { Primeira instalação, sem /DOMINIO: o .env mínimo. Nenhum sistema ainda (o nginx sobe só com o painel,
     sem ocupar a 80/443, e o e-SUS fica como está); a rede local deste servidor abre o painel. }
   if (not FileExists(ExpandConstant('{app}\proxy\.env'))) and not ModoAutomatico() then

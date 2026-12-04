@@ -58,6 +58,12 @@ PY
 novo=0
 if [ -f .env ]; then
   echo "Configuração existente (.env) mantida. Para mudar: pelo painel administrativo, ou edite o .env e rode de novo."
+  # atualização de uma versão anterior à 1.2.0 (sem PAINEL no .env): liga o painel, a novidade da 1.2.0.
+  # Quem pôs PAINEL=0 de propósito continua sem ele.
+  if ! grep -qE '^[[:space:]]*PAINEL[[:space:]]*=' .env; then
+    grava_env PAINEL 1
+    echo "Painel administrativo ligado (novo na 1.2.0; abre só pela rede interna). Para desligar: PAINEL=0 no .env."
+  fi
 else
   novo=1
   locais="$(redes_locais)"

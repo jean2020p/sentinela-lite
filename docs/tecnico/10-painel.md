@@ -20,7 +20,8 @@ Na **instalação nova**, o painel vem **sempre ligado**: os instaladores só in
 Ao terminar, o instalador prepara a **tela de configuração inicial** (`/setup`), onde você define o login e a senha do administrador. Em seguida o painel abre o [assistente de implantação](#implantar-um-sistema), para cadastrar o primeiro sistema.
 
 - **Windows:** o instalador mostra o endereço e, ao clicar em **Concluir**, abre o navegador nessa tela.
-- **Linux:** o instalador mostra no terminal o endereço para abrir num computador da rede interna, por exemplo `http://192.168.0.10:8090/setup#chave=...`. Se não houver acesso pela rede interna, ele mostra também como abrir por um túnel SSH.
+- **Linux:** o instalador mostra no terminal os dois jeitos de abrir: num computador da rede da Secretaria, por exemplo `http://192.168.0.10:8090/setup#chave=...`, e, para servidor na nuvem (VPS), pelo túnel SSH (`ssh -L 18091:127.0.0.1:18091 ...` e `http://localhost:18091/setup#chave=...`).
+- **Windows numa VPS:** conclua a instalação pelo acesso remoto; o navegador abre no próprio servidor.
 
 A tela pede uma **chave de instalação**. Ela já vem preenchida quando você abre o endereço completo:
 
@@ -89,7 +90,15 @@ A desinstalação da proxy devolve ao original o que foi ajustado.
 
 ### Endereços
 
-Na **rede interna**, o painel abre em `http://<IP deste servidor>:8090`. No próprio servidor, abre em `http://localhost:8090`. É HTTP comum, sem certificado: dentro da rede não precisa de criptografia, nem do aviso de "certificado não confiável" do navegador. Essa porta só aceita a rede interna (`IPS_LIBERADOS`); de fora, a conexão é fechada.
+"Rede interna" são as redes liberadas em `IPS_LIBERADOS`: o IP público da Secretaria e, quando o servidor fica na Secretaria, a rede local dele. Numa VPS não há rede local da Secretaria; a rede interna é o IP público dela.
+
+| Servidor | Endereço |
+|---|---|
+| Na rede da Secretaria | `http://<IP deste servidor>:8090`; no próprio servidor, `http://localhost:8090` |
+| Na nuvem (VPS), Linux | Túnel SSH: `ssh -L 18091:127.0.0.1:18091 usuario@<IP do servidor>` e `http://localhost:18091` (a porta interna do painel, sem passar pela internet) |
+| Na nuvem (VPS), Windows | Pelo acesso remoto, no próprio servidor: `http://localhost:8090` |
+
+A 8090 é HTTP comum, sem certificado: serve para dentro da rede da Secretaria, sem o aviso de "certificado não confiável". Ela só aceita as redes liberadas; das outras, a conexão é fechada. **Numa VPS, não use a 8090 pela internet** (a senha passaria sem criptografia): use o túnel, o acesso remoto ou o domínio próprio abaixo.
 
 Para abrir **de fora**, acrescente no `.env`:
 

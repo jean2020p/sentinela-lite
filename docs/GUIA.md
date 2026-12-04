@@ -81,7 +81,7 @@ Antes de cadastrar o e-SUS no painel, confira:
 1. Baixe o arquivo **`sentinela-lite_setup_v<versão>_Windows.exe`** na página **Releases** do repositório.
 2. Clique com o botão direito no arquivo e escolha **Executar como administrador**.
 3. Aceite os **Termos** e clique em **Instalar**. Não há outras perguntas.
-4. A última tela mostra o que o instalador **encontrou** (e-SUS, SAIS), o **backup** feito da configuração deles (nada é alterado), o **endereço da configuração inicial** e a **chave de instalação**. Deixe marcado **"Abrir o painel para criar o administrador"** e clique em **Concluir**: o navegador abre a tela da [seção 1.4](#14-configuração-inicial-no-navegador).
+4. A última tela mostra o que o instalador **encontrou** (e-SUS, SAIS), o **backup** feito da configuração deles (nada é alterado), o **endereço da configuração inicial** e a **chave de instalação**. Deixe marcado **"Abrir o painel para criar o administrador"** e clique em **Concluir**: o navegador abre a tela da [seção 1.4](#14-configuração-inicial-no-navegador). Num servidor na nuvem (VPS), faça a instalação pela Área de Trabalho Remota: o navegador abre no próprio servidor.
 
 O instalador cria o serviço, as regras de firewall e as tarefas automáticas, e deixa a atualização automática e a conferência diária ligadas. Se o **Firewall do Windows estiver desligado**, ele avisa e oferece ligar: responda **Sim**.
 
@@ -126,9 +126,9 @@ Funciona em Ubuntu, Debian e AlmaLinux.
 O instalador **primeiro confere o servidor** (sem mudar nada; se faltar algo que impeça, para ali e diz o que fazer). Depois instala o que faltar (nginx oficial, certbot, python3) e sobe o painel. No fim, mostra:
 
 - o que encontrou neste servidor (e-SUS, SAIS) e o backup feito da configuração deles; nada é alterado;
-- o **endereço da configuração inicial**, para abrir num computador da rede interna, por exemplo `http://192.168.0.10:8090/setup#chave=...`;
-- a **chave de instalação**;
-- como abrir por um **túnel SSH**, se não houver acesso pela rede interna.
+- o **endereço da configuração inicial** para servidor **na rede da Secretaria**, para abrir num computador dessa rede, por exemplo `http://192.168.0.10:8090/setup#chave=...`;
+- para servidor **na nuvem (VPS)**, o comando do **túnel SSH**: rode no seu computador e abra `http://localhost:18091/setup#chave=...`. O painel continua fechado para a internet;
+- a **chave de instalação**.
 
 Abra esse endereço e siga a [seção 1.4](#14-configuração-inicial-no-navegador).
 

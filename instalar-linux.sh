@@ -149,18 +149,19 @@ if [ "$(env_val PAINEL)" = 1 ] && systemctl is-active --quiet sentinela-painel 2
       echo "=============================================================="
       echo " PAINEL ADMINISTRATIVO: falta criar o administrador"
       echo
-      echo " Num computador da rede interna, abra no navegador:"
+      echo " Servidor na rede da Secretaria: num computador dessa rede, abra no navegador"
       echo "   http://${ip_rede:-<IP deste servidor>}:${porta_rede}/setup#chave=$chave"
+      echo
+      echo " Servidor na nuvem (VPS), ou sem acesso pela rede: abra um túnel SSH a partir"
+      echo " do seu computador (o painel segue fechado para a internet):"
+      echo "   ssh -L ${porta_pnl}:127.0.0.1:${porta_pnl} ${SUDO_USER:-usuario}@<IP público ou domínio do servidor>"
+      echo "   e abra http://localhost:${porta_pnl}/setup#chave=$chave"
       echo
       echo " Defina o login e a senha; em seguida você já entra no painel"
       echo " e configura o resto por lá."
       echo
       echo " Chave de instalação: $chave"
       echo " Vale por 24 horas e uma única vez. Perdeu? sudo acesso-restrito painel setup"
-      echo
-      echo " Sem acesso pela rede interna? Por um túnel SSH:"
-      echo "   ssh -L ${porta_pnl}:127.0.0.1:${porta_pnl} ${SUDO_USER:-usuario}@${ip_rede:-servidor}"
-      echo "   e abra http://localhost:${porta_pnl}/setup#chave=$chave"
       echo "=============================================================="
     else
       echo "AVISO: não consegui gerar a chave de instalação do painel: $saida"

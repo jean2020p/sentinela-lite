@@ -4,7 +4,18 @@ O painel administrativo é onde o Sentinela Lite é configurado e acompanhado, p
 
 O painel é um dos **dois caminhos de configuração**. O outro é o arquivo `.env`, e os dois dão o mesmo resultado: vale a última alteração, feita por qualquer um deles ([detalhes](tecnico/02-configuracao.md#dois-caminhos-o-mesmo-resultado-painel-ou-env)).
 
-**Endereço:** na rede interna, `http://<IP do servidor>:8090`; no próprio servidor, `http://localhost:8090`. Se o painel tiver domínio próprio, ele também abre por esse domínio, com HTTPS. De fora da rede interna, o painel só abre com a verificação em duas etapas ligada.
+**Onde o painel abre.** Depende de onde o servidor está:
+
+| Servidor | Como abrir o painel |
+|---|---|
+| **Na rede da Secretaria** (máquina local) | Num computador dessa rede: `http://<IP do servidor>:8090`. No próprio servidor: `http://localhost:8090` |
+| **Na nuvem (VPS), Linux** | Por um túnel SSH a partir do seu computador: `ssh -L 18091:127.0.0.1:18091 usuario@<IP do servidor>` e abra `http://localhost:18091`. O instalador mostra o comando pronto |
+| **Na nuvem (VPS), Windows** | Pelo acesso remoto (Área de Trabalho Remota), no navegador do próprio servidor: `http://localhost:8090` |
+| **Com domínio próprio do painel** (qualquer caso) | `https://painel.seumunicipio.uf.gov.br`, com HTTPS. De fora das redes liberadas, só entra quem tem a verificação em duas etapas ligada |
+
+**"Rede interna", no Sentinela, são as redes que você liberou:** o IP público da Secretaria (e de outras unidades, se quiser) e, quando o servidor fica na Secretaria, a rede local dele. Numa VPS não existe rede local da Secretaria: a "rede interna" é o IP público dela.
+
+A porta 8090 usa HTTP sem criptografia. Ela serve para dentro da rede da Secretaria e só aceita as redes liberadas. Numa VPS, não use a 8090 pela internet: prefira o túnel SSH, o acesso remoto ou o domínio próprio com HTTPS. Para ligar o domínio do painel, veja [Painel administrativo: endereços](tecnico/10-painel.md#endereços).
 
 **Índice**
 - [Primeiro acesso](#primeiro-acesso): configuração inicial, entrar e implantar o primeiro sistema

@@ -39,7 +39,7 @@ Este guia é para quem **não é especialista**. No Windows tudo é feito com cl
 - [5.2 Voltar uma configuração anterior](#52-voltar-uma-configuração-anterior)
 - [5.3 Onde ficam os backups](#53-onde-ficam-os-backups)
 - [5.4 Desinstalar e devolver o e-SUS como era](#54-desinstalar-e-devolver-o-e-sus-como-era)
-- [5.5 Desfazer uma desinstalação](#55-desfazer-uma-desinstalação)
+- [5.5 Restaurar: o estado original ou um backup do Sentinela](#55-restaurar-o-estado-original-ou-um-backup-do-sentinela)
 - [5.6 Backups pelo painel: sistemas originais e o Sentinela](#56-backups-pelo-painel-sistemas-originais-e-o-sentinela)
 - [5.7 Migrar para outro servidor](#57-migrar-para-outro-servidor)
 
@@ -99,10 +99,10 @@ O instalador cria o serviço, as regras de firewall e as tarefas automáticas, e
 | **Zonas e bloqueios de IP** | Menu para bloquear IPs, liberar unidades e criar agentes |
 | **Backups e reversão** | Voltar uma configuração anterior |
 | **Log da instalação** | O que aconteceu na última instalação ou alteração |
-| **Restaurar backup** | Volta a configuração do Sentinela a um backup (por exemplo, a de antes de uma desinstalação) |
+| **Restaurar backup** | Volta ao estado original (tudo como antes do Sentinela) ou a um backup do Sentinela (5.5) |
 | **Desinstalar** | Remove e devolve o e-SUS como era |
 
-Na **área de trabalho** fica a pasta **"Backup nginx-acesso-restrito"**: é uma cópia de segurança. Não apague e não compartilhe.
+A pasta **`C:\sentinela-lite-backup`** é a segunda cópia dos backups (só administradores abrem). Não apague e não compartilhe.
 
 **Instalação em lote (sem nenhuma tela):** `sentinela-lite_setup_v1.2.0_Windows.exe /VERYSILENT`. Com `/DOMINIO=` (e `/IPS=`, `/EMAIL=`), o e-SUS já sai cadastrado, sem passar pelo painel. Detalhes em [Instalação no Windows](tecnico/04-instalacao-windows.md).
 
@@ -446,10 +446,12 @@ Os backups ficam em **dois lugares permanentes**: se alguém apagar um, sobra o 
 
 | | Principal | Cópia |
 |---|---|---|
-| **Windows** | `C:\ProgramData\nginx-acesso-restrito-ip` (só administradores) | Pasta **"Backup nginx-acesso-restrito"** na área de trabalho |
-| **Linux** | `/var/backups/acesso-restrito` | `~/backup-nginx-acesso-restrito` (pasta pessoal de quem instalou) |
+| **Windows** | `C:\ProgramData\nginx-acesso-restrito-ip` | `C:\sentinela-lite-backup` |
+| **Linux** | `/var/backups/acesso-restrito` | `/etc/sentinela-lite-backup` |
 
-Eles guardam a configuração, os certificados, o estado original do servidor e do e-SUS. **Não compartilhe:** contêm as chaves dos certificados.
+Nos dois sistemas, só o administrador (Windows) ou o root (Linux) abre essas pastas. A cópia é atualizada a cada instalação, mudança de configuração e desinstalação, e leva também o **restaurador** (5.5), que funciona mesmo sem a proxy instalada. Se uma pasta com esse nome já existir e não for do administrador (ou for um atalho), ela é posta de lado (`.suspeito-…`) e recriada.
+
+Eles guardam a configuração, as contas do painel, os certificados, o estado original do servidor e do e-SUS. **Não compartilhe:** contêm as chaves dos certificados.
 
 Dentro da pasta principal: `esus` e `sais` (configurações do e-SUS e do SAIS, com o **original**) e `sentinela` (configuração do próprio Sentinela). Tudo isso aparece no painel, em **Backups** (5.6).
 
@@ -462,18 +464,26 @@ A desinstalação remove a proteção e **devolve o e-SUS exatamente como estava
 
 Antes de remover, a configuração do Sentinela (IPs, sistemas, painel com as contas, zonas, bloqueios, páginas próprias) é guardada num backup **"desinstalação"**. Os backups não são apagados.
 
-**Instalar de novo começa do zero**, como na primeira vez: sem sistema cadastrado, com a configuração inicial e uma **chave de instalação nova**. Para voltar à configuração de antes, use o restaurador (5.5).
+**Instalar de novo começa do zero**, como na primeira vez: sem sistema cadastrado, com a configuração inicial e uma **chave de instalação nova**. Para voltar à configuração de antes, use o restaurador, linha 2 (5.5).
 
 **Reparar sem perder nada:** para consertar arquivos sem desinstalar, rode o instalador de novo **por cima** da instalação. A configuração, os certificados e os backups ficam como estão.
 
-### 5.5 Desfazer uma desinstalação
+### 5.5 Restaurar: o estado original ou um backup do Sentinela
 
-Instale o Sentinela Lite de novo (ele começa do zero) e rode o **restaurador**:
+O **restaurador** não instala nada. Ele tem **duas linhas de restauração**:
 
-- **Windows:** menu Iniciar → **Sentinela Lite** → **Restaurar backup**. O assistente lista os backups, do mais recente para o mais antigo, e restaura o escolhido. Ele também acha a cópia da área de trabalho, se o backup do sistema tiver sido apagado. O restaurador também vem avulso em **Releases** (`sentinela-lite-restaurar-backup_v…_Windows.exe`).
-- **Linux:** `sudo acesso-restrito restaurar` lista os backups e pergunta qual restaurar. `sudo acesso-restrito restaurar --ultimo` restaura direto a última desinstalação.
+| | 1. Voltar ao estado original | 2. Restaurar um backup do Sentinela |
+|---|---|---|
+| **O que faz** | Deixa **tudo como estava antes do Sentinela**: a proxy é removida (se estiver instalada; a configuração dela fica num backup), o e-SUS e o SAIS voltam ao original e o servidor volta ao estado de antes da primeira instalação (Windows: a política do Firewall; Linux: o `/etc/nginx` inteiro) | Volta a **configuração da proxy** a um backup: IPs, sistemas, painel com as contas, zonas, bloqueios e páginas próprias. Por exemplo, a de antes de uma desinstalação |
+| **Precisa da proxy instalada?** | Não: funciona com ou sem ela | **Sim.** Sem a proxy, o restaurador avisa que ela não está instalada e que é preciso **instalar primeiro** (a instalação começa do zero) |
+| **Windows** | menu Iniciar → **Sentinela Lite** → **Restaurar backup** → *Voltar ao estado original*. Sem a proxy: `C:\sentinela-lite-backup\restaurar-backup.exe` | menu Iniciar → **Sentinela Lite** → **Restaurar backup** → *Restaurar um backup do Sentinela* |
+| **Linux** | `sudo acesso-restrito restaurar --original`. Sem a proxy: `sudo /var/backups/acesso-restrito/restaurar.sh --original` | `sudo acesso-restrito restaurar` (lista e pergunta) ou `--ultimo` (a última desinstalação) |
 
-O restaurador guarda o estado atual antes de restaurar: dá para voltar a ele pelo próprio restaurador ou pela tela **Backups** do painel. Se a configuração do backup não subir, o Sentinela volta sozinho ao que estava. O e-SUS e o SAIS não são alterados pelo restaurador; os backups deles ficam na tela **Backups** (5.6).
+As duas guardam o estado atual antes de mudar qualquer coisa, e os backups nunca são apagados. A linha 2 também volta sozinha se a configuração do backup não subir, e encontra os backups na segunda cópia (5.3) se a pasta principal tiver sido apagada. O restaurador do Windows também vem avulso em **Releases** (`sentinela-lite-restaurar-backup_v…_Windows.exe`).
+
+**Desfazer uma desinstalação:** instale o Sentinela Lite de novo (ele começa do zero) e use a **linha 2**, escolhendo a desinstalação.
+
+Para voltar **só** o e-SUS ou o SAIS ao original, sem mexer na proxy, use a tela **Backups** do painel (5.6).
 
 ### 5.6 Backups pelo painel: sistemas originais e o Sentinela
 

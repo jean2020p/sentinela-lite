@@ -58,37 +58,13 @@ function Get-RedesLocais {
         } | Sort-Object -Unique)
 }
 
-# Copia REDUNDANTE dos backups na area de trabalho de quem instalou (alem do ProgramData,
-# que so Administradores acessam): se alguem apagar uma, sobra a outra. SEM segredos (a
-# area de trabalho e lida por qualquer programa do usuario): nada de chaves dos
-# certificados (o Let's Encrypt emite de novo) nem tokens dos agentes (agentes.conf).
-function Copy-BackupAreaDeTrabalho {
+# Segunda copia dos backups num lugar fixo (C:\sentinela-lite-backup; no Linux, /etc/sentinela-lite-backup),
+# so de Administradores: se alguem apagar o ProgramData, sobra esta. Roda tambem como SYSTEM (painel).
+function Copy-BackupRedundante {
     try {
-        $desk = [Environment]::GetFolderPath('Desktop')
-        if (-not $desk -or $desk -match 'systemprofile') { return }   # rodando como SYSTEM (tarefa): sem area de trabalho
-        $dst = Join-Path $desk 'Backup nginx-acesso-restrito'
-        $pd = Join-Path $env:ProgramData 'nginx-acesso-restrito-ip'
-        $bk = Join-Path $Pasta 'backup-acesso-restrito'
-        foreach ($par in @(@($pd, 'maquina-e-esus'), @($bk, 'configuracao-da-proxy'))) {
-            if (Test-Path $par[0]) { & robocopy $par[0] (Join-Path $dst $par[1]) /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP /XD ssl quarentena certmgr-config /XF agentes.conf *.key *-key.pem privkey.pem *.p12 *.pfx *.jks remover-pasta.bat painel.db chave-2fa painel-segredo | Out-Null }
-        }
-        $leia = "Copia de seguranca (redundante) dos backups da proxy nginx-acesso-restrito-ip.`r`n" +
-                "Atualizada a cada instalacao, reaplicacao e desinstalacao. Ultima: $(Get-Date -Format 'dd/MM/yyyy HH:mm:ss')`r`n`r`n" +
-                "maquina-e-esus\        = copia de C:\ProgramData\nginx-acesso-restrito-ip`r`n" +
-                "                         (estado original da maquina, backup do e-SUS, backup da desinstalacao)`r`n" +
-                "configuracao-da-proxy\ = copia de $bk`r`n" +
-                "                         (cada versao da configuracao da proxy)`r`n`r`n" +
-                "Sem as chaves dos certificados, os tokens dos agentes das UBS e as contas do painel (ficam so no ProgramData).`r`n" +
-                "Restaurando daqui: o certificado e emitido de novo automaticamente e cada agente precisa de token novo.`r`n`r`n" +
-                "Como usar:`r`n" +
-                "- Voltar a configuracao da proxy: menu Iniciar > nginx-acesso-restrito > Backups e reversao.`r`n" +
-                "- Se C:\ProgramData\nginx-acesso-restrito-ip foi apagada: copie o conteudo de maquina-e-esus\ de volta`r`n" +
-                "  para essa pasta. Depois de desinstalar e instalar de novo (comeca do zero), o restaurador`r`n" +
-                "  (menu Iniciar > Sentinela Lite > Restaurar backup) tambem encontra o backup aqui.`r`n" +
-                "- Voltar so o e-SUS ao original: powershell -ExecutionPolicy Bypass -File `"$Pasta\proxy\scripts\esus-preparar.ps1`" reverter`r`n"
-        [IO.File]::WriteAllText((Join-Path $dst 'LEIA-ME.txt'), $leia, $utf8)
-        Write-Passo "Copia dos backups na area de trabalho: $dst"
-    } catch { Write-Passo "AVISO: nao consegui copiar os backups para a area de trabalho ($($_.Exception.Message))." }
+        $o = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'espelhar-backups.ps1') -Pasta $Pasta | Out-String
+        Write-Passo $o.Trim()
+    } catch { Write-Passo "AVISO: nao consegui fazer a segunda copia dos backups ($($_.Exception.Message))." }
 }
 
 try {
@@ -434,7 +410,7 @@ try {
     $c = Invoke-Ps (Join-Path $Pasta 'acesso-restrito.ps1') @('diagnostico')
     if ($c -ne 0) { Write-Passo "AVISO: o diagnostico encontrou problema(s): veja $Pasta\logs\diagnostico.txt" } else { Write-Passo 'Diagnostico: tudo certo.' }
 
-    Copy-BackupAreaDeTrabalho
+    Copy-BackupRedundante
     if ($avisoFirewall) { Write-Passo '=== Concluido COM AVISO (firewall desligado) ==='; exit 2 }
     Write-Passo '=== Concluido ==='
     exit 0
@@ -444,6 +420,6 @@ try {
         Write-Passo 'Revertendo tambem o e-SUS (mudado nesta execucao)...'
         Invoke-Ps (Join-Path $PSScriptRoot 'esus-preparar.ps1') @('reverter', '-Backup', (Split-Path $script:esusMexido -Leaf)) | Out-Null
     }
-    Copy-BackupAreaDeTrabalho
+    Copy-BackupRedundante
     exit 1
 }

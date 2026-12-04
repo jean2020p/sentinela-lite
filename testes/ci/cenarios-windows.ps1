@@ -644,14 +644,18 @@ $p = Start-Process "$N\nginx-acesso-restrito-desinstalar.exe" -ArgumentList @('/
 Confere 'servico removido' 'False' ([bool](Get-Service nginx-acesso-restrito -ErrorAction SilentlyContinue))
 Confere 'pasta do programa removida' 'False' (Test-Path "$N\nginx.exe")
 Confere 'backup da desinstalacao no ProgramData' 'True' ((@(Get-ChildItem "$env:ProgramData\nginx-acesso-restrito-ip" -Directory -Filter 'backup-desinstalacao-*' -ErrorAction SilentlyContinue).Count) -gt 0)
-Confere 'copia do backup na area de trabalho' 'True' (Test-Path (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Backup nginx-acesso-restrito\maquina-e-esus'))
-$copia = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Backup nginx-acesso-restrito'
-Confere 'area de trabalho: sem keystore do e-SUS (.p12/.pfx/certmgr-config)' '0' (@(Get-ChildItem $copia -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\.(p12|pfx|jks|key)$' -or $_.Name -eq 'certmgr-config' }).Count)
-Confere 'area de trabalho: sem tokens dos agentes' '0' (@(Get-ChildItem $copia -Recurse -Force -Filter 'agentes.conf' -ErrorAction SilentlyContinue).Count)
 Confere 'atalhos do menu Iniciar removidos' 'False' (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Sentinela Lite")
 $bkD = @(Get-ChildItem $pd -Directory -Filter 'backup-desinstalacao-*' | Sort-Object Name)[-1].FullName
 Confere 'contas do painel levadas para o backup (a maquina fica limpa)' 'False True' "$(Test-Path "$pd\painel") $(Test-Path "$bkD\painel-dados\painel.db")"
-Confere 'area de trabalho: sem contas do painel nem chave do 2FA' '0' (@(Get-ChildItem $copia -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -in 'painel.db', 'chave-2fa', 'painel-segredo' }).Count)
+# segunda copia: C:\sentinela-lite-backup, so de Administradores (com o restaurador, que funciona sem a proxy)
+$copia = Join-Path ($env:SystemDrive + '\') 'sentinela-lite-backup'
+Confere 'segunda copia tem a desinstalacao e o restaurador' 'True True' "$(Test-Path (Join-Path $copia (Split-Path $bkD -Leaf))) $(Test-Path "$copia\restaurar-backup.exe")"
+$aclC = Get-Acl $copia
+$sids = @($aclC.Access | ForEach-Object { try { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch { "$($_.IdentityReference)" } } | Sort-Object -Unique)
+Confere 'segunda copia: so SYSTEM e Administradores (dono Administradores)' 'S-1-5-18 S-1-5-32-544 S-1-5-32-544' "$($sids -join ' ') $($aclC.GetOwner([Security.Principal.SecurityIdentifier]).Value)"
+Confere 'segunda copia: usuario comum nao le' 'False' ([bool](& icacls $copia | Select-String -Pattern 'Users|Usu|Everyone|Todos|Authenticated|Autenticados' -Quiet))
+$p = Start-Process "$copia\restaurar-backup.exe" -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/BACKUP=ultimo') -PassThru; [void]$p.WaitForExit(120000)
+Confere 'restaurar backup do Sentinela sem a proxy: recusado (instale antes)' 'True' ($p.ExitCode -ne 0)
 # como o desinstalador da 1.2.0 deixava: contas do painel no ProgramData. O instalador novo tem de tira-las do caminho
 Move-Item "$bkD\painel-dados" "$pd\painel"
 $p = Start-Process $Instalador -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -PassThru; [void]$p.WaitForExit(900000)
@@ -681,6 +685,11 @@ Confere 'contas do painel de volta (administrador restaurado)' 'False' (Test-Pat
 Secao '12. Instalacao nova sem perguntas: so o painel; o primeiro sistema vem depois'
 $p = Start-Process "$N\nginx-acesso-restrito-desinstalar.exe" -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES') -PassThru; [void]$p.WaitForExit(300000); Start-Sleep 10
 Confere 'desinstalar deixa a maquina sem administrador do painel' 'False' (Test-Path "$env:ProgramData\nginx-acesso-restrito-ip\painel")
+# na raiz do disco qualquer usuario cria pastas: uma "segunda copia" plantada (aqui, uma juncao para
+# outra pasta) tem de ser posta de lado, sem nada gravado no destino dela
+$alvoJ = Join-Path $Trab 'alvo-juncao'; New-Item -ItemType Directory -Force $alvoJ | Out-Null
+Rename-Item $copia 'sentinela-lite-backup-ci-real'
+New-Item -ItemType Junction -Path $copia -Target $alvoJ | Out-Null
 # um SAIS neste servidor (so o .env, com HTTPS proprio na 443): o instalador detecta, guarda o backup e NAO mexe
 New-Item -ItemType Directory -Force 'C:\sais' | Out-Null; Set-Content 'C:\sais\sais.exe' 'x'
 [IO.File]::WriteAllText('C:\sais\.env', "APP_PORT=443`r`nHTTPS_ENABLED=true`r`nSSL_DOMAIN=sais.teste.local`r`nDB_PASS=segredo-de-teste`r`n")
@@ -688,6 +697,8 @@ $saisAntes = (Get-FileHash 'C:\sais\.env').Hash
 $p = Start-Process $Instalador -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -PassThru; [void]$p.WaitForExit(900000)
 Confere 'nova: instalador sem parametros, sem erro' '0' $p.ExitCode
 if ($p.ExitCode -ne 0) { Write-Anotacao 'error' 'instalacao nova' ((@(Get-Content "$N\logs\instalacao.log" -Tail 25 -ErrorAction SilentlyContinue)) -join "`n") }
+Confere 'segunda copia plantada (juncao): posta de lado, recriada, nada gravado no alvo' 'False True 0' `
+    "$([bool]((Get-Item $copia -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) $([bool](Get-ChildItem "$copia.suspeito-*" -Force -ErrorAction SilentlyContinue)) $(@(Get-ChildItem $alvoJ -Force).Count)"
 $envN = Get-Content "$N\proxy\.env" -ErrorAction SilentlyContinue
 Confere 'nova: painel ligado e nenhum sistema' 'True' ((($envN -contains 'PAINEL=1') -and ($envN -contains 'ESUS_ATIVO=0') -and ($envN -contains 'SISTEMAS=ESUS')))
 $ngx = @(Get-Process nginx -ErrorAction SilentlyContinue | ForEach-Object Id)
@@ -724,6 +735,18 @@ Confere 'primeiro sistema aplicado (config aplicar, como o painel)' 'True' ($o -
 if ($o -notmatch 'OK: configuracao aplicada') { Write-Anotacao 'error' 'config aplicar (primeiro sistema)' $o }
 Confere 'primeiro sistema: /reset bloqueado de fora' '404' (Get-Cod $Fora '/reset')
 Confere 'primeiro sistema: e-SUS abre de fora pela proxy' '200' (Get-Cod $Fora '/')
+
+Secao '13. Restaurador, linha 1: voltar ao estado original (tudo como antes do Sentinela)'
+$fwAntes = @(Get-ChildItem "$pd\estado-original\firewall-antes-de-voltar-*.wfw" -ErrorAction SilentlyContinue).Count
+$p = Start-Process "$N\nginx-acesso-restrito-restaurar.exe" -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/ORIGINAL=1') -PassThru; [void]$p.WaitForExit(900000); Start-Sleep 10
+Confere 'estado original: sem erro' '0' $p.ExitCode
+if ($p.ExitCode -ne 0) { Write-Anotacao 'error' 'restaurador /ORIGINAL=1' ((Get-ChildItem $env:TEMP -Filter 'Setup Log*.txt' | Sort-Object LastWriteTime | Select-Object -Last 1 | Get-Content -Tail 30) -join "`n") }
+Confere 'estado original: proxy removida (servico e registro)' 'False False' "$([bool](Get-Service nginx-acesso-restrito -ErrorAction SilentlyContinue)) $(Test-Path 'HKLM:\SOFTWARE\nginx-acesso-restrito-ip')"
+Confere 'estado original: firewall de volta, a politica de antes guardada' 'True' ((@(Get-ChildItem "$pd\estado-original\firewall-antes-de-voltar-*.wfw" -ErrorAction SilentlyContinue).Count) -gt $fwAntes)
+Confere 'estado original: configuracao da proxy guardada num backup de desinstalacao' 'True' ((@(Get-ChildItem $pd -Directory -Filter 'backup-desinstalacao-*').Count) -gt 0)
+Confere 'estado original: e-SUS segue no ar (8080 direto)' '200' (& curl.exe -s -m 10 -o NUL -w '%{http_code}' http://127.0.0.1:8080/ 2>$null)
+$p = Start-Process "$copia\restaurar-backup.exe" -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/ORIGINAL=1') -PassThru; [void]$p.WaitForExit(300000)
+Confere 'estado original sem a proxy instalada (pela segunda copia): funciona' '0' $p.ExitCode
 
 Set-Simulador $false
 Write-Host ''; Write-Host "=================== RESULTADO: $($script:ok) OK, $($script:falhou) falha(s) ==================="

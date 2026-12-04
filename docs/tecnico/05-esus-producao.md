@@ -61,6 +61,7 @@ ginx-acesso-restrito\proxy\scripts\esus-preparar.ps1" verificar`
 | Rollback completo, incluindo o `/etc/nginx` inteiro de antes | `sudo /var/backups/acesso-restrito/reverter.sh --original --confirmar` |
 | Tirar a proxy mas manter o e-SUS como está | `sudo acesso-restrito desinstalar --manter-esus` |
 | Desfazer a desinstalação | instale de novo e rode `sudo acesso-restrito restaurar` (`--ultimo` = a última desinstalação) |
+| Tudo como antes do Sentinela, com ou sem a proxy instalada | `sudo acesso-restrito restaurar --original` (sem a proxy: `sudo /var/backups/acesso-restrito/restaurar.sh --original`) |
 | Voltar só o e-SUS ao original | painel → **Backups** → parte 1 → **Restaurar este**, ou `sudo /var/backups/acesso-restrito/esus-preparar.sh reverter` |
 | Voltar só a configuração da proxy (ex.: depois de uma mudança errada) | `sudo /var/backups/acesso-restrito/reverter.sh --ultimo` |
 | Desfazer uma reversão | o comando exato aparece na mensagem final de cada reversão |
@@ -81,7 +82,8 @@ ginx-acesso-restrito\proxy\scripts\esus-preparar.ps1" verificar`
 | Tirar a proxy mas manter o e-SUS como está | `nginx-acesso-restrito-desinstalar.exe /MANTER_ESUS=1` |
 | Voltar só o e-SUS ao original | painel → **Backups** → parte 1 → **Restaurar este**, ou `powershell -ExecutionPolicy Bypass -File "C:\Program Files\nginx-acesso-restrito\proxy\scripts\esus-preparar.ps1" reverter` |
 | Voltar só a configuração da proxy | menu Iniciar → *Backups e reversão* (`reverter.ps1 -Ultimo` ou `-Backup <nome>`) |
-| Desfazer a desinstalação | instale de novo (começa do zero) e rode menu Iniciar → *Restaurar backup* (`nginx-acesso-restrito-restaurar.exe /VERYSILENT /BACKUP=ultimo` em lote) |
+| Desfazer a desinstalação | instale de novo (começa do zero) e rode menu Iniciar → *Restaurar backup* → *Restaurar um backup do Sentinela* (`/VERYSILENT /BACKUP=ultimo` em lote) |
+| Tudo como antes do Sentinela, com ou sem a proxy instalada | *Restaurar backup* → *Voltar ao estado original* (sem a proxy: `C:\sentinela-lite-backup\restaurar-backup.exe`) |
 | Firewall do Windows como era antes da 1ª instalação | `netsh advfirewall import "C:\ProgramData\nginx-acesso-restrito-ip\estado-original\firewall.wfw"` |
 
 **Depois de reverter**, o e-SUS volta a usar o SSL próprio (certmgr) e a porta de antes. Se ele usava a porta 80/443, a proxy precisa estar removida (os comandos acima já fazem nessa ordem).

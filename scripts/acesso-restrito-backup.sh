@@ -173,34 +173,32 @@ ar_estado_original() {
   echo "Estado original do servidor guardado em $d (nunca é apagado)."
 }
 
-# Lê uma chave de info.txt SEM executar o arquivo (valores podem ter espaços)
-# Cópia REDUNDANTE dos backups na pasta pessoal do administrador que rodou o sudo
-# (~/backup-nginx-acesso-restrito). Se alguém apagar /var/backups/acesso-restrito, sobra
-# esta. Sem sudo: /root. A pasta é do ROOT (700): contém as chaves dos certificados, e um
-# programa do usuário não pode trocá-la por um link nem plantar um backup para ser
-# restaurado como root (se ela não for do root, é posta de lado e recriada).
+# Segunda cópia dos backups num lugar fixo, só do root (700): /etc/sentinela-lite-backup (no Windows,
+# C:\sentinela-lite-backup). Se alguém apagar /var/backups/acesso-restrito, sobra esta. Leva também
+# os scripts (reverter.sh, desinstalar.sh, restaurar.sh): o restaurador funciona a partir dela.
+AR_ESPELHO="${AR_ESPELHO:-/etc/sentinela-lite-backup}"
 ar_espelhar() {
-  local u="${SUDO_USER:-root}" casa destino
-  casa="$(getent passwd "$u" | cut -d: -f6)"; [ -n "$casa" ] && [ -d "$casa" ] || casa=/root
-  destino="$casa/backup-nginx-acesso-restrito"
+  local destino="$AR_ESPELHO"
   [ -d "$AR_BACKUPS" ] || return 0
   if [ -L "$destino" ] || { [ -e "$destino" ] && [ "$(stat -c %u "$destino")" != 0 ]; }; then
-    mv -T "$destino" "$destino.suspeito-$(date +%Y%m%d%H%M%S)" 2>/dev/null || { echo "AVISO: $destino não é do root; cópia redundante não feita" >&2; return 0; }
+    mv -T "$destino" "$destino.suspeito-$(date +%Y%m%d%H%M%S)" 2>/dev/null || { echo "AVISO: $destino não é do root; segunda cópia não feita" >&2; return 0; }
     echo "AVISO: $destino não era do root (ou era um link); posto de lado e recriado." >&2
   fi
   install -d -m 700 -o root -g root "$destino" || return 0
   cp -a "$AR_BACKUPS/." "$destino/" 2>/dev/null || { echo "AVISO: não consegui copiar os backups para $destino" >&2; return 0; }
   {
-    echo "Cópia redundante de $AR_BACKUPS (backups da proxy nginx-acesso-restrito-ip)."
-    echo "Atualizada a cada instalação e reversão. Última: $(date '+%d/%m/%Y %H:%M:%S')"
+    echo "Segunda cópia dos backups do Sentinela Lite (a primeira fica em $AR_BACKUPS)."
+    echo "Atualizada a cada instalação, reversão e desinstalação. Última: $(date '+%d/%m/%Y %H:%M:%S')"
     echo
-    echo "ATENÇÃO: contém as chaves dos certificados. Só o root lê (use sudo). Não compartilhe."
+    echo "ATENÇÃO: contém as chaves dos certificados e as contas do painel. Só o root lê. Não compartilhe."
     echo
-    echo "Antes de restaurar, confira que a pasta é do root:  sudo ls -ld $destino   (dono: root)"
+    echo "Restaurador (duas linhas):  sudo $destino/restaurar.sh"
+    echo "  1) estado original: tudo como antes do Sentinela (com ou sem a proxy instalada)"
+    echo "  2) backup do Sentinela: a configuração da proxy (só com a proxy instalada)"
     echo "Se $AR_BACKUPS foi apagada:  sudo cp -a $destino/. $AR_BACKUPS/"
-    echo "Depois:                      sudo $AR_BACKUPS/reverter.sh   (lista e restaura)"
+    echo "No Windows, a cópia equivalente fica em C:\sentinela-lite-backup."
   } > "$destino/LEIA-ME.txt"
-  echo "Cópia dos backups em $destino"
+  echo "Segunda cópia dos backups em $destino"
   return 0
 }
 
@@ -230,6 +228,7 @@ ar_arquivar_sentinela() {
   ar_limpar_sentinela; printf '%s\n' "$d"
 }
 
+# Lê uma chave de info.txt SEM executar o arquivo (valores podem ter espaços)
 ar_info() { sed -n "s/^$2=//p" "$1" 2>/dev/null | head -1; }
 
 ar_listar() {

@@ -262,11 +262,13 @@ begin
   if melhor <> '' then Result := base + melhor;
 end;
 
-{ Procura no ProgramData e, se essa pasta tiver sido apagada, na cópia redundante da
-  área de trabalho (feita pelo configurador e pelo desinstalador). }
+{ Procura no ProgramData e, se essa pasta tiver sido apagada, na segunda cópia
+  (C:\sentinela-lite-backup; até a 1.2.0, na área de trabalho). Só para lembrar na página final. }
 function UltimoBackupDesinstalacao(): string;
 begin
   Result := BackupDesinstalacaoEm(ExpandConstant('{commonappdata}\nginx-acesso-restrito-ip') + '\');
+  if Result = '' then
+    Result := BackupDesinstalacaoEm(ExpandConstant('{sd}\sentinela-lite-backup') + '\');
   if Result = '' then
     Result := BackupDesinstalacaoEm(ExpandConstant('{userdesktop}\Backup nginx-acesso-restrito\maquina-e-esus') + '\');
 end;

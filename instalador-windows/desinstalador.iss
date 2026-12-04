@@ -64,8 +64,8 @@ ButtonInstall=&Desinstalar
 WizardInstalling=Desinstalando
 InstallingLabel=Aguarde enquanto a proxy é removida.
 FinishedHeadingLabel=Desinstalação concluída
-FinishedLabelNoIcons=A proxy foi removida. O backup da configuração ficou em ProgramData\nginx-acesso-restrito-ip.%n%nInstalando de novo, tudo começa do zero (configuração inicial e chave de instalação novas). Para voltar à configuração de antes: instale e rode menu Iniciar > Sentinela Lite > Restaurar backup. O estado original da máquina (inclusive a política do Firewall do Windows) está em ProgramData\nginx-acesso-restrito-ip\estado-original.
-FinishedLabel=A proxy foi removida. O backup da configuração ficou em ProgramData\nginx-acesso-restrito-ip.%n%nInstalando de novo, tudo começa do zero (configuração inicial e chave de instalação novas). Para voltar à configuração de antes: instale e rode menu Iniciar > Sentinela Lite > Restaurar backup. O estado original da máquina (inclusive a política do Firewall do Windows) está em ProgramData\nginx-acesso-restrito-ip\estado-original.
+FinishedLabelNoIcons=A proxy foi removida. O backup da configuração ficou em ProgramData\nginx-acesso-restrito-ip, com uma segunda cópia em C:\sentinela-lite-backup.%n%nInstalando de novo, tudo começa do zero (configuração inicial e chave de instalação novas). Para voltar à configuração da proxy de antes: instale e rode menu Iniciar > Sentinela Lite > Restaurar backup.%n%nPara deixar a máquina como antes do Sentinela (inclusive o Firewall do Windows): C:\sentinela-lite-backup\restaurar-backup.exe > Voltar ao estado original.
+FinishedLabel=A proxy foi removida. O backup da configuração ficou em ProgramData\nginx-acesso-restrito-ip, com uma segunda cópia em C:\sentinela-lite-backup.%n%nInstalando de novo, tudo começa do zero (configuração inicial e chave de instalação novas). Para voltar à configuração da proxy de antes: instale e rode menu Iniciar > Sentinela Lite > Restaurar backup.%n%nPara deixar a máquina como antes do Sentinela (inclusive o Firewall do Windows): C:\sentinela-lite-backup\restaurar-backup.exe > Voltar ao estado original.
 
 [Code]
 var
@@ -184,22 +184,13 @@ begin
       '-NoProfile -ExecutionPolicy Bypass -File "' + Pasta + '\proxy\scripts\sais-preparar.ps1" reverter original');
   end;
 
-  { 3c) cópia REDUNDANTE dos backups (inclusive o desta desinstalação e o do e-SUS) na
-    área de trabalho de quem desinstala: se alguém apagar o ProgramData, sobra esta.
-    Sem segredos: chaves dos certificados e tokens dos agentes ficam só no ProgramData. }
-  WizardForm.StatusLabel.Caption := 'Copiando os backups para a área de trabalho...';
-  RunHidden(ExpandConstant('{sys}\robocopy.exe'), '"' + ExpandConstant('{commonappdata}\nginx-acesso-restrito-ip') + '" "' +
-    ExpandConstant('{userdesktop}\Backup nginx-acesso-restrito\maquina-e-esus') + '" /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP /XD ssl quarentena certmgr-config /XF agentes.conf *.key *-key.pem privkey.pem *.p12 *.pfx *.jks remover-pasta.bat painel.db chave-2fa painel-segredo');
-  SaveStringToFile(ExpandConstant('{userdesktop}\Backup nginx-acesso-restrito\LEIA-ME-desinstalacao.txt'),
-    'O Sentinela Lite (proxy de proteção do e-SUS) foi desinstalado em ' + GetDateTimeString('dd/mm/yyyy hh:nn', '/', ':') + '.' + #13#10#13#10 +
-    'maquina-e-esus\ é a cópia de C:\ProgramData\nginx-acesso-restrito-ip, com o backup desta desinstalação' + #13#10 +
-    '(backup-desinstalacao-*), o estado original da máquina e o backup do e-SUS.' + #13#10#13#10 +
-    'Para DESFAZER a desinstalação: instale o Sentinela Lite de novo (ele começa do zero) e rode' + #13#10 +
-    'menu Iniciar > Sentinela Lite > Restaurar backup. Ele procura o backup no ProgramData e,' + #13#10 +
-    'se essa pasta tiver sido apagada, aqui na área de trabalho.' + #13#10#13#10 +
-    'Esta cópia NÃO tem as chaves dos certificados, os tokens dos agentes das UBS nem as contas do painel' + #13#10 +
-    '(ficam só no ProgramData). Restaurando daqui, o certificado é emitido de novo automaticamente,' + #13#10 +
-    'cada agente precisa de token novo e o painel pede um administrador novo.' + #13#10, False);
+  { 3c) segunda cópia dos backups (inclusive o desta desinstalação) num lugar fixo, só de
+    Administradores: C:\sentinela-lite-backup (no Linux, /etc/sentinela-lite-backup). Se alguém
+    apagar o ProgramData, sobra esta; o restaurador procura nas duas. }
+  WizardForm.StatusLabel.Caption := 'Copiando os backups para ' + ExpandConstant('{sd}') + '\sentinela-lite-backup...';
+  if FileExists(Pasta + '\proxy\scripts\espelhar-backups.ps1') then
+    RunHidden(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -ExecutionPolicy Bypass -File "' + Pasta + '\proxy\scripts\espelhar-backups.ps1" -Pasta "' + Pasta + '"');
 
   { 4) apaga a pasta: relay .bat que espera o exe destravar e se autoapaga. Fica na pasta
     protegida do ProgramData (só administradores): no TEMP do usuário, um programa dele
@@ -213,7 +204,7 @@ begin
     ':laco' + #13#10 +
     'timeout /t 2 /nobreak >nul' + #13#10 +
     'rmdir /s /q "' + Pasta + '" 2>nul' + #13#10 +
-    'if exist "' + Pasta + '" ( set /a n+=1 & if %n% lss 60 goto laco )' + #13#10 +
+    'if exist "' + Pasta + '" ( set /a n+=1 & if %n% lss 900 goto laco )' + #13#10 +
     'del "%~f0"' + #13#10, False);
   Exec(ExpandConstant('{cmd}'), '/c "' + bat + '"', '', SW_HIDE, ewNoWait, rc);
 end;

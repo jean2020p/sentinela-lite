@@ -118,7 +118,7 @@ fi
 ar_caminhos_validos || exit 1
 ar_estado_original   # 1ª vez: fotografia do servidor antes da proxy (nunca apagada)
 BK="$(ar_backup antes-da-instalacao)"
-install -m 755 acesso-restrito-backup.sh reverter.sh desinstalar.sh esus-preparar.sh sais-preparar.sh sentinela-backup.py "$AR_BACKUPS/"
+install -m 755 acesso-restrito-backup.sh reverter.sh desinstalar.sh restaurar.sh esus-preparar.sh sais-preparar.sh sentinela-backup.py "$AR_BACKUPS/"
 ESUS_MEXIDO=""   # backup do e-SUS feito NESTA instalação (para reverter se algo falhar)
 echo "Backup em $BK"
 falhou() {

@@ -534,6 +534,7 @@ function New-Alvo([string]$alvo) {
         Copy-Item (Join-Path $PSScriptRoot 'scripts\instalar-nginx-oficial.sh') "$base\instalar-nginx-oficial.sh" -Force
         Copy-Item (Join-Path $PSScriptRoot 'scripts\reverter.sh') "$base\reverter.sh" -Force
         Copy-Item (Join-Path $PSScriptRoot 'scripts\desinstalar.sh') "$base\desinstalar.sh" -Force
+        Copy-Item (Join-Path $PSScriptRoot 'scripts\restaurar.sh') "$base\restaurar.sh" -Force
         Copy-Item (Join-Path $PSScriptRoot 'scripts\acesso-restrito-backup.sh') "$base\acesso-restrito-backup.sh" -Force
         Copy-Item (Join-Path $PSScriptRoot 'scripts\acesso-restrito-ferramenta.sh') "$base\acesso-restrito-ferramenta.sh" -Force
     } else {

@@ -2,14 +2,15 @@
 # Sentinela Lite - desinstalar no Linux (o mesmo que o desinstalador do Windows).
 #
 # Uso (como root):
-#   sudo acesso-restrito desinstalar [--sim] [--manter-esus]
-#   sudo /var/backups/acesso-restrito/desinstalar.sh [--sim] [--manter-esus]
+#   sudo acesso-restrito desinstalar [--sim] [--manter-esus] [--original]
+#   sudo /var/backups/acesso-restrito/desinstalar.sh [--sim] [--manter-esus] [--original]
 #
 #   1) guarda a configuração do Sentinela (.env, configuração e contas do painel, zonas,
 #      bloqueios, páginas próprias) num backup do Sentinela "desinstalacao";
 #   2) remove a proxy (reverter.sh --remover): configuração do nginx, serviços, firewall,
 #      confinamento e atualização automática. O e-SUS e o SAIS voltam ao estado original
-#      (--manter-esus deixa os dois como estão);
+#      (--manter-esus deixa os dois como estão). Com --original (usado pelo restaurador, linha
+#      "estado original"), o /etc/nginx inteiro volta ao de antes da primeira instalação;
 #   3) remove o painel (programa, serviço e conta de sistema) e tira a configuração do lugar.
 #
 # Instalando de novo, tudo começa do zero (configuração inicial e chave de instalação novas).
@@ -20,15 +21,23 @@ DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 . "$DIR/acesso-restrito-backup.sh"
 [ "$(id -u)" = 0 ] || { echo "Execute como root:  sudo $0"; exit 1; }
 
-sim=0; extra=()
+sim=0; extra=(); modo=(--remover)
 for a in "$@"; do
   case "$a" in
     --sim) sim=1 ;;
     --manter-esus) extra+=(--manter-esus) ;;
-    *) echo "Uso: sudo $0 [--sim] [--manter-esus]"; exit 1 ;;
+    --original) modo=(--original --confirmar) ;;
+    *) echo "Uso: sudo $0 [--sim] [--manter-esus] [--original]"; exit 1 ;;
   esac
 done
 
+# --original sem /etc/nginx registrado de antes (o nginx foi instalado pelo próprio Sentinela):
+# remove a proxy; o nginx continua instalado (sem nenhum site da proxy)
+nota_nginx=""
+if [ "${modo[0]}" = --original ] && [ ! -f "$AR_BACKUPS/estado-original/etc-nginx.tgz" ]; then
+  modo=(--remover)
+  nota_nginx="O nginx não existia antes do Sentinela (foi instalado por ele): continua instalado, sem a proxy. Para tirá-lo: apt remove nginx (ou dnf remove nginx)."
+fi
 ca="$(ar_caminhos_atuais | head -1)"   # CONF_DIR da instalação
 if [ ! -x /usr/local/sbin/acesso-restrito ] && [ ! -f /etc/sentinela-lite/sentinela.env ] && [ ! -d "$ca" ]; then
   echo "O Sentinela Lite não está instalado neste servidor."; exit 1
@@ -60,7 +69,7 @@ if [ -f "$DIR/sentinela-backup.py" ]; then
 fi
 
 # 2) a proxy (e o e-SUS/SAIS de volta ao original)
-"$DIR/reverter.sh" --remover "${extra[@]}" || { echo "ERRO na remoção da proxy (veja acima). O backup da configuração continua em ${bk:-$AR_BACKUPS}." >&2; exit 1; }
+"$DIR/reverter.sh" "${modo[@]}" "${extra[@]}" || { echo "ERRO na remoção da proxy (veja acima). O backup da configuração continua em ${bk:-$AR_BACKUPS}." >&2; exit 1; }
 
 # 3) o painel: programa, serviço (o reverter já o parou) e conta de sistema; o que sobrou de
 #    configuração "viva" sai do lugar (a cópia está no backup do passo 1)
@@ -86,6 +95,8 @@ echo " Sentinela Lite desinstalado."
 echo " Instalando de novo, tudo começa do zero (configuração inicial e chave de"
 echo " instalação novas). Para voltar à configuração de antes, depois de instalar:"
 echo "   sudo acesso-restrito restaurar"
-echo " Os backups ficam em $AR_BACKUPS."
+echo " Restaurador sem a proxy (estado original): sudo $AR_BACKUPS/restaurar.sh --original"
+echo " Os backups ficam em $AR_BACKUPS (segunda cópia em $AR_ESPELHO)."
+[ -n "$nota_nginx" ] && echo " $nota_nginx"
 echo "=============================================================="
 exit 0

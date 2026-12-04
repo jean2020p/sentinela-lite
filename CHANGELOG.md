@@ -27,10 +27,11 @@ A configuração passa a ser feita **pelo navegador**, no painel administrativo.
 
 **Desinstalar, reinstalar e restaurar (Windows e Linux, o mesmo comportamento)**
 - **Instalar depois de desinstalar começa do zero**, como a primeira instalação: sem sistema cadastrado, com a configuração inicial e uma chave de instalação nova. Antes, a reinstalação mantinha as contas do painel e parte da configuração mesmo quando se escolhia não restaurar.
-- **Restaurador (novo):** volta a configuração de antes de uma desinstalação, ou qualquer backup do Sentinela. No Windows é um assistente próprio (menu Iniciar → **Restaurar backup**, também avulso em Releases); no Linux, `sudo acesso-restrito restaurar`. Guarda o estado atual antes e volta sozinho se a configuração não subir. O instalador não pergunta mais se quer restaurar.
+- **Restaurador (novo), com duas linhas:** **voltar ao estado original** (tudo como antes do Sentinela, com ou sem a proxy instalada) e **restaurar um backup do Sentinela** (a configuração da proxy, por exemplo a de antes de uma desinstalação; só com a proxy instalada, e sem ela avisa para instalar primeiro). No Windows é um assistente próprio (menu Iniciar → **Restaurar backup**, também avulso em Releases); no Linux, `sudo acesso-restrito restaurar`. Guarda o estado atual antes de mudar qualquer coisa. O instalador não pergunta mais se quer restaurar.
 - **Desinstalador no Linux (novo):** `sudo acesso-restrito desinstalar`, como o do Windows. Guarda a configuração (com as contas do painel) num backup, remove a proxy e o painel e devolve o e-SUS e o SAIS ao original.
 - **Reinstalar por cima (reparar)** troca só os arquivos do programa: configuração, certificados e backups ficam como estão. No Linux, o instalador também reconhece a instalação existente quando o pacote novo está em outra pasta.
-- Os backups das desinstalações nunca são descartados pela limpeza automática. A cópia dos backups na área de trabalho (Windows) deixou de levar as contas do painel e a chave do 2FA.
+- **Segunda cópia dos backups num lugar fixo:** `C:\sentinela-lite-backup` no Windows (antes, a área de trabalho) e `/etc/sentinela-lite-backup` no Linux (antes, a pasta pessoal). Só administrador/root abre; leva também o restaurador, que funciona sem a proxy. Uma pasta com esse nome plantada por outro usuário é posta de lado.
+- Os backups das desinstalações nunca são descartados pela limpeza automática.
 
 **Hora oficial de Brasília (novo)**
 - A proxy e os agentes não dependem mais do relógio da máquina. Eles consultam a hora em Google, Microsoft, Cloudflare e NTP.br e usam a mediana das fontes que concordam. A diferença é compensada só dentro do Sentinela, sem mexer no relógio do sistema.

@@ -19,8 +19,9 @@
 #                                          backups dos sistemas (o "original" = antes do Sentinela) e do Sentinela
 #   .\acesso-restrito.ps1 backups exportar <arq-senha> <saida> | importar <arq-senha> <pacote>
 #                                          pacote de migracao (cifrado com senha) para outro servidor
-#   .\acesso-restrito.ps1 restaurar [--ultimo|<nome>]   restaurador: volta a configuracao do Sentinela a um
-#                                          backup (o de uma desinstalacao ou outro); sem nome abre o assistente
+#   .\acesso-restrito.ps1 restaurar        restaurador (assistente), com duas linhas de restauracao:
+#   .\acesso-restrito.ps1 restaurar --original --sim   1) estado original: tudo como antes do Sentinela (remove a proxy)
+#   .\acesso-restrito.ps1 restaurar --ultimo|<nome>    2) backup do Sentinela (o de uma desinstalacao ou outro)
 #   .\acesso-restrito.ps1 desinstalar [--sim] [--manter-esus]   desinstalador (a proxima instalacao comeca do zero)
 #   --cliente <C>  (com CLIENTES no .env): liberar, bloquear, desbloquear, remover e agente agem
 #                  no cliente C: zona C__<ZONA>, lista de bloqueio do cliente, unidade C__<UNIDADE>
@@ -983,6 +984,11 @@ switch ($Acao) {
         $exe = Join-Path $Pasta 'nginx-acesso-restrito-restaurar.exe'
         if (-not (Test-Path $exe)) { Write-Host "ERRO: $exe nao encontrado (reinstale a versao nova)."; exit 1 }
         if (-not $Ip) { Start-Process $exe; exit 0 }
+        if ($Ip -eq '--original') {   # tudo como antes do Sentinela: a proxy e removida antes
+            if ($Arg3 -ne '--sim') { Write-Host 'Voltar ao estado original REMOVE a proxy e devolve o e-SUS, o SAIS e o Firewall do Windows ao original. Para confirmar: .\acesso-restrito.ps1 restaurar --original --sim'; exit 1 }
+            $p = Start-Process $exe -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/ORIGINAL=1') -PassThru -Wait
+            Write-Host $(if ($p.ExitCode -eq 0) { 'OK: tudo de volta ao estado original.' } else { "ERRO: a volta ao estado original nao foi completa (codigo $($p.ExitCode))." }); exit $p.ExitCode
+        }
         $b = $(if ($Ip -eq '--ultimo') { 'ultimo' } else { $Ip })
         Write-Host "Restaurando $b (leva alguns minutos: a configuracao e reaplicada)..."
         $p = Start-Process $exe -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', "/BACKUP=$b") -PassThru -Wait

@@ -154,8 +154,7 @@ cp "$TRAB/.env" "$TRAB/repo/.env"
 confere "mudar a configuração (o .env da pasta vale)" 0 "$r"
 [ "$r" = 0 ] || { tail -30 "$TRAB/instalar.log"; anota error "log do instalar.sh" "$(tail -25 "$TRAB/instalar.log")"; }
 confere "nginx sem vulnerabilidades conhecidas" 0 "$(/etc/nginx/acesso-restrito/verificar-nginx.sh >/dev/null 2>&1; echo $?)"
-casa="$(getent passwd "${SUDO_USER:-root}" | cut -d: -f6)"
-confere "cópia redundante dos backups (pasta pessoal)" sim "$([ -d "${casa:-/root}/backup-nginx-acesso-restrito" ] && echo sim || echo nao)"
+confere "segunda cópia dos backups em /etc/sentinela-lite-backup (só do root)" "700 root" "$(stat -c '%a %U' /etc/sentinela-lite-backup 2>/dev/null)"
 acesso-restrito diagnostico > "$TRAB/diag.txt" 2>&1; r=$?
 confere "diagnóstico sem erros" 0 "$r"; [ "$r" = 0 ] || { grep ERRO "$TRAB/diag.txt"; anota error "diagnóstico" "$(grep ERRO "$TRAB/diag.txt")"; }
 VS=/etc/nginx/acesso-restrito/versao.env; HV=/var/backups/acesso-restrito/versao-historico.log; TAB=$'\t'
@@ -791,11 +790,23 @@ confere "backup da desinstalação (com .env e contas do painel)" "sim sim sim" 
 confere ".env da pasta do pacote renomeado (instalar dali começa do zero)" "nao sim" \
   "$([ -f "$TRAB/repo-novo/.env" ] && echo sim || echo nao) $(ls "$TRAB"/repo-novo/.env.desinstalado-* >/dev/null 2>&1 && echo sim || echo nao)"
 confere "nginx segue válido depois de desinstalar" 0 "$(nginx -t >/dev/null 2>&1; echo $?)"
+confere "segunda cópia tem a desinstalação e o restaurador" "sim sim"   "$(ls -d /etc/sentinela-lite-backup/sentinela/2*-desinstalacao* >/dev/null 2>&1 && echo sim || echo nao) $([ -x /etc/sentinela-lite-backup/restaurar.sh ] && echo sim || echo nao)"
+s="$("$BKR/restaurar.sh" --ultimo </dev/null 2>&1)"; r=$?
+confere "restaurar backup do Sentinela sem a proxy: avisa para instalar antes" "1 sim" "$r $(grep -q 'não está instalado' <<<"$s" && echo sim || echo nao)"
 (cd "$TRAB/repo-novo" && ./instalar-linux.sh </dev/null >"$TRAB/reinst2.log" 2>&1); r=$?
 confere "instalar de novo na mesma pasta: sem erro" 0 "$r"
 [ "$r" = 0 ] || anota error "instalar-linux.sh (depois de desinstalar)" "$(tail -25 "$TRAB/reinst2.log")"
 s="$(acesso-restrito painel setup 2>&1)"
 confere "de novo do zero: chave de instalação nova" sim "$(grep -q '^CHAVE DE INSTALAÇÃO: ' <<<"$s" && echo sim || echo nao)"
+s="$(acesso-restrito restaurar --original </dev/null 2>&1)"; r=$?
+confere "estado original sem confirmação é recusado (nada muda)" "1 sim" "$r $([ -x /usr/local/sbin/acesso-restrito ] && echo sim || echo nao)"
+s="$(acesso-restrito restaurar --original --sim </dev/null 2>&1)"; r=$?
+confere "restaurador, linha 1: voltar ao estado original" 0 "$r"
+[ "$r" = 0 ] || anota error "restaurar --original" "$(tail -25 <<<"$s")"
+confere "estado original: proxy, painel e configuração fora" "nao nao nao"   "$([ -e /usr/local/sbin/acesso-restrito ] && echo sim || echo nao) $([ -d /etc/nginx/acesso-restrito ] && echo sim || echo nao) $([ -e /etc/sentinela-lite/sentinela.env ] && echo sim || echo nao)"
+confere "estado original: nginx válido" 0 "$(nginx -t >/dev/null 2>&1; echo $?)"
+s="$("$BKR/restaurar.sh" --original --sim </dev/null 2>&1)"; r=$?
+confere "estado original sem a proxy instalada (de novo): funciona" 0 "$r"
 
 simulador desliga
 echo; echo "=================== RESULTADO: $ok OK, $falhou falha(s) ==================="

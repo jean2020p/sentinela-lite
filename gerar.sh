@@ -282,6 +282,7 @@ geo \$ar_pais_ok { default 1; }")"
   grava "$cfg_out/real-ip.conf" "$real_ip"
 
   local le_lista="" guardas=0 ativos=0 portas="" portas_sis="" doms_sis=""
+  mkdir -p "$cfg_out/sistemas"   # existe mesmo sem nenhum sistema (instalação nova): a instalação copia a pasta
   while read -r P; do
     exige SISTEMAS "$P" '^[A-Z][A-Z0-9_]*$'
     [ "$(val "${P}_ATIVO" 0)" = "1" ] || { [ "$alvo" = linux ] && echo "  - $P: inativo"; continue; }

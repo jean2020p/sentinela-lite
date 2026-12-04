@@ -352,6 +352,7 @@ cmd_consultar() {
   echo "  acesso aos sistemas:"
   local dom z ok sc int2
   for f in "$CONF_DIR"/sistemas/*.conf; do
+    [ -f "$f" ] || continue   # nenhum sistema ainda (instalação nova)
     dom="$(grep -m1 -oE 'server_name [^_][^;]*' "$f" | awk '{print $2}')"
     z="$(sed -n 's/^# ar-zonas: //p' "$f" | head -1)"
     sc="$(sed -n 's/^# ar-cliente: //p' "$f" | head -1)"; [ "$sc" = - ] && sc=""
@@ -382,6 +383,7 @@ cmd_listar() {
   cmd_bloqueios
   echo "SISTEMAS:"
   local f; for f in "$CONF_DIR"/sistemas/*.conf; do
+    [ -f "$f" ] || continue
     printf '  %-40s zonas: %s\n' "$(grep -m1 -oE 'server_name [^_][^;]*' "$f" | awk '{print $2}')" "$(sed -n 's/^# ar-zonas: //p' "$f" | head -1)"
   done
   echo "  (zonas exigidas por sistema: <SISTEMA>_ZONAS no .env; vazio = livre)"

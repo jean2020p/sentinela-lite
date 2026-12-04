@@ -313,6 +313,7 @@ function New-Alvo([string]$alvo) {
     Write-Saida "$cfgOut\real-ip.conf" $realIp
 
     $leLista = @(); $guardas = 0; $ativos = 0; $portas = @(); $portasSis = @(); $domsSis = @()
+    New-Item -ItemType Directory -Force (Join-Path $cfgOut 'sistemas') | Out-Null   # existe mesmo sem nenhum sistema
     foreach ($P in Get-Lista (Get-Valor 'SISTEMAS' 'ESUS,SAIS')) {
         Assert-Formato 'SISTEMAS' $P '^[A-Z][A-Z0-9_]*$'
         if ((Get-Valor "${P}_ATIVO" '0') -ne '1') { if ($alvo -eq 'linux') { Write-Host "  - ${P}: inativo" }; continue }

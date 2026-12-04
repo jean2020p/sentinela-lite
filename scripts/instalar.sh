@@ -393,7 +393,8 @@ elif [ -f "$REM" ] || nft list table inet ar_redes >/dev/null 2>&1; then
   nft delete table inet ar_redes 2>/dev/null || true; echo "Firewall restrito desligado (FIREWALL_RESTRITO=0)."
 fi
 
-grep -h "server_name" "$CONF_DIR"/sistemas/*.conf | sort -u | sed 's/^ */  /'
+sis_pub="$(cat "$CONF_DIR"/sistemas/*.conf 2>/dev/null | grep -h "server_name" | sort -u | sed 's/^ */  /' || true)"
+echo "${sis_pub:-  (nenhum sistema publicado ainda: só o painel administrativo)}"
 
 ar_espelhar   # segunda cópia dos backups, fora de /var/backups
 trap - ERR    # instalação concluída: daqui em diante nada é revertido

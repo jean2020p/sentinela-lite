@@ -36,7 +36,7 @@ info() { sed -n "s/^$2=//p" "$1" 2>/dev/null | head -1; }
 escuta() { # portas em que o processo do serviço do SAIS escuta de verdade
   local pid; pid="$(systemctl show -p MainPID --value "$SVC" 2>/dev/null)"
   { [ -n "$pid" ] && [ "$pid" != 0 ]; } || return 0
-  ss -ltnpH 2>/dev/null | grep -E "pid=$pid[,)]" | awk '{print $4}' | sed -E 's/.*:([0-9]+)$/\1/' | sort -un | paste -sd, -
+  ss -ltnpH 2>/dev/null | grep -E "pid=${pid}[,)]" | awk '{print $4}' | sed -E 's/.*:([0-9]+)$/\1/' | sort -un | paste -sd, -
 }
 estado() { # define SSL (sim|nao), PORTA, DOM, ESCUTA, OCUPA
   PORTA="$(envval APP_PORT)"; PORTA="${PORTA:-3000}"

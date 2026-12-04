@@ -4,11 +4,11 @@ Ubuntu, Debian e AlmaLinux: o instalador, o passo a passo manual e o que fica in
 
 ## Instalador e passo a passo manual
 
-Baixe o `sentinela-lite_v1.2.0_Linux.tar.gz` na página **Releases** (ou clone o repositório) e rode **um comando** na pasta descompactada. Ele **não faz perguntas**:
+Baixe o `sentinela-lite_v1.2.1_Linux.tar.gz` na página **Releases** (ou clone o repositório) e rode **um comando** na pasta descompactada. Ele **não faz perguntas**:
 
 ```bash
-tar -xzf sentinela-lite_v1.2.0_Linux.tar.gz
-cd sentinela-lite-1.2.0
+tar -xzf sentinela-lite_v1.2.1_Linux.tar.gz
+cd sentinela-lite-1.2.1
 sudo ./instalar-linux.sh
 ```
 

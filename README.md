@@ -33,13 +33,13 @@ O e-SUS PEC tem uma tela, **`/reset`**, que permite trocar o administrador da in
 
 ## Instalação rápida
 
-**Windows:** baixe o `sentinela-lite_setup_v1.2.0_Windows.exe` em [Releases](https://github.com/jean2020p/sentinela-lite/releases) e execute como administrador. O instalador traz tudo de que precisa.
+**Windows:** baixe o `sentinela-lite_setup_v1.2.1_Windows.exe` em [Releases](https://github.com/jean2020p/sentinela-lite/releases) e execute como administrador. O instalador traz tudo de que precisa.
 
-**Linux** (Ubuntu, Debian, AlmaLinux): baixe o `sentinela-lite_v1.2.0_Linux.tar.gz` em [Releases](https://github.com/jean2020p/sentinela-lite/releases) e, no servidor:
+**Linux** (Ubuntu, Debian, AlmaLinux): baixe o `sentinela-lite_v1.2.1_Linux.tar.gz` em [Releases](https://github.com/jean2020p/sentinela-lite/releases) e, no servidor:
 
 ```bash
-tar -xzf sentinela-lite_v1.2.0_Linux.tar.gz
-cd sentinela-lite-1.2.0
+tar -xzf sentinela-lite_v1.2.1_Linux.tar.gz
+cd sentinela-lite-1.2.1
 sudo ./instalar-linux.sh
 ```
 

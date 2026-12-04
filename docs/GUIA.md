@@ -78,7 +78,7 @@ Antes de cadastrar o e-SUS no painel, confira:
 
 ### 1.2 Instalar no Windows
 
-1. Baixe o arquivo **`sentinela-lite_setup_v1.2.0_Windows.exe`** na página **Releases** do repositório.
+1. Baixe o arquivo **`sentinela-lite_setup_v1.2.1_Windows.exe`** na página **Releases** do repositório.
 2. Clique com o botão direito no arquivo e escolha **Executar como administrador**.
 3. Aceite os **Termos** e clique em **Instalar**. Não há outras perguntas.
 4. A última tela mostra o que o instalador **encontrou** (e-SUS, SAIS), o **backup** feito da configuração deles (nada é alterado), o **endereço da configuração inicial** e a **chave de instalação**. Deixe marcado **"Abrir o painel para criar o administrador"** e clique em **Concluir**: o navegador abre a tela da [seção 1.4](#14-configuração-inicial-no-navegador). Num servidor na nuvem (VPS), faça a instalação pela Área de Trabalho Remota: o navegador abre no próprio servidor.
@@ -104,17 +104,17 @@ O instalador cria o serviço, as regras de firewall e as tarefas automáticas, e
 
 A pasta **`C:\sentinela-lite-backup`** é a segunda cópia dos backups (só administradores abrem). Não apague e não compartilhe.
 
-**Instalação em lote (sem nenhuma tela):** `sentinela-lite_setup_v1.2.0_Windows.exe /VERYSILENT`. Com `/DOMINIO=` (e `/IPS=`, `/EMAIL=`), o e-SUS já sai cadastrado, sem passar pelo painel. Detalhes em [Instalação no Windows](tecnico/04-instalacao-windows.md).
+**Instalação em lote (sem nenhuma tela):** `sentinela-lite_setup_v1.2.1_Windows.exe /VERYSILENT`. Com `/DOMINIO=` (e `/IPS=`, `/EMAIL=`), o e-SUS já sai cadastrado, sem passar pelo painel. Detalhes em [Instalação no Windows](tecnico/04-instalacao-windows.md).
 
 ### 1.3 Instalar no Linux
 
 Funciona em Ubuntu, Debian e AlmaLinux.
 
-1. Baixe o **`sentinela-lite_v1.2.0_Linux.tar.gz`** na página **Releases** do repositório e descompacte no servidor:
+1. Baixe o **`sentinela-lite_v1.2.1_Linux.tar.gz`** na página **Releases** do repositório e descompacte no servidor:
 
    ```bash
-   tar -xzf sentinela-lite_v1.2.0_Linux.tar.gz
-   cd sentinela-lite-1.2.0
+   tar -xzf sentinela-lite_v1.2.1_Linux.tar.gz
+   cd sentinela-lite-1.2.1
    ```
 
    Ou, com o `git`: `git clone https://github.com/jean2020p/sentinela-lite.git && cd sentinela-lite`.
@@ -245,7 +245,7 @@ A janela mostra a configuração que está valendo, inclusive o que foi feito pe
 **Linux**
 
 ```bash
-cd sentinela-lite-1.2.0      # a pasta de onde você instalou
+cd sentinela-lite-1.2.1      # a pasta de onde você instalou
 nano .env                       # mude o valor e salve (Ctrl+O, Enter, Ctrl+X)
 sudo ./instalar-linux.sh        # usa o .env da pasta
 ```
@@ -346,8 +346,8 @@ Um agente é um programa pequeno, instalado num computador da UBS, que avisa o S
 3. **Anote o token** que aparece: ele só é mostrado uma vez.
 
 **2. Num computador da UBS, instale o agente**
-- **Windows:** rode `sentinela-lite-agente_setup_v1.2.0_Windows.exe` e informe o endereço do e-SUS, o nome da unidade e o token.
-- **Linux:** baixe o `sentinela-lite-agente_v1.2.0_Linux.tar.gz` em **Releases**, descompacte (`tar -xzf ...`), entre na pasta e rode `sudo ./instalar-agente.sh https://<endereço do e-SUS> UBS_CENTRO <token>`
+- **Windows:** rode `sentinela-lite-agente_setup_v1.2.1_Windows.exe` e informe o endereço do e-SUS, o nome da unidade e o token.
+- **Linux:** baixe o `sentinela-lite-agente_v1.2.1_Linux.tar.gz` em **Releases**, descompacte (`tar -xzf ...`), entre na pasta e rode `sudo ./instalar-agente.sh https://<endereço do e-SUS> UBS_CENTRO <token>`
 
 O agente confere o IP a cada minuto e avisa na hora quando ele muda. A unidade fica liberada sozinha.
 
@@ -407,7 +407,7 @@ O **nginx** (o motor da proteção) se atualiza **sozinho** todos os dias, confe
 
 O instalador mostra o que está fazendo: **instalação nova**, **atualização da versão X para a Y** ou **reinstalação** da mesma versão. O agente das UBS também.
 
-**Qual versão está instalada:** a primeira linha do **diagnóstico** mostra, por exemplo, `[OK] Sentinela Lite 1.2.0 (atualização da 1.1.0 em 2026-12-04 10:15)`. O registro completo fica em:
+**Qual versão está instalada:** a primeira linha do **diagnóstico** mostra, por exemplo, `[OK] Sentinela Lite 1.2.1 (atualização da 1.2.0 em 2026-12-04 10:15)`. O registro completo fica em:
 
 | | Versão instalada | Histórico (uma linha por instalação, atualização, rollback) |
 |---|---|---|

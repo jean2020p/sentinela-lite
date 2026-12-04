@@ -36,8 +36,8 @@ ginx-acesso-restrito\proxy\scripts\esus-preparar.ps1" verificar`
 1. Instale (sem perguntas; o e-SUS não é alterado, só detectado e guardado no backup):
 
    ```bash
-   tar -xzf sentinela-lite_v1.2.0_Linux.tar.gz
-   cd sentinela-lite-1.2.0
+   tar -xzf sentinela-lite_v1.2.1_Linux.tar.gz
+   cd sentinela-lite-1.2.1
    sudo ./instalar-linux.sh
    ```
 
@@ -68,11 +68,11 @@ ginx-acesso-restrito\proxy\scripts\esus-preparar.ps1" verificar`
 
 ## Windows
 
-1. Rode `sentinela-lite_setup_v1.2.0_Windows.exe` como Administrador. Não há perguntas: o instalador guarda o estado original da máquina (firewall etc.), detecta o e-SUS e guarda o backup da configuração dele, **sem alterar nada**, e instala a proxy com o painel.
+1. Rode `sentinela-lite_setup_v1.2.1_Windows.exe` como Administrador. Não há perguntas: o instalador guarda o estado original da máquina (firewall etc.), detecta o e-SUS e guarda o backup da configuração dele, **sem alterar nada**, e instala a proxy com o painel.
 2. Ao clicar em **Concluir**, o navegador abre o painel. Crie o administrador. No quadro **e-SUS PEC encontrado neste servidor**, use **Ajustar para mim** (com backup e volta automática) ou o passo a passo à mão. Depois, **Implantar o e-SUS PEC** e **Aplicar**.
 3. Confira o log: menu Iniciar → *Sentinela Lite* → *Log da instalação*. Uma cópia fica na pasta de onde o instalador foi executado (`sentinela-lite-instalacao.log`).
 
-**Sem o painel (em lote):** `sentinela-lite_setup_v1.2.0_Windows.exe /VERYSILENT /IPS=203.0.113.10 /DOMINIO=esus.seumunicipio.uf.gov.br /EMAIL=ti@seumunicipio.uf.gov.br`. Com `/DOMINIO=`, o e-SUS já sai cadastrado e ajustado na instalação (com backup). Se algo falhar, a proxy e o e-SUS voltam ao estado anterior.
+**Sem o painel (em lote):** `sentinela-lite_setup_v1.2.1_Windows.exe /VERYSILENT /IPS=203.0.113.10 /DOMINIO=esus.seumunicipio.uf.gov.br /EMAIL=ti@seumunicipio.uf.gov.br`. Com `/DOMINIO=`, o e-SUS já sai cadastrado e ajustado na instalação (com backup). Se algo falhar, a proxy e o e-SUS voltam ao estado anterior.
 
 **Reverter no Windows:**
 

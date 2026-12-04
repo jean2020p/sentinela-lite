@@ -4,6 +4,20 @@ O número segue `MAIOR.MENOR.CORREÇÃO`: **MENOR** traz melhorias e correções
 
 **Como atualizar:** baixe a versão nova na página [Releases](https://github.com/jean2020p/sentinela-lite/releases). No Windows, execute o instalador novo por cima. No Linux, descompacte e rode `sudo ./instalar-linux.sh` na pasta nova: ele encontra a instalação existente e usa a configuração em uso (vindo da 1.1.0, copie antes o `.env` da pasta antiga) (veja o [Guia, 5.1](docs/GUIA.md#51-atualizar-para-uma-versão-nova)).
 
+## 1.2.1 (dezembro de 2026)
+
+Correção da reinstalação e restaurador novo, no Windows e no Linux, com o mesmo comportamento. Quem usa a 1.2.0 atualiza por cima e mantém tudo.
+
+**Correção**
+- **Instalar depois de desinstalar agora começa do zero**, como a primeira instalação: sem sistema cadastrado, com a configuração inicial e uma chave de instalação nova. Na 1.2.0, a reinstalação mantinha as contas do painel e parte da configuração, mesmo escolhendo não restaurar. Uma instalação nova que encontra restos de uma desinstalação da 1.2.0 os guarda num backup antes, sem apagar nada.
+
+**Novidades**
+- **Restaurador (novo), com duas linhas:** **voltar ao estado original** (tudo como antes do Sentinela, com ou sem a proxy instalada) e **restaurar um backup do Sentinela** (a configuração da proxy, por exemplo a de antes de uma desinstalação; só com a proxy instalada, e sem ela avisa para instalar primeiro). No Windows é um assistente próprio (menu Iniciar → **Restaurar backup**, também avulso em Releases); no Linux, `sudo acesso-restrito restaurar`. Guarda o estado atual antes de mudar qualquer coisa. O instalador não pergunta mais se quer restaurar.
+- **Desinstalador no Linux (novo):** `sudo acesso-restrito desinstalar`, como o do Windows. Guarda a configuração (com as contas do painel) num backup, remove a proxy e o painel e devolve o e-SUS e o SAIS ao original.
+- **Reinstalar por cima (reparar)** troca só os arquivos do programa: configuração, certificados e backups ficam como estão. No Linux, o instalador também reconhece a instalação existente quando o pacote novo está em outra pasta.
+- **Segunda cópia dos backups num lugar fixo:** `C:\sentinela-lite-backup` no Windows (antes, a área de trabalho) e `/etc/sentinela-lite-backup` no Linux (antes, a pasta pessoal). Só administrador/root abre; leva também o restaurador, que funciona sem a proxy. Uma pasta com esse nome plantada por outro usuário é posta de lado.
+- Os backups das desinstalações nunca são descartados pela limpeza automática.
+
 ## 1.2.0 (dezembro de 2026)
 
 A configuração passa a ser feita **pelo navegador**, no painel administrativo. O instalador só instala e confere o servidor; o resto é feito com cliques. Quem já usa a 1.1.0 atualiza por cima e mantém a configuração (o `.env` continua valendo); na atualização, o painel é ligado (abre só pela rede interna; `PAINEL=0` no `.env` desliga).
@@ -24,14 +38,6 @@ A configuração passa a ser feita **pelo navegador**, no painel administrativo.
 - O instalador **detecta o e-SUS e o SAIS**, guarda o backup da configuração deles e diz o que foi encontrado, **sem alterar nada**.
 - **Verificação prévia** ampliada: portas do painel (8090 e 18091) livres ou do próprio Sentinela, Python 3.8 com os módulos do painel e `sudo` no Linux. O e-SUS ou o SAIS nas portas 80/443 não impedem mais a instalação.
 - Windows: o **log da instalação** e o **acesso ao painel** (endereço e chave) ficam também na pasta de onde o instalador foi executado, legíveis sem administrador.
-
-**Desinstalar, reinstalar e restaurar (Windows e Linux, o mesmo comportamento)**
-- **Instalar depois de desinstalar começa do zero**, como a primeira instalação: sem sistema cadastrado, com a configuração inicial e uma chave de instalação nova. Antes, a reinstalação mantinha as contas do painel e parte da configuração mesmo quando se escolhia não restaurar.
-- **Restaurador (novo), com duas linhas:** **voltar ao estado original** (tudo como antes do Sentinela, com ou sem a proxy instalada) e **restaurar um backup do Sentinela** (a configuração da proxy, por exemplo a de antes de uma desinstalação; só com a proxy instalada, e sem ela avisa para instalar primeiro). No Windows é um assistente próprio (menu Iniciar → **Restaurar backup**, também avulso em Releases); no Linux, `sudo acesso-restrito restaurar`. Guarda o estado atual antes de mudar qualquer coisa. O instalador não pergunta mais se quer restaurar.
-- **Desinstalador no Linux (novo):** `sudo acesso-restrito desinstalar`, como o do Windows. Guarda a configuração (com as contas do painel) num backup, remove a proxy e o painel e devolve o e-SUS e o SAIS ao original.
-- **Reinstalar por cima (reparar)** troca só os arquivos do programa: configuração, certificados e backups ficam como estão. No Linux, o instalador também reconhece a instalação existente quando o pacote novo está em outra pasta.
-- **Segunda cópia dos backups num lugar fixo:** `C:\sentinela-lite-backup` no Windows (antes, a área de trabalho) e `/etc/sentinela-lite-backup` no Linux (antes, a pasta pessoal). Só administrador/root abre; leva também o restaurador, que funciona sem a proxy. Uma pasta com esse nome plantada por outro usuário é posta de lado.
-- Os backups das desinstalações nunca são descartados pela limpeza automática.
 
 **Hora oficial de Brasília (novo)**
 - A proxy e os agentes não dependem mais do relógio da máquina. Eles consultam a hora em Google, Microsoft, Cloudflare e NTP.br e usam a mediana das fontes que concordam. A diferença é compensada só dentro do Sentinela, sem mexer no relógio do sistema.

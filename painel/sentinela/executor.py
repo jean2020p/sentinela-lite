@@ -372,7 +372,7 @@ class Simulado:
 
     # ---- backups (demonstração: um arquivo JSON no lugar das pastas de backup) ----------------
     RESUMO = {"esus": "HTTPS próprio: não; porta 8080", "sais": "HTTPS próprio: não; porta 3000",
-              "sentinela": "versão 1.2.0; sistemas: esus.exemplo.gov.br; 2 agente(s); 3 bloqueio(s); 1 conta(s) do painel"}
+              "sentinela": "versão 1.2.1; sistemas: esus.exemplo.gov.br; 2 agente(s); 3 bloqueio(s); 1 conta(s) do painel"}
 
     def _bk_ler(self):
         try:
@@ -727,7 +727,7 @@ class Simulado:
         """Como a ferramenta: uma linha [OK|AVISO|ERRO] por verificação. PAINEL_DEMO_SAUDE=aviso|erro
         simula problemas (para ver a faixa amarela/vermelha)."""
         modo = os.environ.get("PAINEL_DEMO_SAUDE", "")
-        linhas = ["[OK] Sentinela Lite 1.2.0 (demonstração)", "[OK] configuração do nginx válida", "[OK] nginx em execução",
+        linhas = ["[OK] Sentinela Lite 1.2.1 (demonstração)", "[OK] configuração do nginx válida", "[OK] nginx em execução",
                   "[OK] diagnóstico diário em dia", "[OK] nginx sem vulnerabilidades conhecidas (diagnóstico diário)"]
         for d in ("esus.itabuna.exemplo", "esus.ilheus.exemplo"):
             linhas.append(f"[OK] certificado de {d} válido por 63 dias")

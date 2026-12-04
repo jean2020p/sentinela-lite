@@ -4,7 +4,7 @@ O instalador gráfico, a instalação manual, a compilação do instalador e as 
 
 ## Instalador gráfico (recomendado)
 
-Um único `sentinela-lite_setup_v1.2.0_Windows.exe`, com **tudo embutido**:
+Um único `sentinela-lite_setup_v1.2.1_Windows.exe`, com **tudo embutido**:
 - nginx oficial (assinatura PGP conferida no build);
 - NSSM;
 - **win-acme**, para o certificado Let's Encrypt (já traz o próprio runtime .NET);
@@ -34,7 +34,7 @@ Não depende de Git, Python, OpenSSL, gpg nem de nada instalado antes: usa só o
 **Instalação em lote (sem nenhuma tela):** `/VERYSILENT` sozinho instala como acima (só o painel; o e-SUS se cadastra depois, no navegador). Com `/DOMINIO=`, a instalação já cadastra o e-SUS, sem passar pelo painel:
 
 ```bat
-sentinela-lite_setup_v1.2.0_Windows.exe /VERYSILENT /IPS=203.0.113.10 /DOMINIO=esus.seumunicipio.uf.gov.br /EMAIL=ti@seumunicipio.uf.gov.br
+sentinela-lite_setup_v1.2.1_Windows.exe /VERYSILENT /IPS=203.0.113.10 /DOMINIO=esus.seumunicipio.uf.gov.br /EMAIL=ti@seumunicipio.uf.gov.br
 ```
 
 | Parâmetro | Obrigatório | O que define |

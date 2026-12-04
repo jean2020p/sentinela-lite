@@ -10,6 +10,14 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")"
 . ./instalar.env
+# Onde o nginx inclui a proxy: o informado; senão, o da instalação anterior (estado.env); senão, o
+# padrão. Reinstalar sem repetir CONFD/CONF_NOME (pelo painel, ao aplicar ou restaurar, ou numa
+# atualização) não pode criar uma segunda cópia em outro lugar (o nginx recusaria tudo duplicado).
+_est="${AR_BACKUPS:-/var/backups/acesso-restrito}/estado.env"
+if [ -z "${CONFD:-}" ] && [ -f "$_est" ]; then
+  CONFD="$(sed -n 's/^CONFD=//p' "$_est" | head -1)"
+  [ -n "${CONF_NOME:-}" ] || CONF_NOME="$(sed -n 's/^CONF_NOME=//p' "$_est" | head -1)"
+fi
 CONFD="${CONFD:-/etc/nginx/conf.d}"
 CONF_NOME="${CONF_NOME:-acesso-restrito.conf}"
 

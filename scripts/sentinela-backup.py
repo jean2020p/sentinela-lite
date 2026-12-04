@@ -284,7 +284,7 @@ def _zip_pasta(z, pasta, prefixo):
             z.write(c, prefixo + "/" + os.path.relpath(c, pasta).replace(os.sep, "/"))
 
 
-def cmd_exportar(raiz, arq_senha, saida, instantaneo):
+def cmd_exportar(raiz, arq_senha, destino, instantaneo):
     senha = ler_senha(arq_senha)
     mem = io.BytesIO()
     itens = {"sentinela": os.path.basename(instantaneo), "sistemas": {}}
@@ -300,10 +300,10 @@ def cmd_exportar(raiz, arq_senha, saida, instantaneo):
         z.writestr("manifesto.json", json.dumps({"formato": 1, "data": agora_br(), "servidor": socket.gethostname(),
                                                   "itens": itens}, ensure_ascii=False, indent=1))
     blob = cifrar(senha, mem.getvalue())
-    with open(saida, "wb") as f:
+    with open(destino, "wb") as f:
         f.write(blob)
     if os.name != "nt":
-        os.chmod(saida, 0o644)   # dentro da pasta temporária da conta do painel (só ela entra)
+        os.chmod(destino, 0o644)   # dentro da pasta temporária da conta do painel (só ela entra)
     saida(f"OK: pacote de migração criado ({len(blob) // 1024} KB).")
 
 

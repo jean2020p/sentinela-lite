@@ -819,7 +819,7 @@ function Show-Diagnostico([switch]$SemSair, [switch]$Rapido) {
     if ($env_['PAINEL'] -eq '1') {
         $pp = $(if ($env_['PAINEL_PORTA']) { $env_['PAINEL_PORTA'] } else { '18091' })
         $sp = Get-Service 'nginx-acesso-restrito-painel' -ErrorAction SilentlyContinue
-        $pOk = $false; try { $pOk = (Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$pp/login" -TimeoutSec $tmo).StatusCode -eq 200 } catch { }
+        $pOk = $false; try { $pOk = (Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$pp/estatico/painel.css" -TimeoutSec $tmo).StatusCode -eq 200 } catch { }
         if ($sp -and $sp.Status -eq 'Running' -and $pOk) { Add-Resultado 'OK' "painel administrativo em execucao (127.0.0.1:$pp)" }
         else { Add-Resultado 'ERRO' 'painel administrativo PARADO ou sem resposta (servico nginx-acesso-restrito-painel; veja logs\painel.log)' }
         $pr = $(if ($env_['PAINEL_PORTA_REDE']) { $env_['PAINEL_PORTA_REDE'] } else { '8090' })

@@ -841,7 +841,7 @@ cmd_diagnostico() {
     [ "$(stat -c %a "$AGT" 2>/dev/null)" = 600 ] && r OK "tokens dos agentes protegidos (600)" || r AVISO "permissão do arquivo de tokens não é 600: chmod 600 $AGT"
   fi
   if [ "${PAINEL:-0}" = 1 ]; then
-    c="$(curl -s -m "$tmo" -o /dev/null -w '%{http_code}' "http://127.0.0.1:${PAINEL_PORTA:-18091}/login" 2>/dev/null)"
+    c="$(curl -s -m "$tmo" -o /dev/null -w '%{http_code}' "http://127.0.0.1:${PAINEL_PORTA:-18091}/estatico/painel.css" 2>/dev/null)"
     if systemctl is-active --quiet sentinela-painel && [ "$c" = 200 ]; then r OK "painel administrativo em execução (127.0.0.1:${PAINEL_PORTA:-18091})"
     else r ERRO "painel administrativo PARADO ou sem resposta (systemctl status sentinela-painel)"; fi
     c="$(curl -s -m "$tmo" -o /dev/null -w '%{http_code}' "http://127.0.0.1:${PAINEL_PORTA_REDE:-8090}/estatico/painel.css" 2>/dev/null)"

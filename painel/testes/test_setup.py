@@ -63,8 +63,13 @@ class Setup(unittest.TestCase):
     def test_1_sem_chave_nao_existe(self):
         setup.apagar(self.dados)
         cl = Cliente(self.porta)
-        self.assertEqual(cl.req("GET", "/setup").status, 404)
-        self.assertEqual(cl.req("GET", "/login").status, 200)    # sem chave: login normal (sem administrador)
+        r = cl.req("GET", "/setup")                               # sem chave e sem administrador, de dentro:
+        self.assertEqual(r.status, 200)                           # explica como gerar outra (sem formulário)
+        self.assertIn("Painel: nova chave de instalação", r.texto)
+        self.assertIn("acesso-restrito painel setup", r.texto)
+        self.assertNotIn('name="chave"', r.texto)
+        self.assertEqual(cl.req("GET", "/login").headers["Location"], "/setup")   # sem conta: não há login a fazer
+        self.assertEqual(Cliente(self.porta, fora="198.51.100.7").req("GET", "/setup").status, 404)   # de fora: nada
 
     def test_2_chave_abre_a_tela_so_de_dentro(self):
         rc, out = self.cli("setup")
@@ -116,7 +121,9 @@ class Setup(unittest.TestCase):
 
     def test_4_vencida_e_tentativas_demais(self):
         setup.gerar(self.dados, validade=-1)
-        self.assertEqual(Cliente(self.porta).req("GET", "/setup").status, 404)
+        r = Cliente(self.porta).req("GET", "/setup")              # vencida: mostra como gerar outra
+        self.assertEqual(r.status, 200)
+        self.assertIn("24 horas", r.texto)
         self.assertFalse(os.path.exists(os.path.join(self.dados, setup.ARQUIVO)))
         setup.gerar(self.dados)
         for _ in range(setup.ERROS_MAX - 1):

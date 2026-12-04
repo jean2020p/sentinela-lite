@@ -161,7 +161,7 @@ if [ "$(env_val PAINEL)" = 1 ] && systemctl is-active --quiet sentinela-painel 2
       echo " e configura o resto por lá."
       echo
       echo " Chave de instalação: $chave"
-      echo " Vale por 24 horas e uma única vez. Perdeu? sudo acesso-restrito painel setup"
+      echo " Vale por 24 horas e uma única vez. Venceu ou perdeu? Gere outra: sudo acesso-restrito painel setup"
       echo "=============================================================="
     else
       echo "AVISO: não consegui gerar a chave de instalação do painel: $saida"

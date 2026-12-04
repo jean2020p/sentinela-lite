@@ -291,7 +291,7 @@ def setup(pre, erro="", login_valor="admin"):
              f'<input type="hidden" name="pre" value="{e(pre)}">'
              '<p>Crie o <strong>administrador do painel</strong>. Depois disso, você entra no painel e configura o '
              'resto por lá.</p>'
-             f'{campo("chave", "Chave de instalação", extra="autocomplete=off spellcheck=false required maxlength=64 data-chave-setup", ajuda="Mostrada no fim da instalação. Perdeu? No servidor: acesso-restrito painel setup")}'
+             f'{campo("chave", "Chave de instalação", extra="autocomplete=off spellcheck=false required maxlength=64 data-chave-setup", ajuda="Mostrada no fim da instalação. Vale por 24 horas. Venceu ou perdeu? Gere outra no servidor: Windows: menu Iniciar > Sentinela Lite > Painel: nova chave de instalação. Linux: sudo acesso-restrito painel setup")}'
              f'{campo("login", "Login", valor=login_valor, extra="autocomplete=username required maxlength=254", ajuda="Pode ser um nome, CPF ou e-mail. Dá para trocar depois em Minha conta.")}'
              f'{campo("senha", "Senha (mínimo 12 caracteres)", "password", extra="autocomplete=new-password required minlength=12 maxlength=256")}'
              f'{campo("senha2", "Repita a senha", "password", extra="autocomplete=new-password required minlength=12 maxlength=256")}'
@@ -299,6 +299,23 @@ def setup(pre, erro="", login_valor="admin"):
              'verificação em duas etapas em Minha conta.</p>'
              '<button type="submit" class="largo azul">Criar administrador e entrar</button></form>')
     return layout("Configuração inicial", corpo, erro=erro, subtitulo="Painel administrativo da proxy", volta="/setup")
+
+
+def setup_sem_chave():
+    """Sem administrador e sem chave válida (venceu, foi usada ou errada demais): como gerar outra.
+    Só aparece de dentro (rede liberada, túnel ou o próprio servidor); de fora, o endereço não existe."""
+    corpo = ('<div class="cartao estreito entrar">'
+             '<p><strong>Falta criar o administrador do painel</strong>, e a chave de instalação desta tela não vale mais.</p>'
+             '<p>A chave vale por <strong>24 horas</strong> e uma única vez. Ela também deixa de valer depois de 10 tentativas '
+             'erradas ou quando outra é gerada. Gere uma nova no servidor:</p>'
+             '<ul><li><strong>Windows:</strong> menu Iniciar &gt; Sentinela Lite &gt; <strong>Painel: nova chave de instalação</strong>. '
+             'O navegador abre esta tela com a chave nova já preenchida.</li>'
+             '<li><strong>Linux:</strong> <code>sudo acesso-restrito painel setup</code>. A chave nova e o endereço aparecem na tela.</li></ul>'
+             '<p>Depois, abra o endereço mostrado, ou recarregue esta página e digite a chave.</p>'
+             '<p class="miudo">Prefere sem navegador? Crie o administrador direto no servidor: menu Iniciar &gt; Sentinela Lite &gt; '
+             'Painel: criar administrador (Windows) ou <code>sudo acesso-restrito painel criar-admin</code> (Linux).</p>'
+             '<a class="botao largo azul" href="/setup">Já gerei a chave nova</a></div>')
+    return layout("Configuração inicial", corpo, subtitulo="Painel administrativo da proxy", volta="/setup")
 
 
 def segundo_fator(csrf, erro=""):

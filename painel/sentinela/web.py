@@ -497,7 +497,7 @@ def _setup_aberto(h):
 def login_get(h):
     if h.sessao and h.sessao["etapa"] == "ok":
         return h.ir("/")
-    if _setup_aberto(h):   # painel recém-instalado: primeiro cria o administrador
+    if _sem_admin_dentro(h):   # painel recém-instalado: primeiro cria o administrador (ou gera chave nova)
         return h.ir("/setup")
     pre = os.urandom(24).hex()
     h.cookie(h.ck_pre, pre, 600)
@@ -528,8 +528,15 @@ def login_post(h):
     h.ir("/2fa" if etapa == "2fa" else "/2fa/cadastro")
 
 
+def _sem_admin_dentro(h):
+    """Painel ainda sem administrador, aberto de dentro (rede liberada, túnel ou o próprio servidor)."""
+    return h.interna and not contas.admin(h.painel.banco)
+
+
 def setup_get(h, erro="", login_valor="admin", cod=200):
     if not _setup_aberto(h):
+        if _sem_admin_dentro(h):   # a chave venceu, foi usada ou errada demais: explica como gerar outra
+            return h.html(paginas.setup_sem_chave())
         return h.erro(404)
     pre = os.urandom(24).hex()
     h.cookie(h.ck_pre, pre, 1800)
@@ -547,7 +554,7 @@ def setup_post(h):
     if not setup.conferir(dados, h.f.get("chave", "")):
         auditoria.registrar(b, "setup", "negado", ip=h.ip, detalhes={"motivo": "chave"}, id_req=h.id_req)
         if not setup.pendente(dados):   # tentativas demais: a chave foi apagada
-            return h.erro(404)
+            return h.html(paginas.setup_sem_chave()) if _sem_admin_dentro(h) else h.erro(404)
         return setup_get(h, "Chave de instalação incorreta ou vencida.", texto, 403)
     if h.f.get("senha", "") != h.f.get("senha2", ""):
         return setup_get(h, "As duas senhas não são iguais.", texto, 400)

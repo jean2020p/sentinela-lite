@@ -90,7 +90,8 @@ O instalador cria o serviço, as regras de firewall e as tarefas automáticas, e
 | Atalho | Para quê |
 |---|---|
 | **Painel administrativo** | Abre o painel no navegador (`http://localhost:8090`) |
-| **Painel: criar administrador** | Cria o administrador pelo terminal, se a chave de instalação se perdeu |
+| **Painel: nova chave de instalação** | Gera outra chave da configuração inicial (vale 24 horas) e abre a tela no navegador |
+| **Painel: criar administrador** | Cria o administrador pelo terminal, sem navegador |
 | **Alterar configuração** | Mudar IPs, domínio, e-mail, recursos adicionais e porta dos agentes, numa janela |
 | **Configuração avançada (.env)** | Editar à mão as variáveis que não têm campo na janela (depois, use **Reaplicar configuração**) |
 | **Verificar se está tudo certo** | Confere tudo e diz o que corrigir |
@@ -167,7 +168,11 @@ Pronto: a proteção está valendo. Faça o [teste do celular](#21-conferir-se-a
 
 Para conhecer as outras telas do painel, veja **[Conhecendo o painel](PAINEL.md)**.
 
-**Perdeu a chave, ou ela venceu (vale 24 horas)?** Gere outra: no Windows, menu Iniciar → **Sentinela Lite** → **Painel: criar administrador**; no Linux, `sudo acesso-restrito painel setup`.
+**A chave venceu (vale 24 horas) ou se perdeu?** É só gerar outra. Ao abrir o painel sem administrador, a própria tela explica como. Gere a chave nova assim:
+- **Windows:** menu Iniciar → **Sentinela Lite** → **Painel: nova chave de instalação**. O navegador abre a tela com a chave nova já preenchida.
+- **Linux:** `sudo acesso-restrito painel setup`. A chave nova e o endereço aparecem na tela.
+
+Prefere criar o administrador sem navegador? Windows: menu Iniciar → **Painel: criar administrador**; Linux: `sudo acesso-restrito painel criar-admin`.
 
 ### 1.5 O que acontece com o e-SUS
 

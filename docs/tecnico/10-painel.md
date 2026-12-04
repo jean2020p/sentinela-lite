@@ -27,15 +27,16 @@ A tela pede uma **chave de instalação**. Ela já vem preenchida quando você a
 
 - vale **uma única vez** e por **24 horas**;
 - 10 tentativas erradas apagam a chave;
-- a tela só abre **de dentro da rede**, e só enquanto o painel não tem administrador. Nos outros casos, o endereço não existe (404).
+- a tela só abre **de dentro** (redes liberadas, túnel SSH ou o próprio servidor), e só enquanto o painel não tem administrador. De fora, ou depois de criado o administrador, o endereço não existe (404);
+- se a chave venceu, foi usada ou errada demais e ainda não há administrador, a tela explica como gerar outra (abaixo). Quem abre o painel nesse estado é levado a ela, em vez de cair numa tela de entrar sem conta.
 
 No endereço, a chave fica depois do `#`. Essa parte o navegador não envia ao servidor, então a chave não aparece em log nenhum, nem no do nginx. O servidor guarda só o hash dela.
 
 Perdeu a chave, ou ela venceu? Gere outra; a anterior deixa de valer:
 
-| Linux | Windows (PowerShell como administrador, na pasta da instalação) |
+| Linux | Windows |
 |---|---|
-| `sudo acesso-restrito painel setup` | `.\acesso-restrito.ps1 painel setup` |
+| `sudo acesso-restrito painel setup`: mostra a chave nova, até quando vale e o endereço | Menu Iniciar → Sentinela Lite → **Painel: nova chave de instalação**: mostra a chave e abre o navegador na tela, já preenchida. Pelo PowerShell (administrador, na pasta da instalação): `.\acesso-restrito.ps1 painel setup` |
 
 ### Implantar um sistema
 

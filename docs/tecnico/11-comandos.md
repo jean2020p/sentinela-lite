@@ -70,7 +70,7 @@ A senha vai num arquivo, para não aparecer na lista de processos nem no histór
 
 | Comando | O que faz |
 |---|---|
-| `painel setup` | Gera uma chave de instalação nova (cria o administrador pelo navegador, em `/setup`) |
+| `painel setup` | Gera uma chave de instalação nova, válida por 24 horas (cria o administrador pelo navegador, em `/setup`). Use quando a anterior venceu. No Windows, o atalho **Painel: nova chave de instalação** faz o mesmo e abre o navegador |
 | `painel criar-admin` | Cria o administrador pelo terminal |
 | `painel redefinir-senha [--gerar]` | Senha nova para o administrador. Com `--gerar`, uma senha provisória, trocada no primeiro acesso |
 | `painel redefinir-2fa` | Desliga a verificação em duas etapas (perdeu o celular) |

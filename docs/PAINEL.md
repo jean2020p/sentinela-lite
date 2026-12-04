@@ -32,7 +32,7 @@ A porta 8090 usa HTTP sem criptografia. Ela serve para dentro da rede da Secreta
 
 No fim da instalação, o instalador abre o navegador nesta tela, já com a **chave de instalação** preenchida. Você cria o administrador do painel: login (nome, CPF ou e-mail) e uma senha de pelo menos 12 caracteres.
 
-A chave vale **uma vez** e por **24 horas**. Se perdeu, gere outra no servidor: `sudo acesso-restrito painel setup` (Linux) ou menu Iniciar → **Sentinela Lite** → **Painel: criar administrador** (Windows).
+A chave vale **uma vez** e por **24 horas**. Venceu ou perdeu? Ao abrir o painel ainda sem administrador, a tela explica o que fazer: gere uma chave nova no servidor, pelo menu Iniciar → **Sentinela Lite** → **Painel: nova chave de instalação** (Windows, que já abre a tela preenchida) ou `sudo acesso-restrito painel setup` (Linux).
 
 ![Configuração inicial: criar o administrador](imagens/painel/01-configuracao-inicial.png)
 

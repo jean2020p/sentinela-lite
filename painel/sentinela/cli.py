@@ -18,7 +18,7 @@ import getpass
 import os
 import sys
 
-from . import auditoria, contas, identidade, setup
+from . import auditoria, contas, hora, identidade, setup
 from .banco import Banco
 from .web import Config, servir
 
@@ -77,10 +77,12 @@ def principal(argv=None):
                 with os.fdopen(fd, "w", encoding="utf-8") as f:
                     f.write(f"CHAVE={chave}\n")
             else:
+                ate = hora.texto(hora.agora() + setup.VALIDADE, "%d/%m/%Y %H:%M")
                 print(f"CHAVE DE INSTALAÇÃO: {chave}")
-                print("Vale por 24 horas e uma única vez. Abra o painel pela rede interna, no endereço")
+                print(f"Vale até {ate} (24 horas, horário de Brasília) e uma única vez. Abra o painel no endereço")
                 print(f"  http://<IP deste servidor>:<porta do painel>/setup#chave={chave}")
                 print("(ou abra /setup e digite a chave) e crie o administrador. Gerar outra invalida esta.")
+                print("Venceu? Gere outra com este mesmo comando.")
         elif cmd == "criar-admin":
             login = args[args.index("--login") + 1] if "--login" in args else ""
             contas.recusar_se_ja_existe(b)   # antes de perguntar qualquer coisa

@@ -114,6 +114,7 @@ Name: "{group}\Zonas e bloqueios de IP"; Filename: "{sys}\WindowsPowerShell\v1.0
 Name: "{group}\Backups e reversão"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -NoExit -File ""{app}\reverter.ps1"""
 Name: "{group}\Log da instalação"; Filename: "{win}\notepad.exe"; Parameters: """{app}\logs\instalacao.log"""
 Name: "{group}\Painel administrativo"; Filename: "{app}\painel.url"
+Name: "{group}\Painel: nova chave de instalação"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -NoExit -File ""{app}\acesso-restrito.ps1"" painel setup"; Comment: "A chave venceu (vale 24 horas)? Gera outra e abre a configuração inicial"
 Name: "{group}\Painel: criar administrador"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -NoExit -File ""{app}\acesso-restrito.ps1"" painel criar-admin"
 Name: "{group}\Verificar se está tudo certo"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -NoExit -File ""{app}\acesso-restrito.ps1"" diagnostico"
 Name: "{group}\Emitir certificado HTTPS"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\letsencrypt.ps1"""
@@ -863,7 +864,7 @@ begin
     '    ' + UrlSetup + #13#10#13#10 +
     'De outro computador da rede interna, troque "localhost" pelo IP deste servidor.' + #13#10#13#10 +
     'Chave de instalação:  ' + chave + #13#10 +
-    'Vale por 24 horas e uma única vez. Perdeu? Menu Iniciar > Sentinela Lite > Painel: criar administrador.' + #13#10#13#10 +
+    'Vale por 24 horas e uma única vez. Venceu ou perdeu? Gere outra: menu Iniciar > Sentinela Lite > Painel: nova chave de instalação.' + #13#10#13#10 +
     'Depois de criar o administrador, o painel pede o sistema a proteger (domínio do e-SUS, endereço interno, ' +
     'IP da Secretaria e e-mail do certificado). Até lá, o e-SUS segue funcionando como estava.' + #13#10#13#10 +
     'Recomendado: ligue a verificação em duas etapas em "Minha conta" (é ela que permite entrar de fora da rede interna).' + #13#10#13#10 +

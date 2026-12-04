@@ -958,6 +958,19 @@ switch ($Acao) {
         }
         $env:PAINEL_DADOS = Join-Path $env:ProgramData 'nginx-acesso-restrito-ip\painel'
         $extra = @(@($Arg3) + $Resto | Where-Object { $_ -ne '' })
+        if ($Ip -eq 'setup' -and -not ($extra -contains '--arquivo')) {
+            # chave nova pelo menu Iniciar: mostra e ja abre a tela de configuracao inicial preenchida
+            $saida = & $py $pnl $Ip @extra 2>&1 | Out-String; $rcP = $LASTEXITCODE
+            Write-Host $saida
+            $k = [regex]::Match($saida, '[A-Za-z0-9]{5}(-[A-Za-z0-9]{5}){4}').Value
+            if ($rcP -eq 0 -and $k -and [Environment]::UserInteractive) {
+                $pr = '8090'; $ea = Join-Path $Pasta 'proxy\.env'
+                if (Test-Path $ea) { foreach ($lp in [IO.File]::ReadAllLines($ea, $utf8)) { if ($lp -match '^\s*PAINEL_PORTA_REDE\s*=\s*(\d+)') { $pr = $Matches[1] } } }
+                Write-Host "Abrindo o navegador em http://localhost:$pr/setup ..."
+                try { Start-Process "http://localhost:$pr/setup#chave=$k" } catch { }
+            }
+            exit $rcP
+        }
         & $py $pnl $Ip @extra
         exit $LASTEXITCODE
     }

@@ -25,9 +25,11 @@ Não depende de Git, Python, OpenSSL, gpg nem de nada instalado antes: usa só o
 | Certificado | Emitido ao aplicar o primeiro sistema (ou na instalação automatizada, com `/DOMINIO=`), com o win-acme embutido, e renovado sozinho. Se não puder ser emitido, por exemplo porque o domínio ainda não aponta para o servidor ou a porta 80 está fechada, o instalador explica o motivo e a proteção segue no ar com um certificado provisório. Para tentar de novo: menu Iniciar → *Emitir certificado HTTPS* |
 | Rede local | Opção marcada por padrão: a faixa local do servidor (ex.: `192.168.0.0/24`) é detectada sozinha e liberada. Com o servidor dentro da Secretaria, os computadores chegam por ela, não pelo IP público |
 | Tarefas | Verificação diária de CVEs (Log de Eventos), conferência diária ("Verificar se está tudo certo") e atualização automática do nginx. A assinatura de cada versão nova é conferida pelo próprio .NET (`assinatura-pgp.ps1`) |
-| Atualização | Rodar o instalador novo: detecta a versão, **bloqueia downgrade**, preserva `.env`, certificados, logs e backups. Mantém a pasta da instalação anterior. Para levar uma instalação antiga de `C:\nginx-acesso-restrito` para `Program Files`: desinstale (o backup vai para o `ProgramData`) e instale de novo com `/RESTAURAR=1`. Zonas, bloqueios, agentes e certificados voltam |
-| Menu Iniciar | **Painel administrativo**, **Painel: nova chave de instalação** (a chave venceu: gera outra e abre a tela), **Painel: criar administrador** (cria a conta pelo terminal, sem navegador), **Reaplicar configuração**, **Verificar conexão com o e-SUS**, **Alterar configuração** (janela com os campos; valida, salva e aplica; se falhar, volta a anterior), **Verificar se está tudo certo**, **Emitir certificado HTTPS**, **Zonas e bloqueios de IP** (menu com bloqueios, unidades e agentes), Backups e reversão, Configuração avançada (`.env`), Log da instalação, Licença, Desinstalar |
-| Desinstalador | Ícone próprio. Faz backup da configuração em `C:\ProgramData\nginx-acesso-restrito-ip`, remove serviço, firewall, tarefas e a pasta |
+| Atualização | Rodar o instalador novo: detecta a versão, **bloqueia downgrade**, preserva `.env`, certificados, logs e backups. Mantém a pasta da instalação anterior. Para levar uma instalação antiga de `C:\nginx-acesso-restrito` para `Program Files`: desinstale (o backup vai para o `ProgramData`), instale de novo e rode **Restaurar backup**. Zonas, bloqueios, agentes, contas do painel e certificados voltam |
+| Menu Iniciar | **Painel administrativo**, **Painel: nova chave de instalação** (a chave venceu: gera outra e abre a tela), **Painel: criar administrador** (cria a conta pelo terminal, sem navegador), **Reaplicar configuração**, **Verificar conexão com o e-SUS**, **Alterar configuração** (janela com os campos; valida, salva e aplica; se falhar, volta a anterior), **Verificar se está tudo certo**, **Emitir certificado HTTPS**, **Zonas e bloqueios de IP** (menu com bloqueios, unidades e agentes), Backups e reversão, Configuração avançada (`.env`), Log da instalação, Licença, **Restaurar backup**, Desinstalar |
+| Desinstalador | Ícone próprio. Faz backup da configuração em `C:\ProgramData\nginx-acesso-restrito-ip\backup-desinstalacao-*` (com a configuração e as contas do painel, que saem do lugar em uso), remove serviço, firewall, tarefas e a pasta. Instalar de novo começa do zero (configuração inicial e chave de instalação novas). `/MANTER_ESUS=1` deixa o e-SUS como está |
+| Restaurador | `nginx-acesso-restrito-restaurar.exe` (menu **Restaurar backup**; também avulso em Releases). Não instala nada: lista os backups (desinstalações, inclusive a cópia da área de trabalho, e os backups do Sentinela), guarda o estado atual, restaura o escolhido e reaplica; se a configuração não subir, volta sozinho. Em lote: `/VERYSILENT /BACKUP=ultimo` ou `/BACKUP=<nome>` (código de saída 0 = restaurado) |
+| Reinstalar por cima (reparar) | Mesma versão já instalada: o instalador pergunta se quer **reinstalar / reparar** e troca só os arquivos do programa. Configuração, certificados e backups ficam como estão |
 
 **Instalação em lote (sem nenhuma tela):** `/VERYSILENT` sozinho instala como acima (só o painel; o e-SUS se cadastra depois, no navegador). Com `/DOMINIO=`, a instalação já cadastra o e-SUS, sem passar pelo painel:
 
@@ -47,7 +49,6 @@ sentinela-lite_setup_v1.2.0_Windows.exe /VERYSILENT /IPS=203.0.113.10 /DOMINIO=e
 | `/ZONAS=1`, `/AGENTES=1`, `/FIREWALL=1`, `/PROXYRESTRITA=1` | não (desligados) | [Recursos adicionais](06-recursos-adicionais.md#configurações-adicionais-opcionais). `/AGENTES` liga junto as zonas; `/PROXYRESTRITA` liga os outros três |
 | `/GESTAO=` | com `/FIREWALL` ou `/PROXYRESTRITA` | IPs fixos da equipe de TI |
 | `/PORTAAGENTES=` | não (`8443`) | Porta do sinal dos agentes com a proxy fechada |
-| `/RESTAURAR=1` | não | Restaurar o backup de uma instalação anterior |
 | `/PERMITIRDOWNGRADE=1` | não | Aceitar instalar esta versão por cima de uma **mais nova** (volta de propósito, ex.: problema crítico na versão nova). Sem ele, o downgrade é recusado. Veja [Versões](07-backup-e-reversao.md#versões-atualização-reversão-e-downgrade) |
 
 Os parâmetros só valem na **primeira** instalação; numa atualização, a configuração existente é mantida.
@@ -61,7 +62,7 @@ powershell -ExecutionPolicy Bypass -File instalador-windows\compilar.ps1   # sa�
 O script:
 1. baixa a última versão *stable* do nginx e **confere a assinatura PGP** com as chaves publicadas pelo nginx.org, usando o verificador próprio em .NET (`scripts/assinatura-pgp.ps1`, sem gpg);
 2. baixa o NSSM 2.24 e o win-acme 2.4.1 e **confere o SHA-256** fixado de cada um;
-3. compila o desinstalador (`desinstalador.iss`) e o instalador (`nginx-acesso-restrito.iss`). Nenhum binário fica no repositório. Os ícones são gerados por `instalador-windows/icones/gerar_icones.py`.
+3. compila o desinstalador (`desinstalador.iss`), o restaurador (`restaurador.iss`) e o instalador (`nginx-acesso-restrito.iss`). Nenhum binário fica no repositório. Os ícones são gerados por `instalador-windows/icones/gerar_icones.py`.
 
 ## Instalação manual
 

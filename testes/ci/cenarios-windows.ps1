@@ -649,16 +649,38 @@ $copia = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Backup nginx-acess
 Confere 'area de trabalho: sem keystore do e-SUS (.p12/.pfx/certmgr-config)' '0' (@(Get-ChildItem $copia -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\.(p12|pfx|jks|key)$' -or $_.Name -eq 'certmgr-config' }).Count)
 Confere 'area de trabalho: sem tokens dos agentes' '0' (@(Get-ChildItem $copia -Recurse -Force -Filter 'agentes.conf' -ErrorAction SilentlyContinue).Count)
 Confere 'atalhos do menu Iniciar removidos' 'False' (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Sentinela Lite")
-$p = Start-Process $Instalador -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/RESTAURAR=1') -PassThru; [void]$p.WaitForExit(900000)
-Confere 'reinstalar restaurando: sem erro' '0' $p.ExitCode
-Confere 'configuracao restaurada identica' $envAntes (Get-FileHash "$N\proxy\.env" -ErrorAction SilentlyContinue).Hash
-Confere 'protecao de volta: /reset bloqueado de fora' '404' (Get-Cod $Fora '/reset')
+$bkD = @(Get-ChildItem $pd -Directory -Filter 'backup-desinstalacao-*' | Sort-Object Name)[-1].FullName
+Confere 'contas do painel levadas para o backup (a maquina fica limpa)' 'False True' "$(Test-Path "$pd\painel") $(Test-Path "$bkD\painel-dados\painel.db")"
+Confere 'area de trabalho: sem contas do painel nem chave do 2FA' '0' (@(Get-ChildItem $copia -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -in 'painel.db', 'chave-2fa', 'painel-segredo' }).Count)
+# como o desinstalador da 1.2.0 deixava: contas do painel no ProgramData. O instalador novo tem de tira-las do caminho
+Move-Item "$bkD\painel-dados" "$pd\painel"
+$p = Start-Process $Instalador -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -PassThru; [void]$p.WaitForExit(900000)
+Confere 'reinstalar depois de desinstalar: sem erro' '0' $p.ExitCode
+$envN = Get-Content "$N\proxy\.env" -ErrorAction SilentlyContinue
+Confere 'reinstalar: comeca do zero (painel ligado, nenhum sistema)' 'True' (($envN -contains 'PAINEL=1') -and ($envN -contains 'ESUS_ATIVO=0'))
+Confere 'reinstalar: contas antigas do painel guardadas no backup, nao apagadas' 'True' (Test-Path "$bkD\painel-dados\painel.db")
+$arqSetup = Join-Path $Trab 'painel-setup-reinstalacao.txt'
+[void](Invoke-Ferramenta @('painel', 'setup', '--arquivo', $arqSetup))
+Confere 'reinstalar: configuracao inicial com chave de instalacao nova' 'True' ((Test-Path $arqSetup) -and ((Get-Content $arqSetup -Raw) -match 'CHAVE=\w'))
+Remove-Item $arqSetup -Force -ErrorAction SilentlyContinue
 $ve = Get-VersaoEnv "$N\versao.env"
 Confere 'reinstalar depois de desinstalar: versao anterior vem do historico' "reinstalacao $V" "$($ve['INSTALACAO']) $($ve['VERSAO_ANTERIOR'])"
+Confere 'restaurador instalado (menu Iniciar)' 'True True' "$(Test-Path "$N\nginx-acesso-restrito-restaurar.exe") $(Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Sentinela Lite\Restaurar backup.lnk")"
+$p = Start-Process "$N\nginx-acesso-restrito-restaurar.exe" -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/BACKUP=nao-existe') -PassThru; [void]$p.WaitForExit(120000)
+Confere 'restaurador: backup inexistente e recusado' 'True' ($p.ExitCode -ne 0)
+$p = Start-Process "$N\nginx-acesso-restrito-restaurar.exe" -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/BACKUP=ultimo') -PassThru; [void]$p.WaitForExit(900000)
+Confere 'restaurador: sem erro' '0' $p.ExitCode
+if ($p.ExitCode -ne 0) { Write-Anotacao 'error' 'restaurador' ((@(Get-Content "$pd\sentinela\restauracao.txt" -ErrorAction SilentlyContinue) + @(Get-Content "$N\logs\instalacao.log" -Tail 25 -ErrorAction SilentlyContinue)) -join "`n") }
+Confere 'configuracao restaurada identica' $envAntes (Get-FileHash "$N\proxy\.env" -ErrorAction SilentlyContinue).Hash
+Confere 'protecao de volta: /reset bloqueado de fora' '404' (Get-Cod $Fora '/reset')
+Confere 'estado de antes da restauracao guardado (da para desfazer)' 'True' ([bool](Get-ChildItem "$pd\sentinela\*-antes-de-restaurar" -Directory -ErrorAction SilentlyContinue))
+for ($i = 0; $i -lt 30 -and (Test-Path "$pd\painel\restaurar"); $i++) { Start-Sleep 2 }   # o painel troca o banco ao reiniciar
+[void](Invoke-Ferramenta @('painel', 'setup', '--arquivo', $arqSetup))   # com administrador, o setup e recusado (sem chave)
+Confere 'contas do painel de volta (administrador restaurado)' 'False' (Test-Path $arqSetup)
 
 Secao '12. Instalacao nova sem perguntas: so o painel; o primeiro sistema vem depois'
 $p = Start-Process "$N\nginx-acesso-restrito-desinstalar.exe" -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES') -PassThru; [void]$p.WaitForExit(300000); Start-Sleep 10
-Remove-Item "$env:ProgramData\nginx-acesso-restrito-ip\painel" -Recurse -Force -ErrorAction SilentlyContinue   # maquina limpa: sem administrador
+Confere 'desinstalar deixa a maquina sem administrador do painel' 'False' (Test-Path "$env:ProgramData\nginx-acesso-restrito-ip\painel")
 # um SAIS neste servidor (so o .env, com HTTPS proprio na 443): o instalador detecta, guarda o backup e NAO mexe
 New-Item -ItemType Directory -Force 'C:\sais' | Out-Null; Set-Content 'C:\sais\sais.exe' 'x'
 [IO.File]::WriteAllText('C:\sais\.env', "APP_PORT=443`r`nHTTPS_ENABLED=true`r`nSSL_DOMAIN=sais.teste.local`r`nDB_PASS=segredo-de-teste`r`n")

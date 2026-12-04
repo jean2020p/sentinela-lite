@@ -99,6 +99,7 @@ O instalador cria o serviço, as regras de firewall e as tarefas automáticas, e
 | **Zonas e bloqueios de IP** | Menu para bloquear IPs, liberar unidades e criar agentes |
 | **Backups e reversão** | Voltar uma configuração anterior |
 | **Log da instalação** | O que aconteceu na última instalação ou alteração |
+| **Restaurar backup** | Volta a configuração do Sentinela a um backup (por exemplo, a de antes de uma desinstalação) |
 | **Desinstalar** | Remove e devolve o e-SUS como era |
 
 Na **área de trabalho** fica a pasta **"Backup nginx-acesso-restrito"**: é uma cópia de segurança. Não apague e não compartilhe.
@@ -402,7 +403,7 @@ Se trocar a porta depois, repita os passos 3 e 4 com a porta nova. Detalhes: [Pr
 O **nginx** (o motor da proteção) se atualiza **sozinho** todos os dias, conferindo a assinatura oficial de cada versão nova. Para atualizar o **Sentinela Lite**:
 
 - **Windows:** baixe o instalador novo em **Releases** e rode como administrador. A configuração, os certificados e os backups são mantidos.
-- **Linux:** baixe o pacote novo em **Releases** e descompacte. Copie o `.env` da pasta antiga para a nova, entre nela e rode `sudo ./instalar-linux.sh` (ele usa o `.env` da pasta, sem perguntar). Se você baixou com `git`, basta `git pull` e rodar o instalador.
+- **Linux:** baixe o pacote novo em **Releases**, descompacte, entre na pasta e rode `sudo ./instalar-linux.sh`. Ele encontra a instalação existente e usa a configuração em uso. Vindo da 1.1.0, copie antes o `.env` da pasta antiga para a nova. Se você baixou com `git`, basta `git pull` e rodar o instalador.
 
 O instalador mostra o que está fazendo: **instalação nova**, **atualização da versão X para a Y** ou **reinstalação** da mesma versão. O agente das UBS também.
 
@@ -457,14 +458,22 @@ Dentro da pasta principal: `esus` e `sais` (configurações do e-SUS e do SAIS, 
 A desinstalação remove a proteção e **devolve o e-SUS exatamente como estava antes**.
 
 - **Windows:** menu Iniciar → **Sentinela Lite** → **Desinstalar**.
-- **Linux:** `sudo /var/backups/acesso-restrito/reverter.sh --remover`
+- **Linux:** `sudo acesso-restrito desinstalar` (pede para digitar **SIM**).
 
-A configuração fica guardada nos backups.
+Antes de remover, a configuração do Sentinela (IPs, sistemas, painel com as contas, zonas, bloqueios, páginas próprias) é guardada num backup **"desinstalação"**. Os backups não são apagados.
+
+**Instalar de novo começa do zero**, como na primeira vez: sem sistema cadastrado, com a configuração inicial e uma **chave de instalação nova**. Para voltar à configuração de antes, use o restaurador (5.5).
+
+**Reparar sem perder nada:** para consertar arquivos sem desinstalar, rode o instalador de novo **por cima** da instalação. A configuração, os certificados e os backups ficam como estão.
 
 ### 5.5 Desfazer uma desinstalação
 
-- **Windows:** rode o instalador de novo. Ele encontra o backup, inclusive o da área de trabalho, se o do sistema tiver sido apagado, e oferece **restaurar**. Responda **Sim**.
-- **Linux:** o comando exato aparece na mensagem final da remoção.
+Instale o Sentinela Lite de novo (ele começa do zero) e rode o **restaurador**:
+
+- **Windows:** menu Iniciar → **Sentinela Lite** → **Restaurar backup**. O assistente lista os backups, do mais recente para o mais antigo, e restaura o escolhido. Ele também acha a cópia da área de trabalho, se o backup do sistema tiver sido apagado. O restaurador também vem avulso em **Releases** (`sentinela-lite-restaurar-backup_v…_Windows.exe`).
+- **Linux:** `sudo acesso-restrito restaurar` lista os backups e pergunta qual restaurar. `sudo acesso-restrito restaurar --ultimo` restaura direto a última desinstalação.
+
+O restaurador guarda o estado atual antes de restaurar: dá para voltar a ele pelo próprio restaurador ou pela tela **Backups** do painel. Se a configuração do backup não subir, o Sentinela volta sozinho ao que estava. O e-SUS e o SAIS não são alterados pelo restaurador; os backups deles ficam na tela **Backups** (5.6).
 
 ### 5.6 Backups pelo painel: sistemas originais e o Sentinela
 

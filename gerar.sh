@@ -527,6 +527,7 @@ INSPECAO_PORTA=$INSPECAO_PORTA"
     install -m 755 "$DIR/scripts/verificar-nginx.sh" "$cfg_out/verificar-nginx.sh"
     install -m 755 "$DIR/scripts/instalar-nginx-oficial.sh" "$base/instalar-nginx-oficial.sh"
     install -m 755 "$DIR/scripts/reverter.sh" "$base/reverter.sh"
+    install -m 755 "$DIR/scripts/desinstalar.sh" "$base/desinstalar.sh"
     install -m 755 "$DIR/scripts/acesso-restrito-backup.sh" "$base/acesso-restrito-backup.sh"
     install -m 755 "$DIR/scripts/acesso-restrito-ferramenta.sh" "$base/acesso-restrito-ferramenta.sh"
   else

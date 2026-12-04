@@ -33,7 +33,7 @@ import sys
 import time
 import zipfile
 
-MANTER = 20                        # backups do Sentinela guardados (os importados não contam)
+MANTER = 20                        # backups do Sentinela guardados (importados e desinstalações não contam)
 LIMITE_PACOTE = 64 * 1024 * 1024   # tamanho máximo de um pacote
 CABECALHO = b"SENTINELA-MIGRACAO\x00v1\n"
 ITERACOES = 600000
@@ -221,8 +221,10 @@ def guardar_sentinela(raiz, motivo, env, penv, listas, extras, dados, versao):
     gravar_info(d, {"data": agora_br(), "motivo": motivo, "versao": versao, "servidor": socket.gethostname(),
                     "sistema_operacional": "Windows" if os.name == "nt" else "Linux",
                     "dominios": _dominios(env, penv), "agentes": ag, "bloqueios": bl, "contas": contas})
-    # guarda os MANTER mais recentes (os importados ficam: podem ser a única cópia do servidor antigo)
-    feitos = sorted(x for x in os.listdir(b) if re.match(r"^\d{8}-\d{6}", x) and "importado" not in x)
+    # guarda os MANTER mais recentes (os importados e os das desinstalações ficam: podem ser a única
+    # cópia do servidor antigo ou da configuração de antes de desinstalar)
+    feitos = sorted(x for x in os.listdir(b) if re.match(r"^\d{8}-\d{6}", x)
+                    and "importado" not in x and not x[16:].startswith("desinstalacao"))
     for x in feitos[:-MANTER]:
         shutil.rmtree(os.path.join(b, x), ignore_errors=True)
     return d

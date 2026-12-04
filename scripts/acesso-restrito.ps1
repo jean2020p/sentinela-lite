@@ -19,6 +19,9 @@
 #                                          backups dos sistemas (o "original" = antes do Sentinela) e do Sentinela
 #   .\acesso-restrito.ps1 backups exportar <arq-senha> <saida> | importar <arq-senha> <pacote>
 #                                          pacote de migracao (cifrado com senha) para outro servidor
+#   .\acesso-restrito.ps1 restaurar [--ultimo|<nome>]   restaurador: volta a configuracao do Sentinela a um
+#                                          backup (o de uma desinstalacao ou outro); sem nome abre o assistente
+#   .\acesso-restrito.ps1 desinstalar [--sim] [--manter-esus]   desinstalador (a proxima instalacao comeca do zero)
 #   --cliente <C>  (com CLIENTES no .env): liberar, bloquear, desbloquear, remover e agente agem
 #                  no cliente C: zona C__<ZONA>, lista de bloqueio do cliente, unidade C__<UNIDADE>
 # Cada alteracao: guarda as listas anteriores em listas\historico\, roda
@@ -683,6 +686,7 @@ function Invoke-Sbk([string[]]$a) {   # @(codigo, saida) do sentinela-backup.py
 function Save-BkSentinela([string]$motivo) {   # pasta do backup ou '' se falhou
     $v = ''; $va = Join-Path $Pasta 'versao.env'
     if (Test-Path $va) { foreach ($linhaV in [IO.File]::ReadAllLines($va, $utf8)) { if ($linhaV -match '^VERSAO=(.+)$') { $v = $Matches[1] } } }
+    if (-not $v) { $v = '?' }   # o PowerShell 5.1 descarta argumento vazio ao chamar o Python
     $r = Invoke-Sbk @('guardar-sentinela', $RAIZ_BK, $motivo, (Join-Path $PROXY '.env'), $PENV, $L, (Join-Path $cfg 'extras'), $DADOS_PNL, $v)
     if ($r[0] -ne 0) { Write-Host $r[1]; return '' }
     return (($r[1] -split "`n")[-1]).Trim()
@@ -708,6 +712,33 @@ function Invoke-BkRestaurarAgora([string]$n) {   # roda na tarefa agendada (fora
     Write-ConfigLog 'backup-restaurado' $n
     Set-BkSituacao 'ok' $n "Sentinela restaurado. Para desfazer, restaure o backup $(Split-Path $antes -Leaf)."
     if ($r[1] -match '(?m)^PAINEL=1') { Restart-Service 'nginx-acesso-restrito-painel' -Force -ErrorAction SilentlyContinue }
+}
+# Backup da desinstalacao (ProgramData\backup-desinstalacao-AAAAMMDD-HHMMSS): o restaurador
+# (nginx-acesso-restrito-restaurar.exe) o devolve a uma instalacao nova. Vira um backup do Sentinela
+# (motivo "desinstalacao") e segue o caminho de sempre: guarda o estado atual antes, restaura,
+# reaplica e, se a configuracao nao subir, volta ao que estava. Os certificados voltam para ssl\.
+function Invoke-BkRestaurarDesinstalacao([string]$n) {
+    $d = Join-Path $RAIZ_BK $n
+    if ($n -notmatch '^backup-desinstalacao-\d{8}-\d{6}$' -or -not (Test-Path (Join-Path $d 'proxy\.env'))) {
+        Write-Host "ERRO: backup da desinstalacao nao encontrado: $n"; $script:rc = 1; return
+    }
+    $v = ''; $va = Join-Path $d 'versao.env'
+    if (Test-Path $va) { foreach ($linhaV in [IO.File]::ReadAllLines($va, $utf8)) { if ($linhaV -match '^VERSAO=(.+)$') { $v = $Matches[1] } } }
+    if (-not $v) { $v = '?' }   # o PowerShell 5.1 descarta argumento vazio ao chamar o Python
+    $r = Invoke-Sbk @('guardar-sentinela', $RAIZ_BK, 'desinstalacao', (Join-Path $d 'proxy\.env'), (Join-Path $d 'proxy\painel.env'),
+                      (Join-Path $d 'conf\acesso-restrito\listas'), (Join-Path $d 'conf\acesso-restrito\extras'), (Join-Path $d 'painel-dados'), $v)
+    if ($r[0] -ne 0) { Write-Host $r[1]; Write-Host 'ERRO: nao consegui ler o backup da desinstalacao; nada foi alterado'; $script:rc = 1; return }
+    $novo = (($r[1] -split "`n")[-1]).Trim(); $nome = Split-Path $novo -Leaf
+    # backup de antes da 1.2.0 (sem PAINEL no .env): liga o painel, como a atualizacao faz
+    $se = Join-Path $novo 'sentinela.env'
+    if ((Test-Path $se) -and -not (Select-String -Path $se -Pattern '^\s*PAINEL\s*=' -Quiet)) { [IO.File]::AppendAllText($se, "`nPAINEL=1`n", $utf8) }
+    foreach ($i in 'ssl', 'backup-acesso-restrito') {   # certificados e historico da configuracao (somam, nao apagam)
+        $s = Join-Path $d $i
+        if (Test-Path $s -PathType Container) { New-Item -ItemType Directory -Force (Join-Path $Pasta $i) | Out-Null; Copy-Item (Join-Path $s '*') (Join-Path $Pasta $i) -Recurse -Force }
+    }
+    Invoke-BkRestaurarAgora $nome
+    $rt = Join-Path $RAIZ_BK 'sentinela\restauracao.txt'
+    if (Test-Path $rt) { Write-Host ([IO.File]::ReadAllText($rt, $utf8)) }
 }
 function Start-BkRestaurar([string]$n) {   # agenda a restauracao (tarefa SYSTEM) e volta na hora
     if (-not (Test-Path (Join-Path $RAIZ_BK "sentinela\$n\sentinela.env"))) { Write-Host "ERRO: backup do Sentinela nao encontrado: $n"; $script:rc = 1; return }
@@ -739,7 +770,9 @@ function Invoke-Backups([string]$sub, [string]$s, [string]$n) {
                 Invoke-ComTravaAgentes { & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dirScr "$s-preparar.ps1") reverter $n; $script:rc = $LASTEXITCODE } 'config'
             } elseif ($s -eq 'sentinela') {
                 if ($sub -eq '_restaurar') { Invoke-ComTravaAgentes { Invoke-BkRestaurarAgora $n } 'config' } else { Start-BkRestaurar $n }
-            } else { Write-Host 'ERRO: use: backups restaurar esus|sais|sentinela <nome>'; $script:rc = 1 }
+            } elseif ($s -eq 'desinstalacao') {   # restaurador (como administrador): na hora, sem tarefa agendada
+                Invoke-ComTravaAgentes { Invoke-BkRestaurarDesinstalacao $n } 'config'
+            } else { Write-Host 'ERRO: use: backups restaurar esus|sais|sentinela|desinstalacao <nome>'; $script:rc = 1 }
         }
         'exportar' {   # <arquivo-com-a-senha> <arquivo-de-saida>
             if (-not $s -or -not (Test-Path $s) -or -not $n) { Write-Host 'ERRO: use: backups exportar <arquivo-com-a-senha> <arquivo-de-saida>'; $script:rc = 1; return }
@@ -945,6 +978,26 @@ switch ($Acao) {
     'backups'   {   # tela Backups do painel: sistemas (o "original" = antes do Sentinela) e o proprio Sentinela
         [Console]::OutputEncoding = $utf8
         Invoke-Backups $(if ($Ip) { $Ip } else { 'listar' }) $Arg3 $(if ($Resto) { $Resto[0] } else { '' }); exit $script:rc
+    }
+    'restaurar' {   # o restaurador: sem nome abre o assistente; com --ultimo|<nome>, restaura direto (como no Linux)
+        $exe = Join-Path $Pasta 'nginx-acesso-restrito-restaurar.exe'
+        if (-not (Test-Path $exe)) { Write-Host "ERRO: $exe nao encontrado (reinstale a versao nova)."; exit 1 }
+        if (-not $Ip) { Start-Process $exe; exit 0 }
+        $b = $(if ($Ip -eq '--ultimo') { 'ultimo' } else { $Ip })
+        Write-Host "Restaurando $b (leva alguns minutos: a configuracao e reaplicada)..."
+        $p = Start-Process $exe -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', "/BACKUP=$b") -PassThru -Wait
+        $rt = Join-Path $env:ProgramData 'nginx-acesso-restrito-ip\sentinela\restauracao.txt'
+        if (Test-Path $rt) { Write-Host ([IO.File]::ReadAllText($rt, $utf8)) }
+        if ($p.ExitCode -ne 0) { Write-Host "ERRO: restauracao nao concluida (codigo $($p.ExitCode)). Para ver a lista: .\acesso-restrito.ps1 restaurar" }
+        exit $p.ExitCode
+    }
+    'desinstalar' {   # o desinstalador: abre o assistente; --sim desinstala sem perguntar (como no Linux)
+        $exe = Join-Path $Pasta 'nginx-acesso-restrito-desinstalar.exe'
+        if (-not (Test-Path $exe)) { Write-Host "ERRO: $exe nao encontrado."; exit 1 }
+        $a = @(); if ($Ip -eq '--sim') { $a = @('/VERYSILENT', '/SUPPRESSMSGBOXES') }
+        if (@($Ip, $Arg3) -contains '--manter-esus') { $a += '/MANTER_ESUS=1' }
+        if ($a) { Start-Process $exe -ArgumentList $a } else { Start-Process $exe }
+        exit 0
     }
     'diagnostico' { try { Invoke-ComTravaListas { Invoke-Expirar } | Out-Null } catch { }; Show-Diagnostico }
     'saude'     { [Console]::OutputEncoding = $utf8; Show-Diagnostico -SemSair -Rapido; exit 0 }

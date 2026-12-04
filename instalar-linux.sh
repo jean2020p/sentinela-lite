@@ -55,6 +55,27 @@ PY
 # ---- o instalador só instala: o resto se configura pelo painel, no navegador -------------
 # Instalação nova: o .env mínimo (a rede local abre o painel; nenhum sistema ainda). O nginx sobe só
 # com o painel, sem ocupar a 80/443, e o e-SUS segue como está até o primeiro sistema ser aplicado.
+#
+# Já instalado, com o pacote em outra pasta (versão nova baixada em outro lugar): a configuração em
+# uso vem para cá, como no Windows. Atualizar ou reparar (reinstalar por cima) mantém tudo.
+if [ ! -f .env ] && [ -x /usr/local/sbin/acesso-restrito ] && [ -f /etc/sentinela-lite/sentinela.env ]; then
+  install -m 600 /etc/sentinela-lite/sentinela.env .env
+  echo "Instalação existente encontrada: a configuração em uso (/etc/sentinela-lite/sentinela.env) foi trazida para esta pasta."
+fi
+# Instalação nova com restos de uma desinstalação antiga (até a 1.2.0, o reverter.sh --remover deixava a
+# configuração e as contas do painel): viram um backup do Sentinela "desinstalacao" e saem do lugar. A
+# instalação começa do zero, como a primeira; para voltar a ela: sudo acesso-restrito restaurar
+anterior=""
+if [ ! -f .env ] && [ ! -x /usr/local/sbin/acesso-restrito ]; then
+  . scripts/acesso-restrito-backup.sh
+  if anterior="$(ar_arquivar_sentinela scripts/sentinela-backup.py "$AR_BACKUPS/dados-anteriores/listas" "$AR_BACKUPS/dados-anteriores/extras")"; then
+    [ -n "$anterior" ] && echo "Configuração de uma instalação anterior guardada no backup $(basename "$anterior"). Esta instalação começa do zero."
+  else
+    echo "AVISO: não consegui guardar a configuração da instalação anterior; ela fica onde está."; anterior=""
+  fi
+  # desinstalação feita pelo desinstalar.sh: o backup já existe; só lembrar no fim
+  [ -n "$anterior" ] || anterior="$(ls -1d /var/backups/acesso-restrito/sentinela/2*-desinstalacao* 2>/dev/null | sort | tail -1 || true)"
+fi
 novo=0
 if [ -f .env ]; then
   echo "Configuração existente (.env) mantida. Para mudar: pelo painel administrativo, ou edite o .env e rode de novo."
@@ -182,6 +203,10 @@ else
   echo " Pronto: a proxy está instalada, mas ainda não protege nenhum sistema"
   echo " (o e-SUS segue como estava). Abra o painel no endereço acima para"
   echo " criar o administrador e cadastrar o e-SUS."
+fi
+if [ -n "$anterior" ]; then
+  echo " Há o backup de uma instalação anterior ($(basename "$anterior")). Esta instalação"
+  echo " começou do zero. Para voltar à configuração de antes: sudo acesso-restrito restaurar"
 fi
 echo " Verificar se está tudo certo:  sudo acesso-restrito diagnostico"
 echo "=============================================================="

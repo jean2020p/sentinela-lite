@@ -750,6 +750,53 @@ confere "nginx -t depois de reverter" 0 "$(nginx -t >/dev/null 2>&1; echo $?)"
 confere "proteção removida (pasta de configuração)" nao "$([ -d /etc/nginx/acesso-restrito/sistemas ] && echo sim || echo nao)"
 confere "nginx segue válido sem a proteção" 0 "$(nginx -t >/dev/null 2>&1; echo $?)"
 
+secao "11. Desinstalar: a reinstalação começa do zero; o restaurador traz a configuração de volta"
+# o --remover acima deixa o que a 1.2.0 deixava: .env em uso, configuração e contas do painel
+BKR=/var/backups/acesso-restrito
+env_ref="$(sha256sum < /etc/sentinela-lite/sentinela.env)"
+ndes() { ls -1d "$BKR"/sentinela/2*-desinstalacao* 2>/dev/null | wc -l; }
+n0="$(ndes)"
+# pacote baixado de novo, em outra pasta (sem .env)
+rm -rf "$TRAB/repo-novo"; mkdir -p "$TRAB/repo-novo"
+(cd "$TRAB/repo" && tar --exclude=./.env --exclude=./saida -cf - .) | (cd "$TRAB/repo-novo" && tar -xf -)
+(cd "$TRAB/repo-novo" && ./instalar-linux.sh </dev/null >"$TRAB/reinst.log" 2>&1); r=$?
+confere "instalar depois de remover (restos da 1.2.0): sem erro" 0 "$r"
+[ "$r" = 0 ] || anota error "instalar-linux.sh (depois de remover)" "$(tail -25 "$TRAB/reinst.log")"
+confere "restos da instalação anterior guardados num backup (não apagados)" sim "$([ "$(ndes)" -gt "$n0" ] && echo sim || echo nao)"
+confere "reinstalação começa do zero (nenhum sistema, painel ligado)" sim \
+  "$(grep -qx 'ESUS_ATIVO=0' "$TRAB/repo-novo/.env" && grep -qx 'PAINEL=1' "$TRAB/repo-novo/.env" && echo sim || echo nao)"
+confere "configuração do painel de antes fora do lugar" nao "$([ -f /etc/sentinela-lite/painel.env ] && echo sim || echo nao)"
+s="$(acesso-restrito painel setup 2>&1)"
+confere "reinstalação: configuração inicial com chave de instalação nova" sim "$(grep -q '^CHAVE DE INSTALAÇÃO: ' <<<"$s" && echo sim || echo nao)"
+confere "fim da instalação lembra do restaurador" sim "$(grep -q 'sudo acesso-restrito restaurar' "$TRAB/reinst.log" && echo sim || echo nao)"
+confere "restaurar: backup inexistente é recusado" 1 "$(acesso-restrito restaurar 20000101-000000-nada </dev/null >/dev/null 2>&1; echo $?)"
+s="$(acesso-restrito restaurar --ultimo </dev/null 2>&1)"; r=$?
+confere "restaurar --ultimo (o restaurador)" 0 "$r"
+[ "$r" = 0 ] || anota error "restaurar --ultimo" "$s"
+confere "configuração de antes de volta (o .env em uso)" "$env_ref" "$(sha256sum < /etc/sentinela-lite/sentinela.env)"
+confere "estado de antes da restauração guardado (dá para desfazer)" sim "$(ls -d "$BKR"/sentinela/*-antes-de-restaurar* >/dev/null 2>&1 && echo sim || echo nao)"
+confere "nginx -t depois de restaurar" 0 "$(nginx -t >/dev/null 2>&1; echo $?)"
+c="$(cod 127.0.0.1 /)"; confere "sistema no ar depois de restaurar" 200 "$c"
+n1="$(ndes)"
+s="$(acesso-restrito desinstalar </dev/null 2>&1)"; r=$?
+confere "desinstalar sem confirmação é recusado (nada muda)" "1 sim" "$r $([ -x /usr/local/sbin/acesso-restrito ] && echo sim || echo nao)"
+s="$(acesso-restrito desinstalar --sim </dev/null 2>&1)"; r=$?
+confere "desinstalar --sim (o desinstalador)" 0 "$r"
+[ "$r" = 0 ] || anota error "desinstalar" "$(tail -25 <<<"$s")"
+confere "desinstalado: ferramenta, .env em uso, contas e conta do painel" "nao nao nao nao" \
+  "$([ -e /usr/local/sbin/acesso-restrito ] && echo sim || echo nao) $([ -e /etc/sentinela-lite/sentinela.env ] && echo sim || echo nao) $([ -e /var/lib/sentinela-painel/painel.db ] && echo sim || echo nao) $(id sentinela-painel >/dev/null 2>&1 && echo sim || echo nao)"
+ult="$(ls -1d "$BKR"/sentinela/2*-desinstalacao* 2>/dev/null | sort | tail -1)"
+confere "backup da desinstalação (com .env e contas do painel)" "sim sim sim" \
+  "$([ "$(ndes)" -gt "$n1" ] && echo sim || echo nao) $([ -f "$ult/sentinela.env" ] && echo sim || echo nao) $([ -f "$ult/painel/painel.db" ] && echo sim || echo nao)"
+confere ".env da pasta do pacote renomeado (instalar dali começa do zero)" "nao sim" \
+  "$([ -f "$TRAB/repo-novo/.env" ] && echo sim || echo nao) $(ls "$TRAB"/repo-novo/.env.desinstalado-* >/dev/null 2>&1 && echo sim || echo nao)"
+confere "nginx segue válido depois de desinstalar" 0 "$(nginx -t >/dev/null 2>&1; echo $?)"
+(cd "$TRAB/repo-novo" && ./instalar-linux.sh </dev/null >"$TRAB/reinst2.log" 2>&1); r=$?
+confere "instalar de novo na mesma pasta: sem erro" 0 "$r"
+[ "$r" = 0 ] || anota error "instalar-linux.sh (depois de desinstalar)" "$(tail -25 "$TRAB/reinst2.log")"
+s="$(acesso-restrito painel setup 2>&1)"
+confere "de novo do zero: chave de instalação nova" sim "$(grep -q '^CHAVE DE INSTALAÇÃO: ' <<<"$s" && echo sim || echo nao)"
+
 simulador desliga
 echo; echo "=================== RESULTADO: $ok OK, $falhou falha(s) ==================="
 anota notice "resultado" "$ok OK, $falhou falha(s)"

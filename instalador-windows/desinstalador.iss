@@ -5,8 +5,10 @@
 ;  desinstalador embutido ao do instalador, e o exe nao pode ser editado depois).
 ;  E um assistente que, em vez de instalar, DESINSTALA:
 ;    - acha a pasta pela propria localizacao do exe (ou /PASTA=C:\... para testes);
-;    - faz backup da configuracao (.env, conf, certificados, backups) em
-;      ProgramData\nginx-acesso-restrito-ip, que NAO e apagado;
+;    - faz backup da configuracao (.env, painel.env, conf, certificados, backups) em
+;      ProgramData\nginx-acesso-restrito-ip, que NAO e apagado, e LEVA para dentro dele
+;      as contas do painel: a proxima instalacao comeca do zero (chave de instalacao
+;      nova). Voltar a configuracao: nginx-acesso-restrito-restaurar.exe (restaurador);
 ;    - para e remove o servico, as regras de firewall e as tarefas agendadas;
 ;    - apaga a pasta por um relay .bat no TEMP (o exe vive dentro da pasta).
 ;  Compilado por instalador-windows\compilar.ps1. Codigo livre (licenca EUPL 1.2).
@@ -53,7 +55,7 @@ Name: "brazilianportuguese"; MessagesFile: "compiler:Languages\BrazilianPortugue
 [Messages]
 SetupWindowTitle=Sentinela Lite - Desinstalador
 WelcomeLabel1=Desinstalar o Sentinela Lite
-WelcomeLabel2=Este assistente vai REMOVER a proxy deste computador: o serviço, as regras de firewall, as tarefas agendadas e a pasta do programa. Se a proxy ajustou o e-SUS deste servidor, ele volta exatamente ao estado original (SSL próprio, porta e arquivos).%n%nAntes, um backup da configuração (.env, certificados e backups) é feito em ProgramData\nginx-acesso-restrito-ip, que NÃO será apagado.%n%nAtenção: sem a proxy, a rota /reset do e-SUS volta a ficar exposta. Atualize o e-SUS ou proteja-o de outra forma.
+WelcomeLabel2=Este assistente vai REMOVER a proxy deste computador: o serviço, as regras de firewall, as tarefas agendadas e a pasta do programa. Se a proxy ajustou o e-SUS deste servidor, ele volta exatamente ao estado original (SSL próprio, porta e arquivos).%n%nAntes, um backup da configuração (.env, contas do painel, certificados e backups) é feito em ProgramData\nginx-acesso-restrito-ip, que NÃO será apagado.%n%nAtenção: sem a proxy, a rota /reset do e-SUS volta a ficar exposta. Atualize o e-SUS ou proteja-o de outra forma.
 WizardReady=Pronto para desinstalar
 ReadyLabel1=O assistente está pronto para remover a proxy.
 ReadyLabel2a=Clique em Desinstalar para continuar.
@@ -62,8 +64,8 @@ ButtonInstall=&Desinstalar
 WizardInstalling=Desinstalando
 InstallingLabel=Aguarde enquanto a proxy é removida.
 FinishedHeadingLabel=Desinstalação concluída
-FinishedLabelNoIcons=A proxy foi removida. O backup da configuração ficou em ProgramData\nginx-acesso-restrito-ip.%n%nPara DESFAZER a desinstalação, rode o instalador de novo: ele encontra esse backup e oferece restaurar tudo. O estado original da máquina (inclusive a política do Firewall do Windows) está em ProgramData\nginx-acesso-restrito-ip\estado-original.
-FinishedLabel=A proxy foi removida. O backup da configuração ficou em ProgramData\nginx-acesso-restrito-ip.%n%nPara DESFAZER a desinstalação, rode o instalador de novo: ele encontra esse backup e oferece restaurar tudo. O estado original da máquina (inclusive a política do Firewall do Windows) está em ProgramData\nginx-acesso-restrito-ip\estado-original.
+FinishedLabelNoIcons=A proxy foi removida. O backup da configuração ficou em ProgramData\nginx-acesso-restrito-ip.%n%nInstalando de novo, tudo começa do zero (configuração inicial e chave de instalação novas). Para voltar à configuração de antes: instale e rode menu Iniciar > Sentinela Lite > Restaurar backup. O estado original da máquina (inclusive a política do Firewall do Windows) está em ProgramData\nginx-acesso-restrito-ip\estado-original.
+FinishedLabel=A proxy foi removida. O backup da configuração ficou em ProgramData\nginx-acesso-restrito-ip.%n%nInstalando de novo, tudo começa do zero (configuração inicial e chave de instalação novas). Para voltar à configuração de antes: instale e rode menu Iniciar > Sentinela Lite > Restaurar backup. O estado original da máquina (inclusive a política do Firewall do Windows) está em ProgramData\nginx-acesso-restrito-ip\estado-original.
 
 [Code]
 var
@@ -125,7 +127,7 @@ begin
   ProtegerDados();
   bk := ExpandConstant('{commonappdata}\nginx-acesso-restrito-ip\backup-desinstalacao-') + GetDateTimeString('yyyymmdd-hhnnss', #0, #0);
   Ps('$p=''' + Pasta + '''; $b=''' + bk + '''; New-Item -ItemType Directory -Force $b | Out-Null; ' +
-     'foreach($i in ''proxy\.env'',''conf\acesso-restrito'',''conf\nginx.conf'',''ssl'',''backup-acesso-restrito'',''logs\instalacao.log''){' +
+     'foreach($i in ''proxy\.env'',''proxy\painel.env'',''versao.env'',''conf\acesso-restrito'',''conf\nginx.conf'',''ssl'',''backup-acesso-restrito'',''logs\instalacao.log''){' +
      ' $s=Join-Path $p $i; if(Test-Path $s){ $d=Join-Path $b $i; New-Item -ItemType Directory -Force (Split-Path $d) | Out-Null; Copy-Item $s $d -Recurse -Force } }');
 
   { 2) serviço }
@@ -152,6 +154,12 @@ begin
      'Get-ScheduledTask -TaskName ''nginx-acesso-restrito-*'' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false; ' +
      'Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { (@($_.Actions | ForEach-Object { $_.Execute }) -join '' '') -like ''*' + Pasta + '*'' } | Unregister-ScheduledTask -Confirm:$false; ' +
      'Get-Process nginx -ErrorAction SilentlyContinue | Where-Object { $_.Path -like ''' + Pasta + '\*'' } | Stop-Process -Force');
+
+  { 3a) contas do painel (banco e chave do 2FA): saem do lugar "vivo" e vão para dentro do backup
+    desta desinstalação. Assim a próxima instalação começa do zero (configuração inicial, chave de
+    instalação nova), e o restaurador traz tudo de volta se for o caso. O painel já parou (passo 2). }
+  Ps('$o=''' + ExpandConstant('{commonappdata}\nginx-acesso-restrito-ip\painel') + '''; if(Test-Path $o){ ' +
+     'Move-Item $o (Join-Path ''' + bk + ''' ''painel-dados'') -Force }');
 
   RegDeleteKeyIncludingSubkeys(HKLM64, '{#ChaveReg}');
   { atalhos do menu Iniciar (nome atual e o nome antigo do projeto) }
@@ -181,15 +189,17 @@ begin
     Sem segredos: chaves dos certificados e tokens dos agentes ficam só no ProgramData. }
   WizardForm.StatusLabel.Caption := 'Copiando os backups para a área de trabalho...';
   RunHidden(ExpandConstant('{sys}\robocopy.exe'), '"' + ExpandConstant('{commonappdata}\nginx-acesso-restrito-ip') + '" "' +
-    ExpandConstant('{userdesktop}\Backup nginx-acesso-restrito\maquina-e-esus') + '" /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP /XD ssl quarentena certmgr-config /XF agentes.conf *.key *-key.pem privkey.pem *.p12 *.pfx *.jks remover-pasta.bat');
+    ExpandConstant('{userdesktop}\Backup nginx-acesso-restrito\maquina-e-esus') + '" /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP /XD ssl quarentena certmgr-config /XF agentes.conf *.key *-key.pem privkey.pem *.p12 *.pfx *.jks remover-pasta.bat painel.db chave-2fa painel-segredo');
   SaveStringToFile(ExpandConstant('{userdesktop}\Backup nginx-acesso-restrito\LEIA-ME-desinstalacao.txt'),
     'O Sentinela Lite (proxy de proteção do e-SUS) foi desinstalado em ' + GetDateTimeString('dd/mm/yyyy hh:nn', '/', ':') + '.' + #13#10#13#10 +
     'maquina-e-esus\ é a cópia de C:\ProgramData\nginx-acesso-restrito-ip, com o backup desta desinstalação' + #13#10 +
     '(backup-desinstalacao-*), o estado original da máquina e o backup do e-SUS.' + #13#10#13#10 +
-    'Para DESFAZER a desinstalação: rode o instalador de novo. Ele procura o backup no ProgramData e,' + #13#10 +
-    'se essa pasta tiver sido apagada, aqui na área de trabalho, e oferece restaurar.' + #13#10#13#10 +
-    'Esta cópia NÃO tem as chaves dos certificados nem os tokens dos agentes das UBS (ficam só no ProgramData).' + #13#10 +
-    'Restaurando daqui, o certificado é emitido de novo automaticamente e cada agente precisa de token novo.' + #13#10, False);
+    'Para DESFAZER a desinstalação: instale o Sentinela Lite de novo (ele começa do zero) e rode' + #13#10 +
+    'menu Iniciar > Sentinela Lite > Restaurar backup. Ele procura o backup no ProgramData e,' + #13#10 +
+    'se essa pasta tiver sido apagada, aqui na área de trabalho.' + #13#10#13#10 +
+    'Esta cópia NÃO tem as chaves dos certificados, os tokens dos agentes das UBS nem as contas do painel' + #13#10 +
+    '(ficam só no ProgramData). Restaurando daqui, o certificado é emitido de novo automaticamente,' + #13#10 +
+    'cada agente precisa de token novo e o painel pede um administrador novo.' + #13#10, False);
 
   { 4) apaga a pasta: relay .bat que espera o exe destravar e se autoapaga. Fica na pasta
     protegida do ProgramData (só administradores): no TEMP do usuário, um programa dele

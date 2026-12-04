@@ -204,6 +204,32 @@ ar_espelhar() {
   return 0
 }
 
+# Desinstalação (e restos de uma desinstalação antiga achados por uma instalação nova): a
+# configuração do Sentinela (.env, painel.env, zonas, bloqueios, páginas próprias, contas do painel)
+# vira um backup do Sentinela "desinstalacao" e SAI do lugar em uso. Assim a próxima instalação
+# começa do zero (configuração inicial, chave de instalação nova), e "acesso-restrito restaurar"
+# traz tudo de volta. Nada é apagado antes de o backup estar gravado.
+# ar_guardar_desinstalacao <sentinela-backup.py> <listas> <extras> [versao]  -> imprime a pasta
+# ar_limpar_sentinela: tira do lugar o que foi guardado (só depois de o backup estar gravado)
+# ar_arquivar_sentinela: os dois juntos
+ar_guardar_desinstalacao() {
+  local sbk="$1" listas="$2" extras="$3" v="${4:-}" sl=/etc/sentinela-lite pd=/var/lib/sentinela-painel d
+  [ -f "$sl/sentinela.env" ] || [ -f "$pd/painel.db" ] || [ -f "$sl/painel.env" ] || return 0   # nada a guardar
+  d="$(python3 -I "$sbk" guardar-sentinela "$AR_BACKUPS" desinstalacao "$sl/sentinela.env" "$sl/painel.env" \
+        "$listas" "$extras" "$pd" "$v" | tail -1)" && [ -d "$d" ] || { echo "ERRO: não consegui guardar a configuração do Sentinela" >&2; return 1; }
+  printf '%s\n' "$d"
+}
+ar_limpar_sentinela() {
+  rm -f /etc/sentinela-lite/sentinela.env /etc/sentinela-lite/painel.env
+  [ -d /var/lib/sentinela-painel ] && find /var/lib/sentinela-painel -mindepth 1 -delete
+  rm -rf "$AR_BACKUPS/dados-anteriores"
+  return 0
+}
+ar_arquivar_sentinela() {
+  local d; d="$(ar_guardar_desinstalacao "$@")" || return 1
+  ar_limpar_sentinela; printf '%s\n' "$d"
+}
+
 ar_info() { sed -n "s/^$2=//p" "$1" 2>/dev/null | head -1; }
 
 ar_listar() {

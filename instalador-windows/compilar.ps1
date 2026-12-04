@@ -148,6 +148,12 @@ if ([version]$NginxVersao -lt [version]$min) { throw "nginx $NginxVersao abaixo 
 Write-Etapa 'compilando o desinstalador'
 & $Iscc /Q "/DMyAppVersion=$versao" "/DOutDir=$rel" (Join-Path $aqui 'desinstalador.iss')
 if ($LASTEXITCODE -ne 0) { throw 'ISCC falhou no desinstalador' }
+Write-Etapa 'compilando o restaurador de backup'   # vai embutido no instalador e sai tambem avulso
+& $Iscc /Q "/DMyAppVersion=$versao" "/DOutDir=$rel" (Join-Path $aqui 'restaurador.iss')
+if ($LASTEXITCODE -ne 0) { throw 'ISCC falhou no restaurador' }
+$restaurador = Join-Path $rel "sentinela-lite-restaurar-backup_v${versao}_Windows.exe"
+Copy-Item (Join-Path $rel 'nginx-acesso-restrito-restaurar.exe') $restaurador -Force
+[IO.File]::WriteAllText("$restaurador.sha256", "$(Get-Sha $restaurador)  $(Split-Path $restaurador -Leaf)`n")
 Write-Etapa 'compilando o instalador'
 & $Iscc /Q "/DMyAppVersion=$versao" "/DNginxVersao=$NginxVersao" "/DStage=$stage" "/DOutDir=$rel" (Join-Path $aqui 'nginx-acesso-restrito.iss')
 if ($LASTEXITCODE -ne 0) { throw 'ISCC falhou no instalador' }
@@ -162,6 +168,7 @@ $exe = Join-Path $rel "sentinela-lite_setup_v${versao}_Windows.exe"
 $sha = Get-Sha $exe
 [IO.File]::WriteAllText("$exe.sha256", "$sha  $(Split-Path $exe -Leaf)`n")
 Write-Host "Agente da UBS: $agente"
+Write-Host "Restaurador de backup: $restaurador"
 Write-Etapa 'pronto'
 Write-Host "$exe"
 Write-Host "nginx $NginxVersao | NSSM 2.24 | Python $pyVersao | versao do projeto $versao"

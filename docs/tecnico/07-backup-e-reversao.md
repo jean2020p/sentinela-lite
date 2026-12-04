@@ -40,7 +40,17 @@ Depois de uma reversão, instalar de novo a versão mais nova funciona normalmen
 | Quando | 1ª execução do `instalar.sh` ou do `instalar-nginx-oficial.sh` (antes de trocar o nginx) | 1ª execução do instalador gráfico |
 | Voltar a ele | `sudo .../reverter.sh --original --confirmar`: remove a proxy e devolve o `/etc/nginx` **inteiro** (pede confirmação porque desfaz também mudanças feitas depois em outros sites; essas ficam no backup de segurança) | Firewall: `netsh advfirewall import firewall.wfw` |
 
-**Desfazer uma desinstalação no Windows:** o desinstalador guarda a configuração (`.env`, certificados, backups, rotas extras) em `C:\ProgramData\nginx-acesso-restrito-ip\backup-desinstalacao-*`. Ao rodar o instalador de novo, ele encontra esse backup e **pergunta se quer restaurar** (em modo silencioso: `/RESTAURAR=1`). No Linux, `reverter.sh <backup>` desfaz o `--remover`.
+**Desinstalar e desfazer a desinstalação (Windows e Linux, o mesmo comportamento):**
+
+| | Linux | Windows |
+|---|---|---|
+| Desinstalar | `sudo acesso-restrito desinstalar` (ou `/var/backups/acesso-restrito/desinstalar.sh`; `--sim` sem perguntar, `--manter-esus`) | menu Iniciar → *Desinstalar* (`/MANTER_ESUS=1`) |
+| O que fica guardado | backup do Sentinela `AAAAMMDD-HHMMSS-desinstalacao` em `/var/backups/acesso-restrito/sentinela/` (`.env`, `painel.env`, zonas, bloqueios, páginas próprias, contas do painel) | `C:\ProgramData\nginx-acesso-restrito-ip\backup-desinstalacao-*` (`.env`, `painel.env`, configuração, contas do painel em `painel-dados`, certificados, backups) |
+| Instalar de novo | começa do zero: `.env` mínimo, nenhum sistema, configuração inicial com chave de instalação nova. O `.env` da pasta do pacote vira `.env.desinstalado-*` | começa do zero, como a primeira instalação |
+| Voltar à configuração de antes | `sudo acesso-restrito restaurar` (lista e pergunta) ou `restaurar --ultimo` | menu Iniciar → *Restaurar backup* (ou `.\acesso-restrito.ps1 restaurar [--ultimo]`) |
+| Reparar sem perder nada | `sudo ./instalar-linux.sh` de novo (acha a instalação existente e usa a configuração em uso) | instalador de novo por cima: **reinstalar / reparar** |
+
+O restaurador guarda o estado atual antes (`antes-de-restaurar`), restaura, reaplica e volta sozinho se a configuração não subir. Os backups de desinstalação nunca são descartados pela limpeza automática (que guarda os 20 backups do Sentinela mais recentes). Uma instalação nova que encontra restos de uma desinstalação da 1.2.0 (que deixava a configuração e as contas do painel no lugar) os guarda primeiro num backup de desinstalação. `reverter.sh --remover` (Linux) continua tirando só a proxy; a reinstalação depois dele também começa do zero (`RESTAURAR_DADOS=1` traz as zonas e os bloqueios guardados por ele).
 
 - **A própria reversão faz backup antes**: dá para desfazer uma reversão (o nome aparece na mensagem final).
 - Se o nginx não aceitar o estado revertido, o script volta ao estado anterior sozinho.

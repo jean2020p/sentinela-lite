@@ -92,5 +92,7 @@ A senha vai num arquivo, para não aparecer na lista de processos nem no histór
 | Linux | Windows | O que faz |
 |---|---|---|
 | `sudo /var/backups/acesso-restrito/reverter.sh` | menu Iniciar → **Backups e reversão** | Lista os backups da proxy e volta a um deles (`--ultimo`, `--remover`) |
+| `sudo acesso-restrito restaurar [--ultimo\|<nome>]` | menu Iniciar → **Restaurar backup** (ou `.\acesso-restrito.ps1 restaurar [--ultimo\|<nome>]`) | Restaurador: volta a configuração do Sentinela a um backup (o de uma desinstalação ou outro), guardando o estado atual antes |
+| `sudo acesso-restrito desinstalar [--sim] [--manter-esus]` | menu Iniciar → **Desinstalar** (ou `.\acesso-restrito.ps1 desinstalar [--sim] [--manter-esus]`) | Guarda a configuração num backup e remove tudo; instalar de novo começa do zero |
 | `sudo ./scripts/verificar-requisitos.sh` | `verificar-requisitos.ps1` | Verificação prévia, sem instalar nada |
 | `sudo ./instalar-nginx-oficial.sh` | `atualizar-nginx.ps1` | Troca o nginx pelo oficial, ou atualiza |

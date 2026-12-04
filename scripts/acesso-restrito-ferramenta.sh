@@ -30,7 +30,11 @@
 #                                                    backups dos sistemas (o "original" = antes do Sentinela) e do Sentinela
 #   acesso-restrito backups exportar <arq-senha> <saida> | importar <arq-senha> <pacote>
 #                                                    pacote de migração (cifrado com senha) para outro servidor
-#   acesso-restrito painel setup                     chave de instalação: cria o administrador pelo navegador (/setup)
+#   acesso-restrito restaurar [--ultimo|<nome>]      restaurador: volta a configuração do Sentinela a um backup
+#                                                    (o de uma desinstalação ou outro); guarda o estado atual antes
+#   acesso-restrito desinstalar [--sim] [--manter-esus]   desinstalador: guarda a configuração num backup e
+#                                                    remove tudo; a próxima instalação começa do zero
+#   acesso-restrito painel setup                    chave de instalação: cria o administrador pelo navegador (/setup)
 #   acesso-restrito painel criar-admin|redefinir-senha|redefinir-2fa|desbloquear|mostrar|conferir-auditoria
 #                                                    administrador do painel (PAINEL=1), na conta do painel
 #   --cliente <C>  (com CLIENTES no .env): liberar, bloquear, desbloquear, remover e agente
@@ -777,6 +781,59 @@ cmd_backups() {
   esac
 }
 
+# ---- restaurar (o mesmo que o restaurador do Windows) -------------------------------
+# sudo acesso-restrito restaurar             lista os backups do Sentinela e pergunta qual
+# sudo acesso-restrito restaurar --ultimo    a desinstalação mais recente
+# sudo acesso-restrito restaurar <nome>      um backup da lista
+# Guarda o estado atual antes ("antes-de-restaurar"), restaura, reaplica e, se a configuração não
+# subir, volta sozinho ao que estava. Na hora (não em segundo plano): quem pede é o administrador.
+_bk_rotulo() { # nome -> "DD/MM/AAAA HH:MM  motivo"
+  local n="$1" m
+  m="${n:16}"
+  case "$m" in
+    manual*) m="guardado a pedido" ;;
+    antes-de-restaurar*) m="estado de antes de uma restauração" ;;
+    desinstalacao*) m="desinstalação" ;;
+    migracao*) m="feito para o pacote de migração" ;;
+    importado*) m="importado de outro servidor" ;;
+    "") m="sem motivo" ;;
+    *) m="${m//-/ }" ;;
+  esac
+  printf '%s/%s/%s %s:%s  %s' "${n:6:2}" "${n:4:2}" "${n:0:4}" "${n:9:2}" "${n:11:2}" "$m"
+}
+cmd_restaurar() {
+  local b="$AR_BACKUPS/sentinela" n esc i r nomes=()
+  [ "$(id -u)" = 0 ] || { erro "execute como root: sudo acesso-restrito restaurar"; return 1; }
+  [ -f "$SBK" ] || { erro "$SBK não encontrado (reinstale)"; return 1; }
+  [ -f "$SL/sentinela.env" ] && [ -x "$PAC/gerar.sh" ] || { erro "o Sentinela Lite não está instalado por completo; instale e rode de novo"; return 1; }
+  while IFS= read -r n; do [ -f "$b/$n/sentinela.env" ] && [ -f "$b/$n/info.txt" ] && nomes+=("$n"); done \
+    < <(ls -1 "$b" 2>/dev/null | grep -E '^[0-9]{8}-[0-9]{6}' | sort -r)
+  [ ${#nomes[@]} -gt 0 ] || { erro "nenhum backup do Sentinela em $b"; return 1; }
+  case "${1:-}" in
+    --ultimo) n="$(printf '%s\n' "${nomes[@]}" | grep -m1 -- '-desinstalacao' || true)"
+              [ -n "$n" ] || { erro "nenhum backup de desinstalação em $b"; return 1; } ;;
+    "") [ -t 0 ] || { erro "use: acesso-restrito restaurar <nome> | --ultimo"; return 1; }
+        echo "Backups do Sentinela (mais recente primeiro):"
+        for i in "${!nomes[@]}"; do printf '  %2d) %s   (%s)\n' $((i + 1)) "$(_bk_rotulo "${nomes[$i]}")" "${nomes[$i]}"; done
+        read -r -p "Número do backup a restaurar (Enter cancela): " esc
+        [[ "$esc" =~ ^[0-9]+$ ]] && [ "$esc" -ge 1 ] && [ "$esc" -le ${#nomes[@]} ] || { echo "Cancelado. Nada foi alterado."; return 1; }
+        n="${nomes[$((esc - 1))]}"
+        echo
+        echo "Restaurar: $(_bk_rotulo "$n")"
+        echo "O estado atual é guardado antes (dá para voltar a ele por aqui ou pela tela Backups do painel)."
+        echo "O e-SUS e o SAIS não são alterados por aqui."
+        read -r -p "Confirma? [s/N] " r
+        [[ "$r" =~ ^[sS] ]] || { echo "Cancelado. Nada foi alterado."; return 1; } ;;
+    *) n="$1"; printf '%s\n' "${nomes[@]}" | grep -qxF -- "$n" || { erro "backup não encontrado: $n"; return 1; } ;;
+  esac
+  echo "Restaurando $n (leva alguns minutos: a configuração é reaplicada)..."
+  if _bk_restaurar_agora "$n"; then
+    echo "OK: $(sed -n 's/^mensagem=//p' "$b/restauracao.txt")"
+  else
+    erro "restauração não concluída: $(sed -n 's/^mensagem=//p' "$b/restauracao.txt")"; return 1
+  fi
+}
+
 # ---- autodiagnóstico da máquina principal ------------------------------------------
 # Confere se tudo o que foi instalado consegue rodar. --registrar: grava em
 # /var/log/nginx-acesso-restrito-diagnostico.log e avisa no journal (logger) se houver problema.
@@ -993,6 +1050,10 @@ case "${1:-}" in
     esac ;;
   backups)   mkdir -p "$SL" 2>/dev/null   # tela Backups do painel (sistemas e o próprio Sentinela)
              case "${2:-listar}" in listar|exportar|importar) cmd_backups "${@:2}" ;; *) com_trava_config cmd_backups "${@:2}" ;; esac ;;
+  restaurar) com_trava_config cmd_restaurar "${2:-}" ;;   # o restaurador (como no Windows)
+  desinstalar)   # o desinstalador (como no Windows): roda a cópia guardada com os backups
+             [ -x "$AR_BACKUPS/desinstalar.sh" ] || { echo "ERRO: $AR_BACKUPS/desinstalar.sh não encontrado (reinstale a versão nova)." >&2; exit 1; }
+             exec "$AR_BACKUPS/desinstalar.sh" "${@:2}" ;;
   config)    mkdir -p "$SL" 2>/dev/null
              # só leitura não espera a trava: durante uma aplicação (minutos) o painel continua lendo
              case "${2:-situacao}" in mostrar|situacao) cmd_config "${2:-situacao}" "" ;; *) com_trava_config cmd_config "${2:-situacao}" "${3:-}" ;; esac ;;

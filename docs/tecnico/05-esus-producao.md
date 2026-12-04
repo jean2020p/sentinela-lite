@@ -56,9 +56,11 @@ ginx-acesso-restrito\proxy\scripts\esus-preparar.ps1" verificar`
 | Quero... | Comando |
 |---|---|
 | Ver os backups | `sudo /var/backups/acesso-restrito/reverter.sh` e `sudo /var/backups/acesso-restrito/esus-preparar.sh listar` |
-| **Tirar a proxy e voltar o e-SUS como era** (rollback completo) | `sudo /var/backups/acesso-restrito/reverter.sh --remover` |
+| **Tirar a proxy e voltar o e-SUS como era** (desinstalar) | `sudo acesso-restrito desinstalar`: guarda a configuração do Sentinela num backup, remove a proxy e o painel e devolve o e-SUS ao original. Instalar de novo começa do zero |
+| Tirar só a proxy, deixando o painel e a configuração no lugar | `sudo /var/backups/acesso-restrito/reverter.sh --remover` |
 | Rollback completo, incluindo o `/etc/nginx` inteiro de antes | `sudo /var/backups/acesso-restrito/reverter.sh --original --confirmar` |
-| Tirar a proxy mas manter o e-SUS como está | `sudo /var/backups/acesso-restrito/reverter.sh --remover --manter-esus` |
+| Tirar a proxy mas manter o e-SUS como está | `sudo acesso-restrito desinstalar --manter-esus` |
+| Desfazer a desinstalação | instale de novo e rode `sudo acesso-restrito restaurar` (`--ultimo` = a última desinstalação) |
 | Voltar só o e-SUS ao original | painel → **Backups** → parte 1 → **Restaurar este**, ou `sudo /var/backups/acesso-restrito/esus-preparar.sh reverter` |
 | Voltar só a configuração da proxy (ex.: depois de uma mudança errada) | `sudo /var/backups/acesso-restrito/reverter.sh --ultimo` |
 | Desfazer uma reversão | o comando exato aparece na mensagem final de cada reversão |
@@ -79,12 +81,12 @@ ginx-acesso-restrito\proxy\scripts\esus-preparar.ps1" verificar`
 | Tirar a proxy mas manter o e-SUS como está | `nginx-acesso-restrito-desinstalar.exe /MANTER_ESUS=1` |
 | Voltar só o e-SUS ao original | painel → **Backups** → parte 1 → **Restaurar este**, ou `powershell -ExecutionPolicy Bypass -File "C:\Program Files\nginx-acesso-restrito\proxy\scripts\esus-preparar.ps1" reverter` |
 | Voltar só a configuração da proxy | menu Iniciar → *Backups e reversão* (`reverter.ps1 -Ultimo` ou `-Backup <nome>`) |
-| Desfazer a desinstalação | rode o instalador de novo: ele encontra o backup e oferece restaurar (`/RESTAURAR=1` em lote) |
+| Desfazer a desinstalação | instale de novo (começa do zero) e rode menu Iniciar → *Restaurar backup* (`nginx-acesso-restrito-restaurar.exe /VERYSILENT /BACKUP=ultimo` em lote) |
 | Firewall do Windows como era antes da 1ª instalação | `netsh advfirewall import "C:\ProgramData\nginx-acesso-restrito-ip\estado-original\firewall.wfw"` |
 
 **Depois de reverter**, o e-SUS volta a usar o SSL próprio (certmgr) e a porta de antes. Se ele usava a porta 80/443, a proxy precisa estar removida (os comandos acima já fazem nessa ordem).
 
-**Testado:** Linux com o e-SUS PEC 5.6.5 real com SSL próprio (formato de produção, porta 8443): instalação preparou o e-SUS e a proxy respondeu 200; `reverter.sh --remover` devolveu o e-SUS com os 4 arquivos **idênticos** (hash) e HTTPS na 8443. Windows com a estrutura do e-SUS (mesma pasta, `standalone.bat`, `certmgr`, serviço `e-SUS-PEC`) em HTTPS: instalador preparou, desinstalador devolveu os arquivos idênticos em 13 s, reinstalação com `/RESTAURAR=1` preparou de novo.
+**Testado:** Linux com o e-SUS PEC 5.6.5 real com SSL próprio (formato de produção, porta 8443): instalação preparou o e-SUS e a proxy respondeu 200; `reverter.sh --remover` devolveu o e-SUS com os 4 arquivos **idênticos** (hash) e HTTPS na 8443. Windows com a estrutura do e-SUS (mesma pasta, `standalone.bat`, `certmgr`, serviço `e-SUS-PEC`) em HTTPS: instalador preparou, desinstalador devolveu os arquivos idênticos em 13 s, reinstalação seguida do restaurador preparou de novo.
 
 ## O que passa pela proxy (e-SUS PEC 5.6 e aplicativos)
 

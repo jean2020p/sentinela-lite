@@ -118,7 +118,7 @@ fi
 ar_caminhos_validos || exit 1
 ar_estado_original   # 1ª vez: fotografia do servidor antes da proxy (nunca apagada)
 BK="$(ar_backup antes-da-instalacao)"
-install -m 755 acesso-restrito-backup.sh reverter.sh esus-preparar.sh sais-preparar.sh sentinela-backup.py "$AR_BACKUPS/"
+install -m 755 acesso-restrito-backup.sh reverter.sh desinstalar.sh esus-preparar.sh sais-preparar.sh sentinela-backup.py "$AR_BACKUPS/"
 ESUS_MEXIDO=""   # backup do e-SUS feito NESTA instalação (para reverter se algo falhar)
 echo "Backup em $BK"
 falhou() {
@@ -147,9 +147,10 @@ fi
 
 
 mkdir -p "$CONF_DIR/ssl" "$WWW_DIR"
-# Reinstalação depois de "reverter.sh --remover": traz de volta as rotas extras e
-# as listas de zonas/bloqueios do administrador (RESTAURAR_DADOS=0 para não trazer)
-if [ -d "$AR_BACKUPS/dados-anteriores" ] && [ ! -e "$CONF_DIR/listas/zonas.conf" ] && [ "${RESTAURAR_DADOS:-1}" = 1 ]; then
+# Instalação depois de "reverter.sh --remover" começa do zero, como a primeira. Voltar à configuração
+# de antes é com "acesso-restrito restaurar". RESTAURAR_DADOS=1 traz só as rotas extras e as listas
+# de zonas/bloqueios guardadas pelo --remover (o caminho antigo, mantido para quem já usa).
+if [ -d "$AR_BACKUPS/dados-anteriores" ] && [ ! -e "$CONF_DIR/listas/zonas.conf" ] && [ "${RESTAURAR_DADOS:-0}" = 1 ]; then
   cp -a "$AR_BACKUPS/dados-anteriores/." "$CONF_DIR/"
   echo "Rotas extras e listas de zonas/bloqueios da instalação anterior restauradas."
 fi
@@ -437,6 +438,9 @@ if [ -f "$RAIZ_PACOTE/gerar.sh" ] && [ -d "$RAIZ_PACOTE/templates" ]; then
     fi
     eo="${ENV_ORIGEM:-$RAIZ_PACOTE/.env}"
     if [ -f "$eo" ] && [ "$(readlink -f "$eo")" != "$SL/sentinela.env" ]; then install -m 600 "$eo" "$SL/sentinela.env"; fi
+    # a pasta do pacote de onde veio o .env: o desinstalador o tira do caminho (a próxima instalação
+    # dali começa do zero, como no Windows; a configuração fica no backup da desinstalação)
+    if [ -z "${ENV_ORIGEM:-}" ] && [ "$RAIZ_PACOTE" != "$PAC" ] && [ -f "$RAIZ_PACOTE/.env" ]; then printf '%s\n' "$RAIZ_PACOTE" > "$SL/pacote-origem"; fi
   } || echo "AVISO: não consegui guardar o gerador em $PAC (a configuração pelo painel não vai funcionar)."
 fi
 

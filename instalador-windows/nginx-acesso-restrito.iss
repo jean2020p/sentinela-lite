@@ -11,7 +11,9 @@
 ;    para o servico, troca os arquivos e PRESERVA .env, ssl, logs e backups.
 ;  - Pos-instalacao: proxy\scripts\configurar-windows.ps1 (gera, instala com
 ;    backup/reversao, servico NSSM como LocalService, firewall, tarefas).
-;  - Desinstalador: projeto separado (desinstalador.iss), com icone proprio.
+;  - Desinstalador e restaurador: projetos separados (desinstalador.iss e
+;    restaurador.iss), com icone proprio. Instalar depois de desinstalar comeca
+;    do zero; voltar a configuracao de antes e com o restaurador.
 ;  Instalacao automatizada (o e-SUS ja sai cadastrado e ajustado):
 ;    setup.exe /VERYSILENT /IPS=203.0.113.10 /DOMINIO=esus.seumunicipio.uf.gov.br
 ;      [/UPSTREAM=http://127.0.0.1:8080] [/EMAIL=ti@...] [/MUNICIPIO=...]
@@ -98,6 +100,7 @@ Source: "{#Stage}\proxy\scripts\verificar-requisitos.ps1"; Flags: dontcopy
 ; Projeto (gerador, templates, scripts). O .env do cliente nunca é sobrescrito.
 Source: "{#Stage}\proxy\*"; DestDir: "{app}\proxy"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: ".env"
 Source: "{#OutDir}\nginx-acesso-restrito-desinstalar.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#OutDir}\nginx-acesso-restrito-restaurar.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Registry]
 Root: HKLM; Subkey: "{#ChaveReg}"; ValueType: string; ValueName: "InstallDir"; ValueData: "{app}"; Flags: uninsdeletekey
@@ -120,6 +123,7 @@ Name: "{group}\Painel: criar administrador"; Filename: "{sys}\WindowsPowerShell\
 Name: "{group}\Verificar se está tudo certo"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -NoExit -File ""{app}\acesso-restrito.ps1"" diagnostico"
 Name: "{group}\Emitir certificado HTTPS"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\letsencrypt.ps1"""
 Name: "{group}\Licença (EUPL)"; Filename: "{win}\notepad.exe"; Parameters: """{app}\proxy\LICENSE"""
+Name: "{group}\Restaurar backup"; Filename: "{app}\nginx-acesso-restrito-restaurar.exe"; Comment: "Volta a configuração de antes (de uma desinstalação ou de um backup do Sentinela)"
 Name: "{group}\Desinstalar"; Filename: "{app}\nginx-acesso-restrito-desinstalar.exe"
 
 [Run]
@@ -130,8 +134,8 @@ Filename: "{win}\notepad.exe"; Parameters: """{src}\sentinela-lite-instalacao.lo
 
 [Code]
 var
-  JaInstalado, Restaurar, EhDowngrade: Boolean;
-  BackupRestaurar, VersaoPrev: string;
+  JaInstalado, EhDowngrade: Boolean;
+  BackupRestaurar, VersaoPrev: string;   { BackupRestaurar: só para lembrar na página final }
   PagRede, PagSistema, PagEmail, PagPagina, PagGestao: TInputQueryWizardPage;
   PagExtras, PagPainel: TInputOptionWizardPage;
   PagAcesso: TOutputMsgMemoWizardPage;   { painel: endereço e chave de instalação (uso único), mostrados uma vez }
@@ -323,7 +327,7 @@ end;
 
 function InitializeSetup(): Boolean;
 var
-  prev, quando, extra: string;
+  prev, extra: string;
   rc: Integer;
 begin
   { 1º: verificação prévia, antes de QUALQUER mudança (inclusive as permissões abaixo) }
@@ -338,39 +342,10 @@ begin
   JaInstalado := (prev <> '') and FileExists(AddBackslash(DirRegistrado()) + 'proxy\.env');
   if not JaInstalado then
   begin
-    { Reinstalação depois de desinstalar: oferece restaurar a configuração anterior. }
+    { Instalação nova (inclusive depois de desinstalar): começa do zero, sem perguntar nada.
+      Voltar à configuração de antes é com o restaurador (menu Iniciar > Restaurar backup);
+      aqui só se lembra, na página final, que há um backup da desinstalação. }
     BackupRestaurar := UltimoBackupDesinstalacao();
-    if BackupRestaurar <> '' then
-    begin
-      quando := Copy(ExtractFileName(BackupRestaurar), Length('backup-desinstalacao-') + 1, 15);
-      if EhSilencioso() then
-        { a cópia da área de trabalho pode ser alterada por qualquer programa do usuário:
-          sem alguém olhando, só se restaura o backup protegido do ProgramData }
-        Restaurar := (ExpandConstant('{param:RESTAURAR|0}') = '1') and
-                     (Pos(Lowercase(ExpandConstant('{userdesktop}')), Lowercase(BackupRestaurar)) <> 1)
-      else if Pos(Lowercase(ExpandConstant('{userdesktop}')), Lowercase(BackupRestaurar)) = 1 then
-        Restaurar := MsgBox('Encontrei uma cópia da configuração anterior na ÁREA DE TRABALHO (' + quando + '):' + #13#10 +
-                            BackupRestaurar + #13#10#13#10 +
-                            'ATENÇÃO: a área de trabalho pode ser alterada por qualquer programa aberto por você. ' +
-                            'Só restaure se esta cópia foi feita por você e ninguém mexeu nela.' + #13#10#13#10 +
-                            'Deseja RESTAURAR essa configuração (IPs, domínio, certificados, textos e backups)?' + #13#10 +
-                            'Sim = restaurar     Não = configurar do zero', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES
-      else
-        Restaurar := MsgBox('Encontrei a configuração de uma instalação anterior, guardada na desinstalação (' + quando + '):' + #13#10 +
-                            BackupRestaurar + #13#10#13#10 +
-                            'Deseja RESTAURAR essa configuração (IPs, domínio, certificados, textos e backups)?' + #13#10 +
-                            'Sim = restaurar     Não = configurar do zero', mbConfirmation, MB_YESNO) = IDYES;
-      { Backup achado só na cópia da área de trabalho (o ProgramData foi apagado): traz
-        tudo de volta ANTES de instalar, inclusive o estado original da máquina e o
-        backup original do e-SUS, para a desinstalação futura saber voltar ao início. }
-      if Restaurar and (Pos(Lowercase(ExpandConstant('{userdesktop}')), Lowercase(BackupRestaurar)) = 1) then
-      begin
-        Exec(ExpandConstant('{sys}\robocopy.exe'), '"' + ExpandConstant('{userdesktop}\Backup nginx-acesso-restrito\maquina-e-esus') + '" "' +
-          ExpandConstant('{commonappdata}\nginx-acesso-restrito-ip') + '" /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP', '', SW_HIDE, ewWaitUntilTerminated, rc);
-        ProtegerDados();
-        BackupRestaurar := UltimoBackupDesinstalacao();
-      end;
-    end;
     exit;
   end;
   if CmpVersao('{#MyAppVersion}', prev) < 0 then
@@ -568,9 +543,6 @@ begin
      (PageID = PagRede.ID) or (PageID = PagSistema.ID) or (PageID = PagPainel.ID) or
      (PageID = PagEmail.ID) or (PageID = PagPagina.ID) or (PageID = PagExtras.ID) or (PageID = PagGestao.ID)) then
     Result := True
-  else if Restaurar and ((PageID = PagRede.ID) or (PageID = PagSistema.ID) or (PageID = PagPainel.ID) or
-     (PageID = PagEmail.ID) or (PageID = PagPagina.ID) or (PageID = PagExtras.ID) or (PageID = PagGestao.ID)) then
-    Result := True
   else if (PageID = PagGestao.ID) and not PagExtras.Values[2] and not PagExtras.Values[3] then
     Result := True;
 end;
@@ -757,7 +729,7 @@ end;
 
 function UsaLetsEncrypt(): Boolean;
 begin
-  Result := (not JaInstalado) and (not Restaurar);
+  Result := not JaInstalado;
 end;
 
 { ---- Instalação --------------------------------------------------------------- }
@@ -961,6 +933,43 @@ begin
   SaveStringsToUTF8File(ArquivoNaOrigem('sentinela-lite-painel-acesso.txt'), l, False);
 end;
 
+{ backup-desinstalacao-AAAAMMDD-HHMMSS -> DD/MM/AAAA HH:MM }
+function DataDoBackup(const pasta: string): string;
+var
+  s: string;
+begin
+  s := Copy(ExtractFileName(pasta), Length('backup-desinstalacao-') + 1, 15);
+  Result := Copy(s, 7, 2) + '/' + Copy(s, 5, 2) + '/' + Copy(s, 1, 4) + ' ' + Copy(s, 10, 2) + ':' + Copy(s, 12, 2);
+end;
+
+{ Instalação nova: o que sobrou de uma instalação anterior sai do caminho, sem apagar nada.
+  As contas do painel (o desinstalador até a 1.2.0 as deixava no ProgramData) vão para dentro do
+  último backup da desinstalação, e um .env esquecido na pasta vira .env.anterior-<data>. Assim a
+  instalação começa como a primeira: configuração inicial e chave de instalação novas. Voltar à
+  configuração de antes: o restaurador (menu Iniciar > Restaurar backup). }
+procedure LimparRestosAnteriores();
+var
+  pd, pnl, dest, ts: string;
+begin
+  ts := GetDateTimeString('yyyymmdd-hhnnss', #0, #0);
+  pd := ExpandConstant('{commonappdata}\nginx-acesso-restrito-ip');
+  pnl := pd + '\painel';
+  if DirExists(pnl) then
+  begin
+    if (BackupRestaurar <> '') and (Pos(Lowercase(pd + '\'), Lowercase(BackupRestaurar)) = 1) and
+       not DirExists(BackupRestaurar + '\painel-dados') then
+      dest := BackupRestaurar + '\painel-dados'
+    else
+      dest := pd + '\painel-anterior-' + ts;
+    if RenameFile(pnl, dest) then Log('Contas do painel da instalação anterior guardadas em ' + dest)
+    else Log('AVISO: não consegui mover ' + pnl);
+  end;
+  if FileExists(ExpandConstant('{app}\proxy\.env')) then
+    RenameFile(ExpandConstant('{app}\proxy\.env'), ExpandConstant('{app}\proxy\.env.anterior-') + ts);
+  if FileExists(ExpandConstant('{app}\proxy\painel.env')) then
+    RenameFile(ExpandConstant('{app}\proxy\painel.env'), ExpandConstant('{app}\proxy\painel.env.anterior-') + ts);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   resp, params, municipio: string;
@@ -969,21 +978,12 @@ var
   portaAg: Integer;
   rc: Integer;
 begin
+  if (CurStep = ssInstall) and not JaInstalado then LimparRestosAnteriores();
   if CurStep <> ssPostInstall then exit;
   params := '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\proxy\scripts\configurar-windows.ps1') +
             '" -Pasta "' + ExpandConstant('{app}') + '" -Versao "{#MyAppVersion}"';
   if VersaoPrev <> '' then params := params + ' -VersaoAnterior "' + VersaoPrev + '"';
   if EhDowngrade then params := params + ' -Downgrade';
-  { Restaurar a configuração guardada na última desinstalação. }
-  if Restaurar and not FileExists(ExpandConstant('{app}\proxy\.env')) then
-  begin
-    WizardForm.StatusLabel.Caption := 'Restaurando a configuração anterior...';
-    RunHidden(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-      '-NoProfile -ExecutionPolicy Bypass -Command "$b=''' + PsTexto(BackupRestaurar) + '''; $a=''' + PsTexto(ExpandConstant('{app}')) + '''; ' +
-      'foreach($i in ''proxy\.env'',''ssl'',''backup-acesso-restrito'',''conf\acesso-restrito\extras'',''conf\acesso-restrito\listas''){ $s=Join-Path $b $i; $d=Join-Path $a $i; ' +
-      'if(Test-Path $s -PathType Container){ New-Item -ItemType Directory -Force $d | Out-Null; Copy-Item (Join-Path $s ''*'') $d -Recurse -Force } ' +
-      'elseif(Test-Path $s){ New-Item -ItemType Directory -Force (Split-Path $d) | Out-Null; Copy-Item $s $d -Force } }"', rc);
-  end;
   { Atualização de uma versão anterior à 1.2.0 (sem PAINEL no .env): liga o painel, a novidade da 1.2.0.
     Quem pôs PAINEL=0 de propósito continua sem ele. }
   if FileExists(ExpandConstant('{app}\proxy\.env')) and not EnvTemChave('PAINEL') then
@@ -1059,6 +1059,9 @@ begin
   end;
   { e-SUS e SAIS: detecta e guarda o backup (também na silenciosa); o resumo vai para a página final }
   if rc = 0 then DetectadoTxt := ResumoSistemas();
+  if (rc = 0) and (not JaInstalado) and (BackupRestaurar <> '') then
+    DetectadoTxt := DetectadoTxt + 'Há o backup de uma instalação anterior (desinstalada em ' + DataDoBackup(BackupRestaurar) + '). ' +
+      'Esta instalação começou do zero. Para voltar à configuração de antes: menu Iniciar > Sentinela Lite > Restaurar backup.' + #13#10#13#10;
   { Painel sem administrador: chave de instalação e endereço do setup na página final (nunca na silenciosa) }
   if (rc = 0) and not EhSilencioso() and PainelLigado() then
   begin

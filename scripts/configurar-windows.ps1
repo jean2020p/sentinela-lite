@@ -70,7 +70,7 @@ function Copy-BackupAreaDeTrabalho {
         $pd = Join-Path $env:ProgramData 'nginx-acesso-restrito-ip'
         $bk = Join-Path $Pasta 'backup-acesso-restrito'
         foreach ($par in @(@($pd, 'maquina-e-esus'), @($bk, 'configuracao-da-proxy'))) {
-            if (Test-Path $par[0]) { & robocopy $par[0] (Join-Path $dst $par[1]) /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP /XD ssl quarentena certmgr-config /XF agentes.conf *.key *-key.pem privkey.pem *.p12 *.pfx *.jks remover-pasta.bat | Out-Null }
+            if (Test-Path $par[0]) { & robocopy $par[0] (Join-Path $dst $par[1]) /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP /XD ssl quarentena certmgr-config /XF agentes.conf *.key *-key.pem privkey.pem *.p12 *.pfx *.jks remover-pasta.bat painel.db chave-2fa painel-segredo | Out-Null }
         }
         $leia = "Copia de seguranca (redundante) dos backups da proxy nginx-acesso-restrito-ip.`r`n" +
                 "Atualizada a cada instalacao, reaplicacao e desinstalacao. Ultima: $(Get-Date -Format 'dd/MM/yyyy HH:mm:ss')`r`n`r`n" +
@@ -78,12 +78,13 @@ function Copy-BackupAreaDeTrabalho {
                 "                         (estado original da maquina, backup do e-SUS, backup da desinstalacao)`r`n" +
                 "configuracao-da-proxy\ = copia de $bk`r`n" +
                 "                         (cada versao da configuracao da proxy)`r`n`r`n" +
-                "Sem as chaves dos certificados e sem os tokens dos agentes das UBS (ficam so no ProgramData).`r`n" +
+                "Sem as chaves dos certificados, os tokens dos agentes das UBS e as contas do painel (ficam so no ProgramData).`r`n" +
                 "Restaurando daqui: o certificado e emitido de novo automaticamente e cada agente precisa de token novo.`r`n`r`n" +
                 "Como usar:`r`n" +
                 "- Voltar a configuracao da proxy: menu Iniciar > nginx-acesso-restrito > Backups e reversao.`r`n" +
                 "- Se C:\ProgramData\nginx-acesso-restrito-ip foi apagada: copie o conteudo de maquina-e-esus\ de volta`r`n" +
-                "  para essa pasta. Depois de desinstalar, o instalador tambem encontra o backup aqui e oferece restaurar.`r`n" +
+                "  para essa pasta. Depois de desinstalar e instalar de novo (comeca do zero), o restaurador`r`n" +
+                "  (menu Iniciar > Sentinela Lite > Restaurar backup) tambem encontra o backup aqui.`r`n" +
                 "- Voltar so o e-SUS ao original: powershell -ExecutionPolicy Bypass -File `"$Pasta\proxy\scripts\esus-preparar.ps1`" reverter`r`n"
         [IO.File]::WriteAllText((Join-Path $dst 'LEIA-ME.txt'), $leia, $utf8)
         Write-Passo "Copia dos backups na area de trabalho: $dst"

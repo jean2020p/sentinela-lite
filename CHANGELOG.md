@@ -4,6 +4,43 @@ O número segue `MAIOR.MENOR.CORREÇÃO`: **MENOR** traz melhorias e correções
 
 **Como atualizar:** baixe a versão nova na página [Releases](https://github.com/jean2020p/sentinela-lite/releases). No Windows, execute o instalador novo por cima. No Linux, descompacte, copie o `.env` da pasta antiga para a nova e rode `sudo ./instalar-linux.sh` (veja o [Guia, 5.1](docs/GUIA.md#51-atualizar-para-uma-versão-nova)).
 
+## 1.2.0 (dezembro de 2026)
+
+A configuração passa a ser feita **pelo navegador**, no painel administrativo. O instalador só instala e confere o servidor; o resto é feito com cliques. Quem já usa a 1.1.0 atualiza por cima e mantém a configuração (o `.env` continua valendo).
+
+**Painel administrativo (novo)** — passeio pelas telas: [Conhecendo o painel](docs/PAINEL.md)
+- **Configuração inicial pelo navegador:** no fim da instalação abre a tela para criar o administrador, com uma chave de uso único (24 horas).
+- **Implantar um sistema:** mostra o e-SUS e o SAIS encontrados no servidor, o backup e o que falta para ficarem atrás da proxy. **Ajustar para mim** faz o ajuste com backup e volta sozinho se o sistema não responder; também há o passo a passo para fazer à mão.
+- **Toda a configuração em telas:** hosts, clientes, rede e acesso, recursos e página de bloqueio (com prévia). As mudanças vão para um rascunho, e a tela **Aplicar** mostra o antes e o depois. Mudança que pode cortar o acesso volta sozinha se não for confirmada em 2 minutos. As 30 últimas aplicações podem ser desfeitas.
+- **Dia a dia:** visão geral, consultar IP, exceções, bloqueios (com validade), agentes das UBS (criar, revogar, trocar de computador), importar e exportar listas (JSON, texto, CSV).
+- **Monitoramento:** faixa "operando normalmente" em todas as telas, saúde do sistema, origem dos acessos por país e registros.
+- **Backups (novo):** em partes separadas, o e-SUS e o SAIS **como estavam antes do Sentinela** (original), as configurações guardadas depois e o próprio Sentinela, cada um com **Restaurar**. O **pacote de migração** leva tudo, cifrado com senha, para outro servidor.
+- **Segurança do painel:** login com espera progressiva, verificação em duas etapas (com códigos reserva), sessões com tempo de inatividade, CSRF e CSP, auditoria que não pode ser alterada, acesso de fora só com duas etapas, e páginas públicas sem pistas (sem versão nem servidor). O painel roda numa conta própria e age pela ferramenta com permissões restritas.
+
+**Instalação**
+- **Instaladores sem perguntas**, no Windows e no Linux. A instalação nova não mexe no e-SUS nem nas portas 80/443: o nginx sobe só com o painel (rede interna, porta 8090). A proteção passa a valer quando o primeiro sistema é aplicado no painel. Instalação automatizada continua possível (`/DOMINIO=...` no Windows; `.env` pronto no Linux).
+- O instalador **detecta o e-SUS e o SAIS**, guarda o backup da configuração deles e diz o que foi encontrado, **sem alterar nada**.
+- **Verificação prévia** ampliada: portas do painel (8090 e 18091) livres ou do próprio Sentinela, Python 3.8 com os módulos do painel e `sudo` no Linux. O e-SUS ou o SAIS nas portas 80/443 não impedem mais a instalação.
+- Windows: o **log da instalação** e o **acesso ao painel** (endereço e chave) ficam também na pasta de onde o instalador foi executado, legíveis sem administrador.
+
+**Hora oficial de Brasília (novo)**
+- A proxy e os agentes não dependem mais do relógio da máquina. Eles consultam a hora em Google, Microsoft, Cloudflare e NTP.br e usam a mediana das fontes que concordam. A diferença é compensada só dentro do Sentinela, sem mexer no relógio do sistema.
+- As datas aparecem sempre no horário de Brasília, qualquer que seja o fuso da máquina.
+- A verificação do relógio usa a hora oficial. Acabou o aviso falso com o serviço de horário do Windows desativado e a hora certa.
+
+**Proteção**
+- **Clientes isolados:** vários municípios no mesmo servidor, cada um com as suas zonas, bloqueios e agentes.
+- **Bloqueio por país** (`GEOBLOQUEIO`), pelas listas oficiais de faixas de IP, atualizadas todo dia.
+- **Bloqueio automático de robôs** na rota dos agentes, com validade e reversão de falso positivo, e proteção contra bloquear a si mesmo.
+- **Porta externa por sistema** e **limite de envio por sistema** (`<SISTEMA>_LIMITE_ENVIO`).
+- Agentes: botão **Testar** antes de instalar, versão do agente no servidor, eventos e situação de cada unidade.
+- O endereço `::1` (IPv6 local) vale como `127.0.0.1`.
+
+**Documentação**
+- [Conhecendo o painel](docs/PAINEL.md), com as telas.
+- Guia atualizado: instalação sem perguntas, configuração inicial, backups e migração (5.6 e 5.7).
+- [Referência de comandos](docs/tecnico/11-comandos.md).
+
 ## 1.1.0 (dezembro de 2026)
 
 Correções de segurança e melhorias herdadas das contribuições de **@weesrnp** (PRs #1 a #6), conferidas na esteira automática e em homologação com o e-SUS PEC 5.6.5 real.

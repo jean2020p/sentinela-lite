@@ -16,7 +16,9 @@ CAT_TIPO = {"AUTENTICADO": "ok", "TESTE": "info", "DESCONHECIDO": "perigo", "FAL
 ACAO_ROTULO = {"liberar": "Exceção criada", "bloquear": "Bloqueio", "remover": "Removido", "desbloquear": "Desbloqueio",
                "expirou": "Bloqueio venceu", "agente-novo": "Agente criado", "agente-revogado": "Agente revogado",
                "falso-positivo-removido": "Falso positivo removido", "config-aplicada": "Configuração aplicada",
-               "config-confirmada": "Configuração mantida", "config-revertida": "Configuração desfeita"}
+               "config-confirmada": "Configuração mantida", "config-revertida": "Configuração desfeita",
+               "backup-guardado": "Backup guardado", "backup-restaurado": "Backup restaurado",
+               "sistemas-ajustar": "Sistema ajustado", "sistemas-reverter": "Sistema voltou ao original"}
 
 
 def _q(h):

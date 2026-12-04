@@ -136,12 +136,18 @@ Abra esse endereço e siga a [seção 1.4](#14-configuração-inicial-no-navegad
 
 ### 1.4 Configuração inicial no navegador
 
-1. **Administrador.** A tela "Configuração inicial" já vem com a chave de instalação preenchida. Escolha o login e a senha e clique em **Criar administrador e entrar**.
+1. **Administrador.** A tela "Configuração inicial" já vem com a chave de instalação preenchida. Escolha o login e a senha e clique em **Criar administrador e entrar**. No Windows, o endereço e a chave ficam também no arquivo `sentinela-lite-painel-acesso.txt`, na pasta de onde o instalador foi executado.
+
+   ![Configuração inicial](imagens/painel/01-configuracao-inicial.png)
+
 2. **O que foi encontrado neste servidor.** O painel abre a tela **Implantar o primeiro sistema**: "Nenhum sistema configurado ainda" e, se o e-SUS ou o SAIS estiverem nesta máquina, um quadro para cada um. O quadro mostra onde ele está, como responde hoje, o **backup** da configuração feito na instalação e **o que falta** para ele ficar atrás da proteção. Nada foi alterado até aqui. Se faltar algo (por exemplo, o e-SUS com HTTPS próprio na porta 443), escolha:
    - **Ajustar para mim**: o painel faz o ajuste, com backup. O e-SUS reinicia (de 1 a 3 minutos); se ele não voltar a responder, tudo volta sozinho;
    - **Prefiro fazer à mão**: o painel mostra o passo a passo. Depois, clique em **Conferir de novo**.
 
    Com o quadro em **"Pronto para ficar atrás da proxy"**, clique em **Implantar o e-SUS PEC**.
+
+   ![Implantar um sistema](imagens/painel/04-implantar-sistema.png)
+
 3. **Os dados do sistema.** O formulário já vem preenchido com o que foi encontrado (porta e, se houver, o domínio do certificado). Confira:
 
 | Campo | O que preencher |
@@ -158,6 +164,8 @@ Abra esse endereço e siga a [seção 1.4](#14-configuração-inicial-no-navegad
 6. Se o painel continuar abrindo, clique em **Manter a configuração nova**. Sem essa confirmação, tudo volta sozinho ao estado anterior em 2 minutos.
 
 Pronto: a proteção está valendo. Faça o [teste do celular](#21-conferir-se-a-proteção-está-funcionando). O SAIS e outros sistemas entram pelo mesmo caminho: painel → **Hosts** → **Implantar sistema**.
+
+Para conhecer as outras telas do painel, veja **[Conhecendo o painel](PAINEL.md)**.
 
 **Perdeu a chave, ou ela venceu (vale 24 horas)?** Gere outra: no Windows, menu Iniciar → **Sentinela Lite** → **Painel: criar administrador**; no Linux, `sudo acesso-restrito painel setup`.
 

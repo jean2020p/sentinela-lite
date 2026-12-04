@@ -667,6 +667,8 @@ ROTULO_ACAO = {
     "agente-desvincular": "Agente trocou de PC", "diagnostico": "Diagnóstico",
     "config-rascunho": "Configuração: rascunho salvo", "config-rascunho-descartado": "Configuração: rascunho descartado",
     "config-aplicar": "Configuração aplicada", "config-confirmar": "Configuração mantida", "config-reverter": "Configuração desfeita",
+    "backups-guardar": "Backup guardado", "backups-restaurar": "Backup restaurado", "backups-exportar": "Pacote de migração baixado",
+    "backups-importar": "Pacote de migração restaurado", "sistema-ajustar": "Sistema ajustado", "sistema-reverter": "Sistema voltou ao original",
 }
 _ROTULO_RESULTADO = {"ok": ("ok", "ok"), "falha": ("falhou", "perigo"), "negado": ("negado", "perigo"), "recusado": ("recusado", "perigo"),
                      "erro": ("erro", "perigo"), "confirmar": ("pediu confirmação", "aviso")}

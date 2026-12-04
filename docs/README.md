@@ -8,6 +8,7 @@ Para quem vai instalar e usar. Tudo com cliques no Windows ou com um comando no 
 
 | Página | Conteúdo |
 |---|---|
+| **[Conhecendo o painel](PAINEL.md)** | Cada tela do painel administrativo, com imagens: configuração inicial, implantar um sistema, liberar e bloquear, agentes, saúde, backups |
 | **[Guia passo a passo](GUIA.md)** | Preparar, instalar (Windows e Linux), conferir, mudar a configuração, bloquear IPs, liberar unidades, agentes das UBS (e as portas que eles usam), firewall restrito, proxy fechada no firewall, certificado, backups, atualizar, desinstalar e problemas comuns |
 
 ## Documentação técnica
@@ -25,7 +26,8 @@ Para a equipe de TI e para quem quer entender por dentro. Cada página trata de 
 | 7 | **[Backup e reversão](tecnico/07-backup-e-reversao.md)** | O que entra no backup, as duas cópias e como voltar a qualquer estado |
 | 8 | **[Segurança e limites](tecnico/08-seguranca.md)** | O que a proteção garante e não garante, atualização do nginx e vulnerabilidades (CVEs) |
 | 9 | **[Testes](tecnico/09-testes.md)** | Como testar uma instalação e o que os testes automáticos conferem |
-| 10 | **[Painel administrativo](tecnico/10-painel.md)** | Ligar o painel, domínio próprio, administrador, como fica instalado (conta, sudo restrito, nginx na frente) e a faixa "operando normalmente" |
+| 10 | **[Painel administrativo](tecnico/10-painel.md)** | Ligar o painel, domínio próprio, administrador, como fica instalado (conta, sudo restrito, nginx na frente), backups e a faixa "operando normalmente" |
+| 11 | **[Referência de comandos](tecnico/11-comandos.md)** | Todos os comandos da ferramenta (Linux e Windows): consultar, liberar, bloquear, agentes, diagnóstico, sistemas, backups, painel |
 
 A referência completa das variáveis, comentada, está no [`.env.example`](../.env.example).
 

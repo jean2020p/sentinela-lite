@@ -14,18 +14,22 @@ O e-SUS PEC tem uma tela, **`/reset`**, que permite trocar o administrador da in
 
 | | Para quem | O que tem |
 |---|---|---|
-| 📘 **[Guia passo a passo](docs/GUIA.md)** | Quem vai instalar e usar | Instalar, conferir, mudar a configuração, bloquear IPs, liberar unidades, desinstalar e resolver problemas, tudo com cliques ou um comando |
+| 📘 **[Guia passo a passo](docs/GUIA.md)** | Quem vai instalar e usar | Instalar, conferir, mudar a configuração, bloquear IPs, liberar unidades, backups, migrar de servidor, desinstalar e resolver problemas |
+| 🖥️ **[Conhecendo o painel](docs/PAINEL.md)** | Quem vai configurar e acompanhar | Cada tela do painel administrativo, com imagens |
 | 🔧 **[Documentação técnica](docs/README.md#documentação-técnica)** | Equipe de TI e quem quer entender por dentro | Como funciona, variáveis, instalação detalhada, e-SUS de produção, recursos adicionais, backup, segurança e testes |
 | 📄 **[Sobre o projeto](docs/sobre.md)** | Todos | Perguntas frequentes, créditos, licença e como contribuir |
 
 ## O que ele faz
 
+- **Painel administrativo pelo navegador:** instale e configure tudo com cliques. Sistemas protegidos, liberação e bloqueio de IPs, agentes das UBS, saúde do sistema, backups e migração de servidor.
 - **Fecha a tela `/reset`** e as operações internas que fazem a mesma coisa por baixo (GraphQL) para quem está fora da rede da Secretaria.
 - **HTTPS com certificado válido do Let's Encrypt**, emitido e renovado sozinho.
 - **Não revela nada:** quem é bloqueado vê uma página genérica com um ID de rastreio, sem pista do sistema de proteção.
 - **Se cuida sozinho:** atualização automática, conferência diária e backup de tudo antes de qualquer mudança.
 - **Menos exposição, mais proteção (opcional):** com os recursos adicionais, o e-SUS, ou o servidor inteiro, só responde às redes da instituição. Isso reduz o risco de ataques contra falhas conhecidas e ainda desconhecidas.
 - **Reversível:** a desinstalação devolve o e-SUS exatamente como era.
+
+![Painel administrativo: visão geral](docs/imagens/painel/03-visao-geral.png)
 
 ## Instalação rápida
 

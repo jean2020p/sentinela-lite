@@ -701,7 +701,7 @@ cmd_diagnostico() {
     c="$(curl -sk -m "$tmo" -o /dev/null -w '%{http_code}' "$up/" 2>/dev/null)"
     if [ -n "$c" ] && [ "$c" != 000 ]; then r OK "sistema de $d responde ($up, HTTP $c)"; else r ERRO "sistema de $d NÃO responde em $up (serviço parado?)"; fi
   done
-  if [ "${BLOQUEAR_ACESSO_DIRETO:-1}" = 1 ] && [ -s "$CONF_DIR/portas-internas.conf" ]; then
+  if [ "${BLOQUEAR_ACESSO_DIRETO:-1}" = 1 ] && grep -qs '[0-9]' "$CONF_DIR/portas-internas.conf"; then   # sem sistema: nada a fechar
     nft list table inet acesso_restrito >/dev/null 2>&1 && r OK "portas internas fechadas para fora ($(paste -sd' ' "$CONF_DIR/portas-internas.conf"))" || r ERRO "regra que fecha as portas internas NÃO está ativa (a proxy pode ser contornada)"
   fi
   if [ "${CONFINAR_NGINX:-1}" = 1 ]; then

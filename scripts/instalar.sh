@@ -81,16 +81,17 @@ nginx_antigo() {
   local v; v="$(nginx -v 2>&1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
   [ -n "$v" ] && [ "$(printf '%s\n1.19.4\n' "$v" | sort -V | head -1)" != 1.19.4 ]
 }
-if ! command -v nginx >/dev/null || nginx_antigo || ! ./acesso-restrito/verificar-nginx.sh >/dev/null 2>&1; then
-  if [ "${NGINX_OFICIAL:-1}" = 1 ]; then
-    echo "Instalando o nginx oficial (nginx.org), com backup da configuração atual..."
-    ./instalar-nginx-oficial.sh || { echo "ERRO: não foi possível instalar o nginx oficial (veja as mensagens acima)."; exit 1; }
-  fi
+# A consulta às listas de vulnerabilidades (nginx.org, distribuição) roda UMA vez e a decisão usa esse
+# resultado: duas consultas seguidas podiam discordar (fonte externa) e a instalação parava à toa.
+nginx_ok=0
+command -v nginx >/dev/null && ! nginx_antigo && ./acesso-restrito/verificar-nginx.sh >/dev/null 2>&1 && nginx_ok=1
+if [ "$nginx_ok" = 0 ] && [ "${NGINX_OFICIAL:-1}" = 1 ]; then
+  echo "Instalando o nginx oficial (nginx.org), com backup da configuração atual..."
+  ./instalar-nginx-oficial.sh || { echo "ERRO: não foi possível instalar o nginx oficial (veja as mensagens acima)."; exit 1; }
 fi
 command -v nginx >/dev/null || { echo "nginx não instalado. Use: sudo ./instalar-nginx-oficial.sh"; exit 1; }
-
 # Só instala sobre um nginx sem vulnerabilidades conhecidas
-if ! ./acesso-restrito/verificar-nginx.sh; then
+if [ "$nginx_ok" = 0 ] && ! ./acesso-restrito/verificar-nginx.sh; then
   if [ "${ACEITAR_NGINX_VULNERAVEL:-0}" != 1 ]; then
     echo
     echo "Instalação interrompida: o nginx deste servidor tem vulnerabilidades conhecidas."
@@ -127,6 +128,14 @@ falhou() {
 }
 trap 'falhou $LINENO' ERR
 ar_grava_estado   # caminhos desta instalação (a reversão sabe o que remover)
+# a página de exemplo do pacote do nginx.org ("Welcome to nginx") ocuparia a porta 80, que é da proxy
+# (sem sistema cadastrado ainda, nada da proxy está na 80 para ficar na frente dela)
+if [ -f /etc/nginx/conf.d/default.conf ] && grep -q '/usr/share/nginx/html' /etc/nginx/conf.d/default.conf \
+   && grep -qE 'server_name[[:space:]]+localhost;' /etc/nginx/conf.d/default.conf; then
+  mv /etc/nginx/conf.d/default.conf /etc/nginx/conf.d/default.conf.desativado
+  echo "conf.d/default.conf (página de exemplo do nginx.org) desativado: a porta 80 é da proxy."
+fi
+
 
 mkdir -p "$CONF_DIR/ssl" "$WWW_DIR"
 # Reinstalação depois de "reverter.sh --remover": traz de volta as rotas extras e

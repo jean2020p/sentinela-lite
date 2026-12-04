@@ -141,6 +141,11 @@ switch ($Acao) {
         }
         Write-Host 'ATENCAO: o .env foi restaurado, mas o SAIS nao respondeu no tempo. Se ele usa a porta 80/443 de novo, a proxy precisa ter sido removida antes.'; exit 1
     }
+    'guardar' {   # backup da configuracao atual, a pedido (tela Backups do painel); nao muda o SAIS
+        if (-not $W -or -not (Test-Path $EnvArq)) { Write-Host 'SAIS nao encontrado neste servidor.'; exit 3 }
+        $d = New-SaisBackup $(if ($Backup -eq 'migracao') { 'migracao' } else { 'manual' })
+        Write-Host "OK: configuracao do SAIS guardada em $d"; exit 0
+    }
     'listar' {
         Write-Host "Backups do SAIS em ${B}:"
         foreach ($d in @(Get-ChildItem $B -Directory -ErrorAction SilentlyContinue | Sort-Object Name)) {
@@ -148,5 +153,5 @@ switch ($Acao) {
             Write-Host ('  {0,-34} {1}  HTTPS {2,-3} porta {3}' -f $d.Name, (Get-Info $i 'data'), (Get-Info $i 'ssl'), (Get-Info $i 'porta'))
         }
     }
-    default { Write-Host 'Uso: sais-preparar.ps1 detectar [-GuardarBackup] | aplicar | reverter [original|<backup>] | listar'; exit 1 }
+    default { Write-Host 'Uso: sais-preparar.ps1 detectar [-GuardarBackup] | aplicar | reverter [original|<backup>] | listar | guardar [migracao]'; exit 1 }
 }

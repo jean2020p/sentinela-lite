@@ -166,6 +166,26 @@ O segredo fica:
 
 Ele não muda entre reinstalações.
 
+## Backups
+
+Menu **Administração → Backups**. Passo a passo para quem opera: [Guia, 5.6 e 5.7](../GUIA.md#56-backups-pelo-painel-sistemas-originais-e-o-sentinela).
+
+| Parte | Origem | Ações |
+|---|---|---|
+| 1. Sistemas como estavam antes do Sentinela | backup `original` de `esus/` e `sais/` (feito na primeira detecção, nunca apagado) | restaurar |
+| 2. Sistemas: guardados depois | os outros backups de `esus/` e `sais/` (instalação, a pedido, antes de ajustar ou restaurar, importados) | guardar agora, restaurar |
+| 3. Sentinela Lite | `sentinela/`: `.env`, `painel.env`, listas (sem o estado do momento), `extras/` e o banco do painel com a chave do 2FA | guardar agora, restaurar |
+| 4. Migração | pacote `.slmig` cifrado com senha | baixar, restaurar (só da rede interna; pede a senha da conta) |
+
+Pastas: Windows `C:\ProgramData\nginx-acesso-restrito-ip\{esus,sais,sentinela}`; Linux `/var/backups/acesso-restrito/{esus,sais,sentinela}` (só root). O Sentinela guarda os 20 backups mais recentes dele; os importados e os dos sistemas não são apagados.
+
+Como funciona:
+- **Ferramenta:** `acesso-restrito backups listar | guardar esus|sais|sentinela | restaurar esus|sais|sentinela <nome> | exportar <arq-senha> <saída> | importar <arq-senha> <pacote>`. A lógica comum fica em `scripts/sentinela-backup.py`, igual nos dois sistemas.
+- **Restaurar um sistema:** usa o `esus-preparar` / `sais-preparar reverter <nome>`, que guarda o estado atual antes e espera o sistema voltar a responder.
+- **Restaurar o Sentinela:** roda fora do painel (Linux: `systemd-run`; Windows: tarefa agendada `nginx-acesso-restrito-restaurar-backup`, como SYSTEM), porque a reinstalação reinicia o painel. O estado atual é guardado antes (`antes-de-restaurar`). Se a configuração não for aceita pelo nginx, tudo volta ao que era. A situação fica em `sentinela/restauracao.txt` e aparece no topo da tela.
+- **Contas do painel:** a ferramenta deixa o banco em `<dados do painel>/restaurar`; o painel troca ao iniciar e guarda o anterior em `antes-de-restaurar-<data>`.
+- **Pacote:** zip cifrado com PBKDF2-HMAC-SHA256 (600 mil iterações) e cifra autenticada (HMAC-SHA256 em modo contador, depois MAC), a mesma construção do segredo do 2FA. Senha errada ou arquivo alterado: recusado sem mexer em nada. Na importação, só entram caminhos esperados (nada de `..` nem caminho absoluto), até 64 MB.
+
 ## Saúde: "está operando normalmente?"
 
 Toda tela do painel mostra uma faixa no topo:

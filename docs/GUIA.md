@@ -40,6 +40,8 @@ Este guia é para quem **não é especialista**. No Windows tudo é feito com cl
 - [5.3 Onde ficam os backups](#53-onde-ficam-os-backups)
 - [5.4 Desinstalar e devolver o e-SUS como era](#54-desinstalar-e-devolver-o-e-sus-como-era)
 - [5.5 Desfazer uma desinstalação](#55-desfazer-uma-desinstalação)
+- [5.6 Backups pelo painel: sistemas originais e o Sentinela](#56-backups-pelo-painel-sistemas-originais-e-o-sentinela)
+- [5.7 Migrar para outro servidor](#57-migrar-para-outro-servidor)
 
 **Parte 6. [Problemas comuns](#parte-6-problemas-comuns)**
 
@@ -427,6 +429,8 @@ Os backups ficam em **dois lugares permanentes**: se alguém apagar um, sobra o 
 
 Eles guardam a configuração, os certificados, o estado original do servidor e do e-SUS. **Não compartilhe:** contêm as chaves dos certificados.
 
+Dentro da pasta principal: `esus` e `sais` (configurações do e-SUS e do SAIS, com o **original**) e `sentinela` (configuração do próprio Sentinela). Tudo isso aparece no painel, em **Backups** (5.6).
+
 ### 5.4 Desinstalar e devolver o e-SUS como era
 
 A desinstalação remove a proteção e **devolve o e-SUS exatamente como estava antes**.
@@ -440,6 +444,49 @@ A configuração fica guardada nos backups.
 
 - **Windows:** rode o instalador de novo. Ele encontra o backup, inclusive o da área de trabalho, se o do sistema tiver sido apagado, e oferece **restaurar**. Responda **Sim**.
 - **Linux:** o comando exato aparece na mensagem final da remoção.
+
+### 5.6 Backups pelo painel: sistemas originais e o Sentinela
+
+No painel, menu **Administração → Backups**. A tela tem partes separadas, para não confundir:
+
+| Parte | O que mostra | O que dá para fazer |
+|---|---|---|
+| **1. Sistemas: como estavam ANTES do Sentinela** | O e-SUS e o SAIS como estavam na primeira vez que o Sentinela os encontrou, antes de qualquer mudança. Nunca é apagado. | **Restaurar este**: devolve o sistema a esse estado. |
+| **2. Sistemas: configurações guardadas depois** | Cópias feitas na instalação, a pedido, antes de cada ajuste ou restauração, e as que vieram de outro servidor. Cada linha diz **como o sistema estava** (HTTPS próprio, porta). | **Guardar a configuração atual** e **Restaurar este**. |
+| **3. Sentinela Lite** | A configuração da proteção, as listas (exceções, bloqueios, agentes) e as contas do painel. | **Guardar backup do Sentinela agora** e **Restaurar este**. |
+| **4. Migrar para outro servidor** | O pacote de migração (5.7). | Baixar e restaurar o pacote. |
+
+**Restaurar um sistema** (e-SUS ou SAIS): antes, a configuração atual dele é guardada (aparece na parte 2, "Antes de restaurar outro backup"). Depois, o sistema é reiniciado e o Sentinela espera ele voltar a responder. Se o backup usa as portas 80/443 e a proxy já atende o sistema nelas, remova o host em **Hosts** antes.
+
+**Restaurar o Sentinela:** o estado atual é guardado antes. A restauração leva alguns minutos, e o painel reinicia no fim (pode pedir para entrar de novo). O resultado aparece no topo da tela de Backups.
+
+### 5.7 Migrar para outro servidor
+
+O **pacote de migração** é um arquivo único (`.slmig`) com o backup do Sentinela e os backups dos sistemas (o original e o mais recente). Ele é **cifrado com uma senha** escolhida por você. Guarde o arquivo e a senha em lugares diferentes: o pacote tem os tokens dos agentes e as contas do painel.
+
+**No servidor antigo:**
+1. No painel, **Backups → Migrar para outro servidor**. Isso só funciona de dentro da rede interna.
+2. Digite a senha do pacote duas vezes (pelo menos 10 caracteres) e a sua senha do painel.
+3. Clique em **Baixar pacote de migração**.
+
+**No servidor novo:**
+1. Instale o Sentinela Lite e crie um administrador provisório na configuração inicial (1.4).
+2. No painel, **Backups → Trazer de outro servidor**: escolha o arquivo, digite a senha do pacote e a sua senha do painel.
+3. Clique em **Restaurar o pacote neste servidor** e aguarde alguns minutos.
+4. Entre de novo com uma conta do **servidor antigo**.
+
+O que acontece no servidor novo:
+- **A configuração da proteção e as contas do painel passam a ser as do servidor antigo.** O que havia antes no servidor novo fica guardado ("Antes de restaurar outro backup").
+- **Os certificados não vão no pacote.** Aponte o domínio para o servidor novo; o Let's Encrypt emite um certificado novo. Certificado próprio: copie os arquivos para os mesmos caminhos.
+- **Os backups do e-SUS e do SAIS** aparecem na parte 2 com "veio do servidor ...". Se o e-SUS também mudou de servidor, use **Restaurar este** para aplicar a configuração dele.
+- **Os agentes das UBS continuam valendo** (mesmos tokens). Só o endereço do servidor precisa apontar para o novo.
+
+Pela linha de comando (Linux: `sudo acesso-restrito`; Windows: `.\acesso-restrito.ps1`, como administrador):
+
+```
+acesso-restrito backups exportar <arquivo-com-a-senha> <pacote.slmig>
+acesso-restrito backups importar <arquivo-com-a-senha> <pacote.slmig>
+```
 
 ---
 

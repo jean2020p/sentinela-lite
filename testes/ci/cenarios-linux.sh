@@ -691,6 +691,35 @@ confere "domínio do painel sai do nginx" nao "$([ -f /etc/nginx/acesso-restrito
 confere "dados do painel guardados para religar" sim "$([ -f /var/lib/sentinela-painel/painel.db ] && echo sim || echo nao)"
 env_set PAINEL_DOMINIO ""
 
+secao "9g. Backups: sistemas (original e guardados), o Sentinela e o pacote de migração"
+BKR=/var/backups/acesso-restrito
+confere "listar backups" 0 "$(acesso-restrito backups listar >"$TRAB/bk.txt" 2>&1; echo $?)"
+s="$(acesso-restrito backups guardar sentinela 2>&1)"
+confere "guardar o backup do Sentinela" sim "$(grep -q '^OK: configuração do Sentinela guardada' <<<"$s" && echo sim || echo nao)"
+confere "backup do Sentinela listado (com o .env)" sim "$(acesso-restrito backups listar | grep -q '"tipo": "sentinela".*"motivo": "manual"' && ls "$BKR"/sentinela/*-manual/sentinela.env >/dev/null 2>&1 && echo sim || echo nao)"
+confere "tokens dos agentes no backup, estado do momento não" "sim nao" \
+  "$(ls "$BKR"/sentinela/*-manual/listas/agentes.conf >/dev/null 2>&1 && echo sim || echo nao) $(ls "$BKR"/sentinela/*-manual/listas/agentes-estado.json >/dev/null 2>&1 && echo sim || echo nao)"
+confere "pasta dos backups só do root" 700 "$(stat -c %a "$BKR/sentinela")"
+printf 'senha-do-pacote-ci' > "$TRAB/senha"; printf 'senha-errada-do-ci' > "$TRAB/senha-errada"
+env_antes="$(sha256sum < /etc/sentinela-lite/sentinela.env)"
+s="$(acesso-restrito backups exportar "$TRAB/senha" "$TRAB/migracao.slmig" 2>&1)"
+confere "exportar o pacote de migração" sim "$(grep -q '^OK: pacote de migração criado' <<<"$s" && head -c 18 "$TRAB/migracao.slmig" | grep -q SENTINELA-MIGRACAO && echo sim || echo nao)"
+confere "pacote cifrado (o .env não aparece em texto)" nao "$(grep -qa 'IPS_LIBERADOS' "$TRAB/migracao.slmig" && echo sim || echo nao)"
+s="$(acesso-restrito backups importar "$TRAB/senha-errada" "$TRAB/migracao.slmig" 2>&1)"; r=$?
+confere "importar com a senha errada é recusado" "1 sim" "$r $(grep -q 'senha errada' <<<"$s" && echo sim || echo nao)"
+echo "IPS_LIBERADOS=203.0.113.99" >> /etc/sentinela-lite/sentinela.env   # muda algo: a importação tem de desfazer
+s="$(acesso-restrito backups importar "$TRAB/senha" "$TRAB/migracao.slmig" 2>&1)"
+confere "importar o pacote: restauração iniciada" sim "$(grep -q 'restauração do Sentinela iniciada' <<<"$s" && echo sim || echo nao)"
+for _ in $(seq 1 90); do grep -q '^estado=andamento' "$BKR/sentinela/restauracao.txt" 2>/dev/null || break; sleep 4; done
+confere "restauração do Sentinela concluída" ok "$(sed -n 's/^estado=//p' "$BKR/sentinela/restauracao.txt")"
+[ "$(sed -n 's/^estado=//p' "$BKR/sentinela/restauracao.txt")" = ok ] || anota error "restauração" "$(cat "$BKR/sentinela/restauracao.txt")"
+confere "o .env voltou ao do pacote" "$env_antes" "$(sha256sum < /etc/sentinela-lite/sentinela.env)"
+confere "backup importado listado (veio do servidor ...)" sim "$(acesso-restrito backups listar | grep -q '"motivo": "importado do servidor' && echo sim || echo nao)"
+confere "estado de antes da restauração guardado" sim "$(ls -d "$BKR"/sentinela/*-antes-de-restaurar >/dev/null 2>&1 && echo sim || echo nao)"
+confere "nginx -t depois de restaurar" 0 "$(nginx -t >/dev/null 2>&1; echo $?)"
+c="$(cod 127.0.0.1 /)"; confere "sistema no ar depois de restaurar" 200 "$c"
+confere "restaurar backup com nome inválido é recusado" 1 "$(acesso-restrito backups restaurar sentinela ../../etc >/dev/null 2>&1; echo $?)"
+
 secao "10. Reversão (backup e rollback)"
 antes="$(hash_nginx)"
 (cd "$TRAB/repo" && ./gerar.sh "$TRAB/.env" >/dev/null 2>&1)

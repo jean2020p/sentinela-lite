@@ -26,6 +26,10 @@
 #   acesso-restrito sistemas detectar [--backup]     e-SUS e SAIS deste servidor: onde estão, como rodam e o
 #                                                    que falta para ficar atrás da proxy (só lê; --backup guarda)
 #   acesso-restrito sistemas ajustar|reverter esus|sais   a pedido (painel): ajusta com backup / volta ao original
+#   acesso-restrito backups listar | guardar esus|sais|sentinela | restaurar esus|sais|sentinela <nome>
+#                                                    backups dos sistemas (o "original" = antes do Sentinela) e do Sentinela
+#   acesso-restrito backups exportar <arq-senha> <saida> | importar <arq-senha> <pacote>
+#                                                    pacote de migração (cifrado com senha) para outro servidor
 #   acesso-restrito painel setup                     chave de instalação: cria o administrador pelo navegador (/setup)
 #   acesso-restrito painel criar-admin|redefinir-senha|redefinir-2fa|desbloquear|mostrar|conferir-auditoria
 #                                                    administrador do painel (PAINEL=1), na conta do painel
@@ -685,6 +689,91 @@ PY
   esac
 }
 
+# ---- backups (tela Backups do painel) ------------------------------------------------
+# Sistemas (e-SUS, SAIS): o "original" é como estavam antes do Sentinela; os outros, guardados
+# depois (instalação, a pedido, antes de cada ajuste). Restaurar um deles: o script do sistema
+# guarda o estado atual antes e espera o sistema voltar a responder.
+# Sentinela: .env, configuração do painel, listas, páginas próprias e contas do painel. O pacote
+# de migração (exportar/importar) leva tudo isso, cifrado com senha, para outro servidor.
+# Restaurar o Sentinela roda em segundo plano (systemd-run): a instalação pode reiniciar o painel,
+# que é quem pediu. A situação fica em $AR_BACKUPS/sentinela/restauracao.txt (listar mostra).
+SBK="$AR_BACKUPS/sentinela-backup.py"; PDADOS_BK=/var/lib/sentinela-painel
+_bk_versao() { sed -n 's/^VERSAO=//p' "$CONF_DIR/versao.env" 2>/dev/null | head -1; }
+_bk_guardar_sentinela() { # motivo -> imprime a pasta
+  python3 "$SBK" guardar-sentinela "$AR_BACKUPS" "$1" "$SL/sentinela.env" "$PENV" "$CONF_DIR/listas" "$CONF_DIR/extras" \
+    "$PDADOS_BK" "$(_bk_versao)" | tail -1
+}
+_bk_situacao() { # estado nome mensagem
+  mkdir -p "$AR_BACKUPS/sentinela"
+  printf 'estado=%s\nquando=%s\nnome=%s\nmensagem=%s\n' "$1" "$(date '+%d/%m/%Y %H:%M:%S')" "$2" "$3" > "$AR_BACKUPS/sentinela/restauracao.txt"
+}
+_bk_restaurar_agora() { # nome (roda destacado do painel)
+  local n="$1" antes out det
+  antes="$(_bk_guardar_sentinela antes-de-restaurar)" || { _bk_situacao erro "$n" "não consegui guardar o estado atual; nada foi alterado"; return 1; }
+  if ! out="$(python3 "$SBK" restaurar-sentinela "$AR_BACKUPS" "$n" "$SL/sentinela.env" "$PENV" "$CONF_DIR/listas" "$CONF_DIR/extras" "$PDADOS_BK")"; then
+    _bk_situacao erro "$n" "$(printf '%s' "$out" | sed -n 's/^ERRO: //p' | head -1)"; return 1
+  fi
+  [ -d "$PDADOS_BK/restaurar" ] && chown -R sentinela-painel:sentinela-painel "$PDADOS_BK/restaurar" 2>/dev/null
+  if ! _config_instalar; then
+    det="$(grep -m1 -E 'ERRO|recus' "$SL/ultima-instalacao.log" "$SL/ultima-geracao.log" 2>/dev/null | sed 's/^[^:]*://')"
+    python3 "$SBK" restaurar-sentinela "$AR_BACKUPS" "$(basename "$antes")" "$SL/sentinela.env" "$PENV" "$CONF_DIR/listas" \
+      "$CONF_DIR/extras" "$PDADOS_BK" >/dev/null 2>&1
+    rm -rf "$PDADOS_BK/restaurar"; _config_instalar >/dev/null 2>&1
+    _bk_situacao erro "$n" "a configuração do backup não pôde ser aplicada; o Sentinela continua como estava. ${det}"
+    return 1
+  fi
+  printf '%s\t%s\t%s\t%s\t%s\n' "$(date '+%d/%m/%Y %H:%M:%S')" "$QUEM" "backup-restaurado" "$n" "" >> "$LOG"
+  _bk_situacao ok "$n" "Sentinela restaurado. Para desfazer, restaure o backup $(basename "$antes")."
+  if printf '%s' "$out" | grep -q '^PAINEL=1'; then systemctl restart sentinela-painel >/dev/null 2>&1 || true; fi
+  return 0
+}
+_bk_restaurar_sentinela() { # nome -> agenda em segundo plano
+  local n="$1"
+  [ -f "$AR_BACKUPS/sentinela/$n/sentinela.env" ] || { erro "backup do Sentinela não encontrado: $n"; return 1; }
+  [ -f "$SL/sentinela.env" ] && [ -x "$PAC/gerar.sh" ] || { erro "o gerador não está guardado neste servidor ($PAC); reinstale a versão 1.2.0 ou mais nova"; return 1; }
+  _bk_situacao andamento "$n" "restaurando (leva alguns minutos; o painel pode reiniciar)"
+  if systemd-run --unit="sentinela-restaurar-$(date +%s)" --collect --setenv=AR_QUEM="$QUEM" \
+       /usr/local/sbin/acesso-restrito backups _restaurar sentinela "$n" >/dev/null 2>&1; then
+    echo "OK: restauração do Sentinela iniciada ($n). Acompanhe em Backups (leva alguns minutos)."
+  else
+    _bk_restaurar_agora "$n" && echo "OK: Sentinela restaurado ($n)." || { erro "$(sed -n 's/^mensagem=//p' "$AR_BACKUPS/sentinela/restauracao.txt")"; return 1; }
+  fi
+}
+cmd_backups() {
+  local sub="${1:-listar}" s="${2:-}" n="${3:-}" d out x
+  [ -f "$SBK" ] || { erro "$SBK não encontrado (reinstale a versão 1.2.0 ou mais nova)"; return 1; }
+  case "$sub" in
+    listar) python3 "$SBK" listar "$AR_BACKUPS" ;;
+    guardar)
+      case "$s" in
+        esus|sais) [ -x "$AR_BACKUPS/$s-preparar.sh" ] || { erro "$AR_BACKUPS/$s-preparar.sh não encontrado (reinstale)"; return 1; }
+                   "$AR_BACKUPS/$s-preparar.sh" guardar ;;
+        sentinela) d="$(_bk_guardar_sentinela manual)" && [ -d "$d" ] || { erro "não consegui guardar o backup do Sentinela"; return 1; }
+                   echo "OK: configuração do Sentinela guardada em $d" ;;
+        *) erro "use: backups guardar esus|sais|sentinela"; return 1 ;;
+      esac ;;
+    restaurar|_restaurar)
+      [[ "$n" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$ ]] || { erro "nome de backup inválido"; return 1; }
+      case "$s" in
+        esus|sais) [ -f "$AR_BACKUPS/$s/$n/info.txt" ] || { erro "backup não encontrado: $s $n"; return 1; }
+                   "$AR_BACKUPS/$s-preparar.sh" reverter "$n" ;;
+        sentinela) if [ "$sub" = _restaurar ]; then _bk_restaurar_agora "$n"; else _bk_restaurar_sentinela "$n"; fi ;;
+        *) erro "use: backups restaurar esus|sais|sentinela <nome>"; return 1 ;;
+      esac ;;
+    exportar)   # <arquivo-com-a-senha> <arquivo-de-saida>
+      [ -f "$s" ] && [ -n "$n" ] || { erro "use: backups exportar <arquivo-com-a-senha> <arquivo-de-saida>"; return 1; }
+      for x in esus sais; do [ -x "$AR_BACKUPS/$x-preparar.sh" ] && "$AR_BACKUPS/$x-preparar.sh" guardar migracao >/dev/null 2>&1; done
+      d="$(_bk_guardar_sentinela migracao)" && [ -d "$d" ] || { erro "não consegui guardar o backup do Sentinela"; return 1; }
+      python3 "$SBK" exportar "$AR_BACKUPS" "$s" "$n" "$d" ;;
+    importar)   # <arquivo-com-a-senha> <pacote>
+      [ -f "$s" ] && [ -f "$n" ] || { erro "use: backups importar <arquivo-com-a-senha> <pacote.slmig>"; return 1; }
+      out="$(python3 "$SBK" importar "$AR_BACKUPS" "$s" "$n")" || { echo "$out"; return 1; }
+      echo "$out"
+      _bk_restaurar_sentinela "$(printf '%s' "$out" | sed -n 's/^NOME=//p' | head -1)" ;;
+    *) erro "use: backups listar | guardar esus|sais|sentinela | restaurar esus|sais|sentinela <nome> | exportar <senha> <saida> | importar <senha> <pacote>"; return 1 ;;
+  esac
+}
+
 # ---- autodiagnóstico da máquina principal ------------------------------------------
 # Confere se tudo o que foi instalado consegue rodar. --registrar: grava em
 # /var/log/nginx-acesso-restrito-diagnostico.log e avisa no journal (logger) se houver problema.
@@ -899,6 +988,8 @@ case "${1:-}" in
                 com_trava_config "$AR_BACKUPS/$3-preparar.sh" $a ;;
       *) echo "Uso: acesso-restrito sistemas detectar [--backup] | ajustar esus|sais | reverter esus|sais"; exit 1 ;;
     esac ;;
+  backups)   mkdir -p "$SL" 2>/dev/null   # tela Backups do painel (sistemas e o próprio Sentinela)
+             case "${2:-listar}" in listar|exportar|importar) cmd_backups "${@:2}" ;; *) com_trava_config cmd_backups "${@:2}" ;; esac ;;
   config)    mkdir -p "$SL" 2>/dev/null
              # só leitura não espera a trava: durante uma aplicação (minutos) o painel continua lendo
              case "${2:-situacao}" in mostrar|situacao) cmd_config "${2:-situacao}" "" ;; *) com_trava_config cmd_config "${2:-situacao}" "${3:-}" ;; esac ;;

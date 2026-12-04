@@ -153,5 +153,8 @@ case "${1:-verificar}" in
   reverter)  cmd_reverter "${2:-original}" ;;
   listar)    cmd_listar ;;
   detectar)  cmd_detectar "${2:-}" ;;
-  *) echo "Uso: esus-preparar.sh verificar | aplicar | reverter [original|<backup>] | listar | detectar [--backup]"; exit 1 ;;
+  guardar)   # backup da configuração atual, a pedido (tela Backups do painel); não muda o e-SUS
+             [ -f "$AP" ] || { echo "e-SUS não encontrado neste servidor."; exit 3; }
+             d="$(backup "$([ "${2:-}" = migracao ] && echo migracao || echo manual)")"; echo "OK: configuração do e-SUS guardada em $d" ;;
+  *) echo "Uso: esus-preparar.sh verificar | aplicar | reverter [original|<backup>] | listar | detectar [--backup] | guardar [migracao]"; exit 1 ;;
 esac

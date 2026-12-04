@@ -159,6 +159,11 @@ switch ($Acao) {
           "ESUS_BACKUP=$(if ($ult) { $ult[0].FullName } else { '' })") | Write-Output
         exit 0
     }
+    'guardar' {   # backup da configuracao atual, a pedido (tela Backups do painel); nao muda o e-SUS
+        if (-not (Test-Path (Join-Path $W 'standalone.bat')) -and -not (Test-Path $AP)) { Write-Host 'e-SUS nao encontrado neste servidor.'; exit 3 }
+        $d = New-EsusBackup $(if ($Backup -eq 'migracao') { 'migracao' } else { 'manual' })
+        Write-Host "OK: configuracao do e-SUS guardada em $d"; exit 0
+    }
     'listar' {
         Write-Host "Backups do e-SUS em ${B}:"
         foreach ($d in @(Get-ChildItem $B -Directory -ErrorAction SilentlyContinue | Sort-Object Name)) {
@@ -166,5 +171,5 @@ switch ($Acao) {
             Write-Host ('  {0,-34} {1}  SSL {2,-3} porta {3}' -f $d.Name, (Get-Info $i 'data'), (Get-Info $i 'ssl'), (Get-Info $i 'porta'))
         }
     }
-    default { Write-Host 'Uso: esus-preparar.ps1 verificar | aplicar | reverter [original|<backup>] | listar | detectar [-GuardarBackup]'; exit 1 }
+    default { Write-Host 'Uso: esus-preparar.ps1 verificar | aplicar | reverter [original|<backup>] | listar | detectar [-GuardarBackup] | guardar [migracao]'; exit 1 }
 }

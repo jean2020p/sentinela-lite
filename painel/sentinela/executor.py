@@ -11,6 +11,7 @@ novo pela própria ferramenta acesso-restrito (que já protege contra autobloque
 
 Quem fez (AR_QUEM) e o IP de onde o administrador está (AR_IP_ADMIN, que a ferramenta
 recusa bloquear) vão por variável de ambiente."""
+import hashlib
 import ipaddress
 import json
 import os
@@ -27,6 +28,9 @@ from . import hora, listas
 RX_ZONA = re.compile(r"^[A-Z][A-Z0-9_]{1,30}$")
 RX_CLIENTE = re.compile(r"^[A-Z][A-Z0-9]{1,11}$")
 RX_ID_CONFIG = re.compile(r"^[0-9]{14}$")
+RX_BACKUP = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+PACOTE_CABECALHO = b"SENTINELA-MIGRACAO\x00v1\n"   # pacote de migração (scripts/sentinela-backup.py)
+PACOTE_MAX = 64 * 1024 * 1024
 # chaves que o painel configura (igual à ferramenta: o resto, como pastas e portas internas, fica no .env)
 RX_CHAVE_CONFIG = re.compile(
     r"^(SISTEMAS|CLIENTES|IPS_LIBERADOS|USAR_CLOUDFLARE|LETSENCRYPT_EMAIL|TITULO|SUBTITULO|ORG_NOME|ORG_SETOR|RESPONSAVEL|"
@@ -36,7 +40,8 @@ RX_CHAVE_CONFIG = re.compile(
     r"[A-Z][A-Z0-9_]{0,30}_(ATIVO|NOME|DOMINIO|UPSTREAM|SSL|SSL_CERT|SSL_KEY|ROTAS_RESTRITAS|PROTEGER_GRAPHQL_RESET|ZONAS|PORTA|"
     r"CLIENTE|IPS_LIBERADOS))$")
 RX_FORA_CONFIG = re.compile(r"^(OUVINTE_PORTA|INSPECAO_PORTA|PAINEL.*)$")
-ACOES_LENTAS = ("config-aplicar", "config-reverter", "sistemas-ajustar", "sistemas-reverter")   # minutos (o e-SUS demora a subir)
+ACOES_LENTAS = ("config-aplicar", "config-reverter", "sistemas-ajustar", "sistemas-reverter", "backups-restaurar",
+                "backups-exportar", "backups-importar")   # minutos (o e-SUS demora a subir)
 VALIDADES = {"": "permanente", "1h": "1 hora", "24h": "24 horas", "7d": "7 dias", "30d": "30 dias"}
 SEGUNDOS = {"1h": 3600, "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400}
 
@@ -59,6 +64,7 @@ class Resultado:
         self.unidade = m.group(1) if m else ""
         m = re.search(r"(?m)^PENDENTE ([0-9]{14}) ([0-9]+)", self.saida)
         self.pendente = (m.group(1), int(m.group(2))) if m else None
+        self.arquivo = None   # pacote de migração gerado (backups-exportar)
 
     def mensagem(self):
         """Primeira linha útil (sem o token, sem os prefixos OK:/ERRO:)."""
@@ -147,6 +153,26 @@ def _montar(acao, p):
         if p.get("sistema") not in ("esus", "sais"):
             raise ErroAcao("sistema inválido")
         return ["sistemas", acao.split("-", 1)[1], p["sistema"]]
+    if acao == "backups-listar":
+        return ["backups", "listar"]
+    if acao == "backups-guardar":
+        if p.get("sistema") not in ("esus", "sais", "sentinela"):
+            raise ErroAcao("backup inválido")
+        return ["backups", "guardar", p["sistema"]]
+    if acao == "backups-restaurar":
+        if p.get("sistema") not in ("esus", "sais", "sentinela") or not RX_BACKUP.fullmatch(str(p.get("nome", ""))):
+            raise ErroAcao("backup inválido")
+        return ["backups", "restaurar", p["sistema"], p["nome"]]
+    if acao in ("backups-exportar", "backups-importar"):
+        s = p.get("senha", "")
+        if not isinstance(s, str) or not 10 <= len(s) <= 200 or re.search(r"[\x00-\x1f\x7f]", s):
+            raise ErroAcao("a senha do pacote precisa ter de 10 a 200 caracteres")
+        if acao == "backups-exportar":
+            return ["backups", "exportar", "<SENHA>", "<SAIDA>"]
+        b = p.get("pacote") or b""
+        if not isinstance(b, bytes) or not b.startswith(PACOTE_CABECALHO) or len(b) > PACOTE_MAX:
+            raise ErroAcao("o arquivo não é um pacote de migração do Sentinela Lite (.slmig)")
+        return ["backups", "importar", "<SENHA>", "<PACOTE>"]
     raise ErroAcao("ação desconhecida")
 
 
@@ -202,6 +228,19 @@ class Ferramenta:
         args = montar(acao, p)
         env = dict(os.environ, AR_QUEM=_quem(quem), AR_IP_ADMIN=_ip_admin(ip_admin), LC_ALL="C.UTF-8")
         arq = None
+        tmp = tempfile.mkdtemp(prefix="sentinela-") if any(x in args for x in ("<SENHA>", "<PACOTE>", "<SAIDA>")) else None
+        saida_arq = None
+        if tmp:   # pasta 0700 da conta do painel: a senha e o pacote não ficam à vista de ninguém
+            for marca, nome, conteudo in (("<SENHA>", "senha.txt", (p.get("senha") or "").encode("utf-8")),
+                                          ("<PACOTE>", "pacote.slmig", p.get("pacote") or b""), ("<SAIDA>", "saida.slmig", None)):
+                if marca in args:
+                    c = os.path.join(tmp, nome)
+                    if conteudo is not None:
+                        with open(os.open(c, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
+                            f.write(conteudo)
+                    else:
+                        saida_arq = c
+                    args[args.index(marca)] = c
         if "<ARQUIVO>" in args:   # a configuração nova vai num arquivo temporário (só leitura para os outros)
             fd, arq = tempfile.mkstemp(prefix="sentinela-config-", suffix=".env")
             with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
@@ -221,10 +260,20 @@ class Ferramenta:
                     os.remove(arq)
                 except OSError:
                     pass
+            pacote = None
+            if tmp:
+                try:
+                    if saida_arq and os.path.isfile(saida_arq):
+                        with open(saida_arq, "rb") as f:
+                            pacote = f.read()
+                finally:
+                    shutil.rmtree(tmp, ignore_errors=True)
         saida = (r.stdout + b"\n" + r.stderr).decode("utf-8", "replace")
         if r.returncode != 0 and "a password is required" in saida:
             saida = "ERRO: o sudo não está liberado para a conta do painel (veja a instalação do painel)."
-        return Resultado(r.returncode, saida)
+        res = Resultado(r.returncode, saida)
+        res.arquivo = pacote if res.ok and pacote and pacote.startswith(PACOTE_CABECALHO) else None
+        return res
 
 
 # ---- demonstração ------------------------------------------------------------------------
@@ -299,6 +348,12 @@ class Simulado:
                     return Resultado(0, self._config(args, p, quem))
                 except ErroAcao as x:
                     return Resultado(1, f"ERRO: {x}")
+        if args[0] == "backups":
+            with self.trava:
+                try:
+                    return self._backups(args, p, quem)
+                except ErroAcao as x:
+                    return Resultado(1, f"ERRO: {x}")
         self.cli = ""
         if "--cliente" in args:
             i = args.index("--cliente")
@@ -313,6 +368,74 @@ class Simulado:
                 return Resultado(0, getattr(self, "_" + args[0].replace("-", "_"))(args, quem, _ip_admin(ip_admin)))
             except ErroAcao as x:
                 return Resultado(1, f"ERRO: {x}")
+
+    # ---- backups (demonstração: um arquivo JSON no lugar das pastas de backup) ----------------
+    RESUMO = {"esus": "HTTPS próprio: não; porta 8080", "sais": "HTTPS próprio: não; porta 3000",
+              "sentinela": "versão 1.2.0; sistemas: esus.exemplo.gov.br; 2 agente(s); 3 bloqueio(s); 1 conta(s) do painel"}
+
+    def _bk_ler(self):
+        try:
+            with open(self._c("backups-simulados.json"), encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {"itens": [{"tipo": "esus", "nome": "original", "data": "01/12/2026 09:00:00", "motivo": "deteccao",
+                               "original": True, "resumo": "HTTPS próprio: sim; porta 443", "origem": ""},
+                              {"tipo": "esus", "nome": "20261204-080000-deteccao", "data": "04/12/2026 08:00:00",
+                               "motivo": "deteccao", "original": False, "resumo": "HTTPS próprio: sim; porta 443", "origem": ""}],
+                    "restauracao": None}
+
+    def _bk_gravar(self, d):
+        with open(self._c("backups-simulados.json"), "w", encoding="utf-8", newline="\n") as f:
+            json.dump(d, f, ensure_ascii=False)
+
+    def _bk_novo(self, d, tipo, motivo, resumo=None, origem=""):
+        nome = time.strftime("%Y%m%d-%H%M%S", hora.local()) + f"-{motivo}"
+        while any(i["tipo"] == tipo and i["nome"] == nome for i in d["itens"]):
+            nome += "-1"
+        d["itens"].append({"tipo": tipo, "nome": nome, "data": time.strftime("%d/%m/%Y %H:%M:%S", hora.local()),
+                           "motivo": motivo, "original": False, "resumo": resumo or self.RESUMO[tipo], "origem": origem})
+        return nome
+
+    def _backups(self, a, p, quem):
+        d = self._bk_ler()
+        if a[1] == "listar":
+            linhas = ["ITEM " + json.dumps(i) for i in sorted(d["itens"], key=lambda i: (i["tipo"], not i["original"], i["nome"]))]
+            if d.get("restauracao"):
+                linhas.append("RESTAURACAO " + json.dumps(d["restauracao"]))
+            return Resultado(0, "\n".join(linhas))
+        if a[1] == "guardar":
+            nome = self._bk_novo(d, a[2], "manual")
+            self._bk_gravar(d)
+            self._log(quem, "backup-guardado", "", f"{a[2]} {nome}")
+            return Resultado(0, f"OK: configuração guardada ({nome})")
+        if a[1] == "restaurar":
+            if not any(i["tipo"] == a[2] and i["nome"] == a[3] for i in d["itens"]):
+                raise ErroAcao(f"backup não encontrado: {a[2]} {a[3]}")
+            antes = self._bk_novo(d, a[2], "antes-de-reverter" if a[2] != "sentinela" else "antes-de-restaurar")
+            if a[2] == "sentinela":
+                d["restauracao"] = {"estado": "ok", "quando": time.strftime("%d/%m/%Y %H:%M:%S", hora.local()), "nome": a[3],
+                                    "mensagem": f"Sentinela restaurado. Para desfazer, restaure o backup {antes}."}
+            self._bk_gravar(d)
+            self._log(quem, "backup-restaurado", "", f"{a[2]} {a[3]}")
+            return Resultado(0, f"OK: {a[2]} restaurado ({a[3]})")
+        if a[1] == "exportar":
+            self._bk_novo(d, "sentinela", "migracao")
+            self._bk_gravar(d)
+            corpo = json.dumps({"senha": hashlib.sha256(p["senha"].encode()).hexdigest(), "servidor": "demonstracao"}).encode()
+            r = Resultado(0, "OK: pacote de migração criado.")
+            r.arquivo = PACOTE_CABECALHO + corpo
+            return r
+        if a[1] == "importar":
+            try:
+                m = json.loads(p["pacote"][len(PACOTE_CABECALHO):].decode())
+            except ValueError:
+                raise ErroAcao("pacote incompleto")
+            if m.get("senha") != hashlib.sha256(p["senha"].encode()).hexdigest():
+                raise ErroAcao("senha errada ou pacote alterado")
+            nome = self._bk_novo(d, "sentinela", "importado", origem=m.get("servidor", ""))
+            self._bk_gravar(d)
+            return self._backups(["backups", "restaurar", "sentinela", nome], p, quem)
+        raise ErroAcao("ação desconhecida")
 
     # ---- e-SUS e SAIS deste servidor (demonstração: um arquivo no lugar da detecção) ----------
     def _sistemas(self, a, quem, _adm):

@@ -72,6 +72,13 @@ server {
         proxy_pass http://127.0.0.1:{{PAINEL_PORTA}};
         include {{CONF_DIR}}/painel-proxy.conf;
     }
+    location = /backups/importar {   # pacote de migração (arquivo): o único lugar com corpo grande
+        client_max_body_size 70m;
+        limit_req zone=ar_pnl_entrada burst=5 nodelay;
+        limit_req_status 429;
+        proxy_pass http://127.0.0.1:{{PAINEL_PORTA}};
+        include {{CONF_DIR}}/painel-proxy.conf;
+    }
     location / {
         limit_req zone=ar_pnl burst=60 nodelay;
         limit_req_status 429;

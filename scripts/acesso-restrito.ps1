@@ -15,6 +15,10 @@
 #   .\acesso-restrito.ps1 config mostrar|situacao|aplicar <arq>|confirmar <id>|reverter <id>   (usado pelo painel)
 #   .\acesso-restrito.ps1 sistemas detectar [--backup] | ajustar esus|sais | reverter esus|sais
 #                                          e-SUS e SAIS deste servidor (detectar so le; o resto a pedido)
+#   .\acesso-restrito.ps1 backups listar | guardar esus|sais|sentinela | restaurar esus|sais|sentinela <nome>
+#                                          backups dos sistemas (o "original" = antes do Sentinela) e do Sentinela
+#   .\acesso-restrito.ps1 backups exportar <arq-senha> <saida> | importar <arq-senha> <pacote>
+#                                          pacote de migracao (cifrado com senha) para outro servidor
 #   --cliente <C>  (com CLIENTES no .env): liberar, bloquear, desbloquear, remover e agente agem
 #                  no cliente C: zona C__<ZONA>, lista de bloqueio do cliente, unidade C__<UNIDADE>
 # Cada alteracao: guarda as listas anteriores em listas\historico\, roda
@@ -656,6 +660,101 @@ function Invoke-Config([string]$sub, [string]$arg) {
     }
 }
 
+# ---- backups (tela Backups do painel) ----------------------------------------------------
+# Sistemas (e-SUS, SAIS): o "original" e como estavam antes do Sentinela; os outros, guardados
+# depois (instalacao, a pedido, antes de cada ajuste). Restaurar: o script do sistema guarda o
+# estado atual antes e espera o sistema voltar a responder.
+# Sentinela: .env, configuracao do painel, listas, paginas proprias e contas do painel. O pacote
+# de migracao (exportar/importar) leva tudo isso, cifrado com senha, para outro servidor.
+# Restaurar o Sentinela roda numa tarefa agendada (SYSTEM): a reinstalacao reinicia o painel, que
+# e quem pediu. A situacao fica em ProgramData\nginx-acesso-restrito-ip\sentinela\restauracao.txt.
+$RAIZ_BK = Join-Path $env:ProgramData 'nginx-acesso-restrito-ip'; $DADOS_PNL = Join-Path $RAIZ_BK 'painel'
+function Invoke-Sbk([string[]]$a) {   # @(codigo, saida) do sentinela-backup.py
+    $py = Join-Path $Pasta 'python\python.exe'; $sbk = Join-Path $PROXY 'scripts\sentinela-backup.py'
+    if (-not (Test-Path $py) -or -not (Test-Path $sbk)) { return @(1, "ERRO: $sbk ou o Python do painel nao encontrado (reinstale)") }
+    $ErrorActionPreference = 'Continue'
+    $o = & $py -I $sbk @a 2>&1 | Out-String; $c = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    return @($c, $o.Trim())
+}
+function Save-BkSentinela([string]$motivo) {   # pasta do backup ou '' se falhou
+    $v = ''; $va = Join-Path $Pasta 'versao.env'
+    if (Test-Path $va) { foreach ($l in [IO.File]::ReadAllLines($va, $utf8)) { if ($l -match '^VERSAO=(.+)$') { $v = $Matches[1] } } }
+    $r = Invoke-Sbk @('guardar-sentinela', $RAIZ_BK, $motivo, (Join-Path $PROXY '.env'), $PENV, $L, (Join-Path $cfg 'extras'), $DADOS_PNL, $v)
+    if ($r[0] -ne 0) { Write-Host $r[1]; return '' }
+    return (($r[1] -split "`n")[-1]).Trim()
+}
+function Set-BkSituacao([string]$estado, [string]$nome, [string]$msg) {
+    $d = Join-Path $RAIZ_BK 'sentinela'; New-Item -ItemType Directory -Force $d | Out-Null
+    [IO.File]::WriteAllText((Join-Path $d 'restauracao.txt'), "estado=$estado`nquando=$(Get-HoraBr)`nnome=$nome`nmensagem=$msg`n", $utf8)
+}
+function Invoke-BkRestaurarAgora([string]$n) {   # roda na tarefa agendada (fora do painel)
+    $antes = Save-BkSentinela 'antes-de-restaurar'
+    if (-not $antes) { Set-BkSituacao 'erro' $n 'nao consegui guardar o estado atual; nada foi alterado'; $script:rc = 1; return }
+    $arg = @((Join-Path $PROXY '.env'), $PENV, $L, (Join-Path $cfg 'extras'), $DADOS_PNL)
+    $r = Invoke-Sbk (@('restaurar-sentinela', $RAIZ_BK, $n) + $arg)
+    if ($r[0] -ne 0) { Set-BkSituacao 'erro' $n (($r[1] -replace '^ERRO: ', '') -split "`n")[0]; $script:rc = 1; return }
+    $c = Invoke-ConfigInstalar
+    if ($c -notin 0, 2) {
+        [void](Invoke-Sbk (@('restaurar-sentinela', $RAIZ_BK, (Split-Path $antes -Leaf)) + $arg))
+        Remove-Item (Join-Path $DADOS_PNL 'restaurar') -Recurse -Force -ErrorAction SilentlyContinue
+        Invoke-ConfigInstalar | Out-Null
+        Set-BkSituacao 'erro' $n 'a configuracao do backup nao pode ser aplicada (veja logs\instalacao.log); o Sentinela continua como estava'
+        $script:rc = 1; return
+    }
+    Write-ConfigLog 'backup-restaurado' $n
+    Set-BkSituacao 'ok' $n "Sentinela restaurado. Para desfazer, restaure o backup $(Split-Path $antes -Leaf)."
+    if ($r[1] -match '(?m)^PAINEL=1') { Restart-Service 'nginx-acesso-restrito-painel' -Force -ErrorAction SilentlyContinue }
+}
+function Start-BkRestaurar([string]$n) {   # agenda a restauracao (tarefa SYSTEM) e volta na hora
+    if (-not (Test-Path (Join-Path $RAIZ_BK "sentinela\$n\sentinela.env"))) { Write-Host "ERRO: backup do Sentinela nao encontrado: $n"; $script:rc = 1; return }
+    Set-BkSituacao 'andamento' $n 'restaurando (leva alguns minutos; o painel pode reiniciar)'
+    try {
+        $a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" backups _restaurar sentinela $n"
+        $g = New-ScheduledTaskTrigger -Once -At (Get-Date).AddYears(1)   # so para registrar; roda agora (Start-ScheduledTask)
+        Register-ScheduledTask -TaskName 'nginx-acesso-restrito-restaurar-backup' -Action $a -Trigger $g -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
+        Start-ScheduledTask -TaskName 'nginx-acesso-restrito-restaurar-backup'
+        Write-Host "OK: restauracao do Sentinela iniciada ($n). Acompanhe em Backups (leva alguns minutos)."
+    } catch { Write-Host "ERRO: nao consegui agendar a restauracao: $($_.Exception.Message)"; Set-BkSituacao 'erro' $n 'nao consegui agendar a restauracao'; $script:rc = 1 }
+}
+function Invoke-Backups([string]$sub, [string]$s, [string]$n) {
+    $dirScr = Join-Path $PROXY 'scripts'
+    switch ($sub) {
+        'listar' { $r = Invoke-Sbk @('listar', $RAIZ_BK); if ($r[1]) { Write-Output $r[1] }; $script:rc = $r[0] }
+        'guardar' {
+            if ($s -in 'esus', 'sais') {
+                Invoke-ComTravaAgentes { & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dirScr "$s-preparar.ps1") guardar; $script:rc = $LASTEXITCODE } 'config'
+            } elseif ($s -eq 'sentinela') {
+                $d = Save-BkSentinela 'manual'
+                if ($d) { Write-Host "OK: configuracao do Sentinela guardada em $d" } else { Write-Host 'ERRO: nao consegui guardar o backup do Sentinela'; $script:rc = 1 }
+            } else { Write-Host 'ERRO: use: backups guardar esus|sais|sentinela'; $script:rc = 1 }
+        }
+        { $_ -in 'restaurar', '_restaurar' } {
+            if ($n -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$') { Write-Host 'ERRO: nome de backup invalido'; $script:rc = 1; return }
+            if ($s -in 'esus', 'sais') {
+                if (-not (Test-Path (Join-Path $RAIZ_BK "$s\$n\info.txt"))) { Write-Host "ERRO: backup nao encontrado: $s $n"; $script:rc = 1; return }
+                Invoke-ComTravaAgentes { & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dirScr "$s-preparar.ps1") reverter $n; $script:rc = $LASTEXITCODE } 'config'
+            } elseif ($s -eq 'sentinela') {
+                if ($sub -eq '_restaurar') { Invoke-ComTravaAgentes { Invoke-BkRestaurarAgora $n } 'config' } else { Start-BkRestaurar $n }
+            } else { Write-Host 'ERRO: use: backups restaurar esus|sais|sentinela <nome>'; $script:rc = 1 }
+        }
+        'exportar' {   # <arquivo-com-a-senha> <arquivo-de-saida>
+            if (-not $s -or -not (Test-Path $s) -or -not $n) { Write-Host 'ERRO: use: backups exportar <arquivo-com-a-senha> <arquivo-de-saida>'; $script:rc = 1; return }
+            foreach ($x in 'esus', 'sais') { & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dirScr "$x-preparar.ps1") guardar migracao | Out-Null }
+            $d = Save-BkSentinela 'migracao'
+            if (-not $d) { Write-Host 'ERRO: nao consegui guardar o backup do Sentinela'; $script:rc = 1; return }
+            $r = Invoke-Sbk @('exportar', $RAIZ_BK, $s, $n, $d); Write-Host $r[1]; $script:rc = $r[0]
+        }
+        'importar' {   # <arquivo-com-a-senha> <pacote>
+            if (-not $s -or -not (Test-Path $s) -or -not $n -or -not (Test-Path $n)) { Write-Host 'ERRO: use: backups importar <arquivo-com-a-senha> <pacote.slmig>'; $script:rc = 1; return }
+            $r = Invoke-Sbk @('importar', $RAIZ_BK, $s, $n); Write-Host $r[1]
+            if ($r[0] -ne 0) { $script:rc = 1; return }
+            $m = [regex]::Match($r[1], '(?m)^NOME=(\S+)'); Start-BkRestaurar $m.Groups[1].Value
+        }
+        default { Write-Host 'ERRO: use: backups listar | guardar esus|sais|sentinela | restaurar esus|sais|sentinela <nome> | exportar <senha> <saida> | importar <senha> <pacote>'; $script:rc = 1 }
+    }
+}
+
 # ---- autodiagnostico da maquina principal (Windows) --------------------------------------
 function Show-Diagnostico([switch]$SemSair, [switch]$Rapido) {
     $tmo = $(if ($Rapido) { 3 } else { 10 })   # Rapido: saude para o painel (sem internet, respostas curtas, nao grava)
@@ -839,6 +938,10 @@ switch ($Acao) {
         $a = $(if ($sub -eq 'ajustar') { @('aplicar') } else { @('reverter', 'original') })
         Invoke-ComTravaAgentes { & powershell -NoProfile -ExecutionPolicy Bypass -File $scr @a; $script:rc = $LASTEXITCODE } 'config'
         exit $script:rc
+    }
+    'backups'   {   # tela Backups do painel: sistemas (o "original" = antes do Sentinela) e o proprio Sentinela
+        [Console]::OutputEncoding = $utf8
+        Invoke-Backups $(if ($Ip) { $Ip } else { 'listar' }) $Arg3 $(if ($Resto) { $Resto[0] } else { '' }); exit $script:rc
     }
     'diagnostico' { try { Invoke-ComTravaListas { Invoke-Expirar } | Out-Null } catch { }; Show-Diagnostico }
     'saude'     { [Console]::OutputEncoding = $utf8; Show-Diagnostico -SemSair -Rapido; exit 0 }

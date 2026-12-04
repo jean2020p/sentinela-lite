@@ -602,6 +602,38 @@ Confere 'atualizar-nginx: servico no ar depois da troca' 'Running' (Get-Service 
 Confere 'atualizar-nginx: protecao segue ativa' '404' (Get-Cod $Fora '/reset')
 Confere 'atualizar-nginx: pasta temporaria apagada' '0' (@(Get-ChildItem $env:TEMP -Directory -Filter 'nginx-atualizar-*' -ErrorAction SilentlyContinue).Count)
 
+Secao '10c. Backups: sistemas (original e guardados), o Sentinela e o pacote de migracao'
+$BKR = Join-Path $env:ProgramData 'nginx-acesso-restrito-ip'
+$s = Invoke-Ferramenta @('backups', 'listar'); Confere 'listar backups' 'True' ($LASTEXITCODE -eq 0)
+$s = Invoke-Ferramenta @('backups', 'guardar', 'sentinela')
+Confere 'guardar o backup do Sentinela' 'True' ($s -match 'OK: configuracao do Sentinela guardada')
+if ($s -notmatch 'OK:') { Write-Host $s; Write-Anotacao 'error' 'backups guardar' $s }
+Confere 'backup do Sentinela listado (com o .env)' 'True' (((Invoke-Ferramenta @('backups', 'listar')) -match '"tipo": "sentinela".*"motivo": "manual"') -and [bool](Get-ChildItem "$BKR\sentinela\*-manual\sentinela.env" -ErrorAction SilentlyContinue))
+Confere 'tokens dos agentes no backup, estado do momento nao' 'True False' "$([bool](Get-ChildItem "$BKR\sentinela\*-manual\listas\agentes.conf" -ErrorAction SilentlyContinue)) $([bool](Get-ChildItem "$BKR\sentinela\*-manual\listas\agentes-estado.json" -ErrorAction SilentlyContinue))"
+$sen = Join-Path $Trab 'senha.txt'; $senE = Join-Path $Trab 'senha-errada.txt'; $pac = Join-Path $Trab 'migracao.slmig'
+[IO.File]::WriteAllText($sen, 'senha-do-pacote-ci'); [IO.File]::WriteAllText($senE, 'senha-errada-do-ci')
+$envAntes = (Get-FileHash "$N\proxy\.env").Hash
+$s = Invoke-Ferramenta @('backups', 'exportar', $sen, $pac)
+Confere 'exportar o pacote de migracao' 'True' (($s -match 'OK: pacote de migracao criado') -and (Test-Path $pac) -and ([IO.File]::ReadAllText($pac).StartsWith('SENTINELA-MIGRACAO')))
+if ($s -notmatch 'OK:') { Write-Host $s; Write-Anotacao 'error' 'backups exportar' $s }
+Confere 'pacote cifrado (o .env nao aparece em texto)' 'False' ([IO.File]::ReadAllText($pac) -match 'IPS_LIBERADOS')
+$s = Invoke-Ferramenta @('backups', 'importar', $senE, $pac)
+Confere 'importar com a senha errada e recusado' 'True' ($s -match 'senha errada')
+Add-Content "$N\proxy\.env" 'IPS_LIBERADOS=203.0.113.99'   # muda algo: a importacao tem de desfazer
+$s = Invoke-Ferramenta @('backups', 'importar', $sen, $pac)
+Confere 'importar o pacote: restauracao iniciada' 'True' ($s -match 'restauracao do Sentinela iniciada')
+$rt = "$BKR\sentinela\restauracao.txt"
+for ($i = 0; $i -lt 120; $i++) { if ((Test-Path $rt) -and ([IO.File]::ReadAllText($rt) -notmatch 'estado=andamento')) { break }; Start-Sleep 5 }
+$est = $(if (Test-Path $rt) { ([regex]::Match([IO.File]::ReadAllText($rt), 'estado=(\w+)')).Groups[1].Value } else { '' })
+Confere 'restauracao do Sentinela concluida' 'ok' $est
+if ($est -ne 'ok') { $t = $(if (Test-Path $rt) { [IO.File]::ReadAllText($rt) } else { 'sem restauracao.txt' }); Write-Host $t; Write-Anotacao 'error' 'restauracao' $t }
+Confere 'o .env voltou ao do pacote' $envAntes (Get-FileHash "$N\proxy\.env").Hash
+Confere 'backup importado listado (veio do servidor ...)' 'True' ((Invoke-Ferramenta @('backups', 'listar')) -match '"motivo": "importado do servidor')
+Confere 'estado de antes da restauracao guardado' 'True' ([bool](Get-ChildItem "$BKR\sentinela\*-antes-de-restaurar" -Directory -ErrorAction SilentlyContinue))
+Confere 'servico no ar depois de restaurar' 'Running' (Get-Service nginx-acesso-restrito).Status
+Confere 'sistema no ar depois de restaurar' '200' (Get-Cod '127.0.0.1' '/')
+$s = Invoke-Ferramenta @('backups', 'restaurar', 'sentinela', '..\..\Windows'); Confere 'restaurar backup com nome invalido e recusado' 'True' ($s -match 'nome de backup invalido')
+
 Secao '11. Desinstalar (com backup) e restaurar'
 # o e-SUS guarda o keystore (certmgr-config\container.p12) no ProgramData: nao pode ir para a area de trabalho
 $pd = "$env:ProgramData\nginx-acesso-restrito-ip"

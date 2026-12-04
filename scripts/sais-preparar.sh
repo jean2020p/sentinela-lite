@@ -125,8 +125,11 @@ cmd_listar() {
 
 case "${1:-detectar}" in
   detectar) cmd_detectar "${2:-}" ;;
+  guardar)  # backup da configuração atual, a pedido (tela Backups do painel); não muda o SAIS
+            [ -f "$ENVF" ] || { echo "SAIS não encontrado em $W."; exit 3; }
+            d="$(backup "$([ "${2:-}" = migracao ] && echo migracao || echo manual)")"; echo "OK: configuração do SAIS guardada em $d" ;;
   aplicar)  cmd_aplicar ;;
   reverter) cmd_reverter "${2:-original}" ;;
   listar)   cmd_listar ;;
-  *) echo "Uso: sais-preparar.sh detectar [--backup] | aplicar | reverter [original|<backup>] | listar"; exit 1 ;;
+  *) echo "Uso: sais-preparar.sh detectar [--backup] | aplicar | reverter [original|<backup>] | listar | guardar [migracao]"; exit 1 ;;
 esac

@@ -7,19 +7,23 @@ Proteções em toda resposta: CSP estrita sem 'unsafe-inline', nosniff, sem refe
 cache, sem moldura (frame). Todo POST confere a origem (Origin/Referer) e o token CSRF da
 sessão (no login, um token "pre" de cookie + formulário). Cookie __Host-, Secure,
 HttpOnly, SameSite=Strict."""
+import email.parser
+import email.policy
 import hmac
 import json
 import http.cookies
 import ipaddress
 import os
 import re
+import shutil
 import sys
 import time
 import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import auditoria, cifra, contas, executor, hora, identidade, implantar, origem, paginas, qr, saude, servidor, setup, telas, telas_config, totp
+from . import (auditoria, cifra, contas, executor, hora, identidade, implantar, origem, paginas, qr, saude, servidor, setup, telas,
+               telas_backups, telas_config, totp)
 from .banco import Banco
 from .paginas import e
 
@@ -70,10 +74,31 @@ class Config:
         self.dominios = [d.strip().lower() for d in (env.get("PAINEL_DOMINIO") or "").split(",") if d.strip()]
 
 
+def _trocar_banco_restaurado(dados):
+    """Restauração de um backup do Sentinela: a ferramenta deixa o banco das contas (e a chave do 2FA)
+    em <dados>/restaurar; o painel troca ao iniciar (com o banco aberto não dá). O atual fica guardado."""
+    r = os.path.join(dados, "restaurar")
+    novo = os.path.join(r, "painel.db")
+    if not os.path.isfile(novo):
+        return
+    guarda = os.path.join(dados, "antes-de-restaurar-" + time.strftime("%Y%m%d-%H%M%S", hora.local()))
+    os.makedirs(guarda, exist_ok=True)
+    for n in ("painel.db", "painel.db-wal", "painel.db-shm", "chave-2fa"):
+        a = os.path.join(dados, n)
+        if os.path.isfile(a):
+            os.replace(a, os.path.join(guarda, n))
+    os.replace(novo, os.path.join(dados, "painel.db"))
+    if os.path.isfile(os.path.join(r, "chave-2fa")):
+        os.replace(os.path.join(r, "chave-2fa"), os.path.join(dados, "chave-2fa"))
+    shutil.rmtree(r, ignore_errors=True)
+    print(f"contas do painel restauradas do backup (as anteriores ficaram em {guarda})", file=sys.stderr, flush=True)
+
+
 class Painel:
     def __init__(self, cfg):
         self.cfg = cfg
         os.makedirs(cfg.dados, exist_ok=True)
+        _trocar_banco_restaurado(cfg.dados)
         self.banco = Banco(os.path.join(cfg.dados, "painel.db"))
         self.mestra = cifra.carregar_chave(os.path.join(cfg.dados, "chave-2fa"))
         self.segredo_proxy = cfg.segredo_proxy or _segredo_arquivo(os.path.join(cfg.dados, "segredo-proxy"))
@@ -245,6 +270,9 @@ class Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             n = -1
+        self.arquivos = {}
+        if self.caminho in ROTAS_ARQUIVO and "multipart/form-data" in self.headers.get("Content-Type", ""):
+            return self._multipart(n)
         if n < 0 or n > 65536:
             raise ValueError("corpo grande demais")
         bruto = self.rfile.read(n).decode("utf-8", "replace") if n else ""
@@ -253,6 +281,28 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("tipo de conteúdo inesperado")
         q = urllib.parse.parse_qs(bruto, keep_blank_values=True, max_num_fields=40)
         return {k: v[0] for k, v in q.items()}
+
+    def _multipart(self, n):
+        """multipart/form-data (só nas rotas de ROTAS_ARQUIVO): campos em self.f, arquivos em self.arquivos."""
+        if n < 0 or n > ARQUIVO_MAX:
+            raise ValueError("arquivo grande demais")
+        bruto = self.rfile.read(n) if n else b""
+        self.corpo_lido = True
+        msg = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(
+            b"Content-Type: " + self.headers.get("Content-Type", "").encode("latin-1", "replace") + b"\r\n\r\n" + bruto)
+        if not msg.is_multipart():
+            raise ValueError("formulário inválido")
+        campos = {}
+        for i, parte in enumerate(msg.iter_parts()):
+            nome = parte.get_param("name", header="content-disposition")
+            if i >= 20 or not nome:
+                raise ValueError("formulário inválido")
+            conteudo = parte.get_payload(decode=True) or b""
+            if parte.get_filename() is not None:
+                self.arquivos[nome] = conteudo
+            else:
+                campos[nome] = conteudo.decode("utf-8", "replace")
+        return campos
 
     def _origem_ok(self):
         """POST só do próprio painel: Origin (ou Referer) igual ao endereço do painel."""
@@ -882,6 +932,9 @@ def conta_recuperacao(h):
                                        aviso="Novos códigos reserva gerados: os antigos deixaram de valer."))
 
 
+ROTAS_ARQUIVO = {"/backups/importar"}   # únicas rotas que recebem arquivo (multipart)
+ARQUIVO_MAX = 70 * 1024 * 1024
+
 ROTAS = {
     ("GET", "/trocar-senha"): (trocar_senha_get, "ok"),
     ("POST", "/trocar-senha"): (trocar_senha_post, "ok"),
@@ -907,6 +960,7 @@ ROTAS = {
 ROTAS.update(telas.ROTAS)
 ROTAS.update(telas_config.ROTAS)
 ROTAS.update(implantar.ROTAS)
+ROTAS.update(telas_backups.ROTAS)
 
 
 def servir(cfg=None, pronto=None):

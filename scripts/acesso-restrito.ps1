@@ -672,6 +672,9 @@ $RAIZ_BK = Join-Path $env:ProgramData 'nginx-acesso-restrito-ip'; $DADOS_PNL = J
 function Invoke-Sbk([string[]]$a) {   # @(codigo, saida) do sentinela-backup.py
     $py = Join-Path $Pasta 'python\python.exe'; $sbk = Join-Path $PROXY 'scripts\sentinela-backup.py'
     if (-not (Test-Path $py) -or -not (Test-Path $sbk)) { return @(1, "ERRO: $sbk ou o Python do painel nao encontrado (reinstale)") }
+    # hora oficial (ultima medicao do diagnostico): datas dos backups certas mesmo com o relogio errado
+    $hc = Join-Path $Pasta 'logs\hora-oficial.txt'; $env:SENTINELA_DESVIO = '0'
+    try { $p_ = ([IO.File]::ReadAllText($hc).Trim() -split ' ')[0]; if ($p_ -match '^-?\d{1,9}$') { $env:SENTINELA_DESVIO = $p_ } } catch { }
     $ErrorActionPreference = 'Continue'
     $o = & $py -I $sbk @a 2>&1 | Out-String; $c = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'

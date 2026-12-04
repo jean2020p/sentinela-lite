@@ -698,6 +698,9 @@ PY
 # Restaurar o Sentinela roda em segundo plano (systemd-run): a instalação pode reiniciar o painel,
 # que é quem pediu. A situação fica em $AR_BACKUPS/sentinela/restauracao.txt (listar mostra).
 SBK="$AR_BACKUPS/sentinela-backup.py"; PDADOS_BK=/var/lib/sentinela-painel
+# hora oficial (última medição do diagnóstico): datas dos backups certas mesmo com o relógio errado
+SENTINELA_DESVIO="$(awk 'NR==1 && $1 ~ /^-?[0-9]+$/ {print $1}' "$CONF_DIR/listas/.hora-oficial" 2>/dev/null)"
+export SENTINELA_DESVIO="${SENTINELA_DESVIO:-0}"
 _bk_versao() { sed -n 's/^VERSAO=//p' "$CONF_DIR/versao.env" 2>/dev/null | head -1; }
 _bk_guardar_sentinela() { # motivo -> imprime a pasta
   python3 "$SBK" guardar-sentinela "$AR_BACKUPS" "$1" "$SL/sentinela.env" "$PENV" "$CONF_DIR/listas" "$CONF_DIR/extras" \

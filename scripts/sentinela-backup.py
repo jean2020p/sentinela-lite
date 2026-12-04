@@ -43,8 +43,15 @@ LISTAS_FORA = re.compile(r"^(historico|agentes-estado\.json|zonas-dinamicas\.con
                          r"paises\.db|\.trava|\.hora-oficial|agentes-unidades\.conf)$")
 
 
+def _desvio():
+    """Hora oficial: a ferramenta passa a última medição (SENTINELA_DESVIO = oficial - este relógio, em s)."""
+    v = os.environ.get("SENTINELA_DESVIO", "")
+    return int(v) if re.fullmatch(r"-?[0-9]{1,9}", v) else 0
+
+
 def agora_br(formato="%d/%m/%Y %H:%M:%S"):
-    return time.strftime(formato, time.gmtime(time.time() - 3 * 3600))
+    """Agora, pela hora oficial, no horário de Brasília (UTC-3), qualquer que seja o relógio da máquina."""
+    return time.strftime(formato, time.gmtime(time.time() + _desvio() - 3 * 3600))
 
 
 def saida(msg):

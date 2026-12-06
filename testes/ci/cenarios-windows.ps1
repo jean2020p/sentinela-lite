@@ -171,6 +171,14 @@ if (Test-Path $bash) {
     Remove-Item Env:PORTAS_INTERNAS -ErrorAction SilentlyContinue
     Pop-Location
 } else { Confere 'bash do Git for Windows disponivel' 'True' 'False' }
+# PORTAS_INTERNAS=' ' no testar.sh porque ele conecta em 127.0.0.1:8080 (o Firewall do Windows
+# nao filtra loopback, permitindo a proxy alcancar o e-SUS). Aqui validamos a regra de bloqueio direto.
+$fwBloq = @(Get-NetFirewallRule -DisplayName 'nginx-acesso-restrito-ip: bloqueia acesso direto*' -ErrorAction SilentlyContinue)
+$fwRegra = $fwBloq | Select-Object -First 1
+$fwFiltro = $(if ($fwRegra) { $fwRegra | Get-NetFirewallPortFilter } else { $null })
+Confere 'firewall: regra de bloqueio direto existe' 'True' ($fwBloq.Count -eq 1)
+Confere 'firewall: regra ativa, Inbound e Block' 'True Inbound Block' $(if ($fwRegra) { "$($fwRegra.Enabled) $($fwRegra.Direction) $($fwRegra.Action)" } else { 'ausente' })
+Confere 'firewall: regra bloqueia porta TCP 8080' 'TCP True' $(if ($fwFiltro) { "$($fwFiltro.Protocol) $((@($fwFiltro.LocalPort) -contains '8080'))" } else { 'ausente' })
 
 Secao '3. Respostas genericas'
 Confere 'erro 500 do sistema = pagina generica' '500 sim' "$(Get-Cod $Fora '/erro500') $(Test-Generica)"
@@ -643,6 +651,7 @@ $envAntes = (Get-FileHash "$N\proxy\.env").Hash
 $p = Start-Process "$N\nginx-acesso-restrito-desinstalar.exe" -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES') -PassThru; [void]$p.WaitForExit(300000); Start-Sleep 10
 Confere 'servico removido' 'False' ([bool](Get-Service nginx-acesso-restrito -ErrorAction SilentlyContinue))
 Confere 'pasta do programa removida' 'False' (Test-Path "$N\nginx.exe")
+Confere 'desinstalar: regra de bloqueio direto removida' '0' (@(Get-NetFirewallRule -DisplayName 'nginx-acesso-restrito-ip: bloqueia acesso direto*' -ErrorAction SilentlyContinue).Count)
 Confere 'backup da desinstalacao no ProgramData' 'True' ((@(Get-ChildItem "$env:ProgramData\nginx-acesso-restrito-ip" -Directory -Filter 'backup-desinstalacao-*' -ErrorAction SilentlyContinue).Count) -gt 0)
 Confere 'atalhos do menu Iniciar removidos' 'False' (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Sentinela Lite")
 $bkD = @(Get-ChildItem $pd -Directory -Filter 'backup-desinstalacao-*' | Sort-Object Name)[-1].FullName

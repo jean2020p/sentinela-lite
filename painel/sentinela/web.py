@@ -490,13 +490,21 @@ class Handler(BaseHTTPRequestHandler):
                 if not self._origem_ok():
                     self.close_connection = True
                     return self.erro(403)
+                if self.caminho not in ("/login", "/setup"):
+                    if not self.sessao:
+                        self.close_connection = True
+                        return self.erro(403)
+                    if self.caminho in ("/backups/importar", "/backups/exportar") and (
+                            not self.interna or self.sessao["etapa"] != "ok"):
+                        self.close_connection = True
+                        return self.erro(403)
                 try:
                     self.f = self._form()
                 except ValueError:
                     self.close_connection = True
                     return self.erro(400)
                 if self.caminho not in ("/login", "/setup"):   # sem sessão ainda: token "pre" de cookie + formulário
-                    if not self.sessao or not _igual(self.f.get("csrf", ""), self.sessao["csrf"]):
+                    if not _igual(self.f.get("csrf", ""), self.sessao["csrf"]):
                         return self.erro(403)
             rota = ROTAS.get((metodo, self.caminho))
             if not rota:

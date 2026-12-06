@@ -82,6 +82,13 @@ begin
     '-NoProfile -ExecutionPolicy Bypass -Command "' + cmd + '"');
 end;
 
+{ texto dentro de '...' no PowerShell: aspas simples dobradas }
+function PsTexto(const s: string): string;
+begin
+  Result := s;
+  StringChangeEx(Result, '''', '''''', True);
+end;
+
 { ProgramData\nginx-acesso-restrito-ip guarda o backup com as CHAVES dos certificados:
   só SYSTEM e Administradores (por padrão qualquer usuário leria e criaria arquivos lá). }
 procedure ProtegerDados();
@@ -126,7 +133,7 @@ begin
   WizardForm.StatusLabel.Caption := 'Fazendo backup da configuração...';
   ProtegerDados();
   bk := ExpandConstant('{commonappdata}\nginx-acesso-restrito-ip\backup-desinstalacao-') + GetDateTimeString('yyyymmdd-hhnnss', #0, #0);
-  Ps('$p=''' + Pasta + '''; $b=''' + bk + '''; New-Item -ItemType Directory -Force $b | Out-Null; ' +
+  Ps('$p=''' + PsTexto(Pasta) + '''; $b=''' + PsTexto(bk) + '''; New-Item -ItemType Directory -Force $b | Out-Null; ' +
      'foreach($i in ''proxy\.env'',''proxy\painel.env'',''versao.env'',''conf\acesso-restrito'',''conf\nginx.conf'',''ssl'',''backup-acesso-restrito'',''logs\instalacao.log''){' +
      ' $s=Join-Path $p $i; if(Test-Path $s){ $d=Join-Path $b $i; New-Item -ItemType Directory -Force (Split-Path $d) | Out-Null; Copy-Item $s $d -Recurse -Force } }');
 
@@ -150,16 +157,18 @@ begin
 
   { 3) firewall, tarefas, registro e processos que ainda rodem a partir da pasta }
   WizardForm.StatusLabel.Caption := 'Removendo firewall, tarefas agendadas e registro...';
-  Ps('Get-NetFirewallRule -DisplayName ''nginx-acesso-restrito-ip:*'' -ErrorAction SilentlyContinue | Remove-NetFirewallRule; ' +
-     'Get-ScheduledTask -TaskName ''nginx-acesso-restrito-*'' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false; ' +
-     'Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { (@($_.Actions | ForEach-Object { $_.Execute }) -join '' '') -like ''*' + Pasta + '*'' } | Unregister-ScheduledTask -Confirm:$false; ' +
-     'Get-Process nginx -ErrorAction SilentlyContinue | Where-Object { $_.Path -like ''' + Pasta + '\*'' } | Stop-Process -Force');
+  Ps('$p=''' + PsTexto(Pasta) + '''; ' +
+     '$pw=[Management.Automation.WildcardPattern]::Escape($p); ' +
+     'Get-NetFirewallRule -DisplayName ''nginx-acesso-restrito-ip:*'' -ErrorAction SilentlyContinue | Remove-NetFirewallRule; ' +
+     'Get-ScheduledTask -TaskName ''nginx-acesso-restrito-*'',''SentinelaConfigReverter-*'' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false; ' +
+     'Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { (@($_.Actions | ForEach-Object { $_.Execute + '' '' + $_.Arguments }) -join '' '') -like (''*'' + $pw + ''*'') } | Unregister-ScheduledTask -Confirm:$false; ' +
+     'Get-Process nginx -ErrorAction SilentlyContinue | Where-Object { $_.Path -like ($pw + ''\*'') } | Stop-Process -Force');
 
   { 3a) contas do painel (banco e chave do 2FA): saem do lugar "vivo" e vão para dentro do backup
     desta desinstalação. Assim a próxima instalação começa do zero (configuração inicial, chave de
     instalação nova), e o restaurador traz tudo de volta se for o caso. O painel já parou (passo 2). }
-  Ps('$o=''' + ExpandConstant('{commonappdata}\nginx-acesso-restrito-ip\painel') + '''; if(Test-Path $o){ ' +
-     'Move-Item $o (Join-Path ''' + bk + ''' ''painel-dados'') -Force }');
+  Ps('$o=''' + PsTexto(ExpandConstant('{commonappdata}\nginx-acesso-restrito-ip\painel')) + '''; if(Test-Path $o){ ' +
+     'Move-Item $o (Join-Path ''' + PsTexto(bk) + ''' ''painel-dados'') -Force }');
 
   RegDeleteKeyIncludingSubkeys(HKLM64, '{#ChaveReg}');
   { atalhos do menu Iniciar (nome atual e o nome antigo do projeto) }

@@ -22,33 +22,35 @@ class Cliente:
 
     def req(self, metodo, caminho, dados=None, origem="auto", cab=None):
         c = http.client.HTTPConnection("127.0.0.1", self.porta, timeout=20)
-        h = {"Host": f"127.0.0.1:{self.porta}"}
-        if self.fora:   # simula o nginx: pedido de fora da rede interna
-            h.update({"X-Real-IP": self.fora, "X-AR-Interna": "0", "Host": "painel.exemplo",
-                      "X-AR-Proxy": web.Handler.painel.segredo_proxy})
-        if self.cookies:
-            h["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.cookies.items())
-        corpo = None
-        if dados is not None:
-            corpo = urllib.parse.urlencode(dados)
-            h["Content-Type"] = "application/x-www-form-urlencoded"
-            if origem == "auto":
-                h["Origin"] = ("https://painel.exemplo" if self.fora else f"http://127.0.0.1:{self.porta}")
-            elif origem:
-                h["Origin"] = origem
-        h.update(cab or {})
-        c.request(metodo, caminho, body=corpo, headers=h)
-        r = c.getresponse()
-        texto = r.read().decode("utf-8", "replace")
-        for v in r.headers.get_all("Set-Cookie") or []:
-            nome, valor = v.split(";", 1)[0].split("=", 1)
-            if "Max-Age=0" in v:
-                self.cookies.pop(nome, None)
-            else:
-                self.cookies[nome] = valor
-        r.texto = texto
-        c.close()
-        return r
+        try:
+            h = {"Host": f"127.0.0.1:{self.porta}"}
+            if self.fora:   # simula o nginx: pedido de fora da rede interna
+                h.update({"X-Real-IP": self.fora, "X-AR-Interna": "0", "Host": "painel.exemplo",
+                          "X-AR-Proxy": web.Handler.painel.segredo_proxy})
+            if self.cookies:
+                h["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.cookies.items())
+            corpo = None
+            if dados is not None:
+                corpo = urllib.parse.urlencode(dados)
+                h["Content-Type"] = "application/x-www-form-urlencoded"
+                if origem == "auto":
+                    h["Origin"] = ("https://painel.exemplo" if self.fora else f"http://127.0.0.1:{self.porta}")
+                elif origem:
+                    h["Origin"] = origem
+            h.update(cab or {})
+            c.request(metodo, caminho, body=corpo, headers=h)
+            r = c.getresponse()
+            texto = r.read().decode("utf-8", "replace")
+            for v in r.headers.get_all("Set-Cookie") or []:
+                nome, valor = v.split(";", 1)[0].split("=", 1)
+                if "Max-Age=0" in v:
+                    self.cookies.pop(nome, None)
+                else:
+                    self.cookies[nome] = valor
+            r.texto = texto
+            return r
+        finally:
+            c.close()
 
     def csrf(self, html):
         m = re.search(r'name="csrf" value="([0-9a-f]+)"', html)
@@ -257,7 +259,7 @@ class Web(unittest.TestCase):
         self.assertEqual((r.status, r.headers["Location"]), (303, "/"))
         self.assertIsNone(r.headers.get("X-Inj"))
         self.assertFalse(any("pwn" in v for v in r.headers.get_all("Set-Cookie") or []))
-        for ruim in ("/%09/mal.exemplo", "//mal.exemplo", "/\mal.exemplo", "https://mal.exemplo"):
+        for ruim in ("/%09/mal.exemplo", "//mal.exemplo", r"/\mal.exemplo", "https://mal.exemplo"):
             self.assertEqual(cl.req("GET", "/tema?v=claro&volta=" + ruim).headers["Location"], "/", ruim)
         self.assertEqual(cl.req("GET", "/tema?v=claro&volta=/registros%3Fpagina%3D2").headers["Location"], "/registros?pagina=2")
 

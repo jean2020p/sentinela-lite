@@ -172,7 +172,7 @@ class Formularios(unittest.TestCase):
                 executor.conteudo_config(t)
 
 
-@unittest.skipUnless(executor.Simulado._bash(), "sem bash: o gerador não roda aqui")
+@unittest.skipUnless(executor.Simulado._gerador(), "sem gerador: não roda aqui")
 class Fluxo(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

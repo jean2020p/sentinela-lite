@@ -3,7 +3,6 @@
 Usa o executor de demonstração, que valida e "instala" com o gerador de verdade quando há bash."""
 import os
 import re
-import shutil
 import sys
 import tempfile
 import threading
@@ -14,7 +13,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from sentinela import contas, executor, implantar, paginas, web  # noqa: E402
 from test_web import SENHA, Cliente  # noqa: E402
 
-TEM_GERADOR = bool(executor.Simulado("")._bash())
+TEM_GERADOR = bool(executor.Simulado._gerador())
 
 # o .env que o instalador cria numa instalação nova: só a rede local e o painel; o e-SUS desligado
 ENV_NOVO = "IPS_LIBERADOS=192.168.10.0/24\nPAINEL=1\nSISTEMAS=ESUS\nESUS_ATIVO=0\nESUS_DOMINIO=\nSAIS_ATIVO=0\n"
@@ -61,7 +60,7 @@ class Implantar(unittest.TestCase):
     def tearDownClass(cls):
         cls.srv.shutdown()
         paginas.DEMO = False
-        shutil.rmtree(cls.dir.name, ignore_errors=True)
+        cls.dir.cleanup()
 
     def post(self, caminho, dados):
         cs = self.cl.csrf(self.cl.req("GET", "/").texto)

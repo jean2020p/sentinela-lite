@@ -565,7 +565,8 @@ def _endereco_agentes(s, unidade=""):
     alvo = next((x for x in cand if x["cliente"] == cli), None) or next((x for x in cand if not x["cliente"]), None)
     dom = (alvo["dominio"] + ("" if alvo["porta"] == 443 else f':{alvo["porta"]}')) if alvo else "<domínio-da-proxy>"
     try:
-        env = open(os.path.join(s.conf, "redes-confiaveis.env"), encoding="utf-8").read()
+        with open(os.path.join(s.conf, "redes-confiaveis.env"), encoding="utf-8") as f:
+            env = f.read()
     except OSError:
         env = ""
     if re.search(r"(?m)^FIREWALL_PROXY_RESTRITA=1\s*$", env):

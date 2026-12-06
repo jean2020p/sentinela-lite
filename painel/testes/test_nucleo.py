@@ -232,7 +232,8 @@ class Terceiros(unittest.TestCase):
         import hashlib
         import re
         base = os.path.join(os.path.dirname(__file__), "..", "sentinela", "terceiros")
-        esperado = dict((n, h) for h, n in re.findall(r"([0-9a-f]{64})  (segno/\S+)", open(os.path.join(base, "LEIA-ME.txt"), encoding="utf-8").read()))
+        with open(os.path.join(base, "LEIA-ME.txt"), encoding="utf-8") as f:
+            esperado = dict((n, h) for h, n in re.findall(r"([0-9a-f]{64})  (segno/\S+)", f.read()))
         self.assertEqual(len(esperado), 3)
         for nome, h in esperado.items():
             with open(os.path.join(base, nome), "rb") as f:

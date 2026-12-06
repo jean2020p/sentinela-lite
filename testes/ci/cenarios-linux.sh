@@ -190,7 +190,62 @@ confere "downgrade no histórico" sim "$(grep -qF "downgrade${TAB}99.0.0 -> $V" 
 c="$(cod $FORA /reset)"; confere "depois do downgrade: proteção no ar" 404 "$c"
 
 secao "2. Proteção do /reset (testar.sh) - de FORA"
+# PORTAS_INTERNAS="" no testar.sh porque ele conecta em 127.0.0.1:8080 (loopback, liberado de
+# propósito para a proxy alcançar o e-SUS). Aqui conferimos a regra nft fora de "lo" e o serviço.
 TESTAR_ORIGEM=$FORA PORTAS_INTERNAS="" TESTAR_LIMITE=1 bash "$TRAB/repo/testes/testar.sh" "$DOM" externo 127.0.0.1; confere "testar.sh externo: todos os casos" 0 $?
+fw_nft="$(nft list table inet acesso_restrito 2>/dev/null || true)"
+confere "firewall: tabela inet acesso_restrito ativa" sim "$([ -n "$fw_nft" ] && echo sim || echo nao)"
+confere "firewall: serviço acesso-restrito-firewall habilitado" enabled "$(systemctl is-enabled acesso-restrito-firewall.service 2>/dev/null || true)"
+confere "firewall: aceita loopback antes de bloquear 8080 fora de lo" sim "$(awk '
+  /iif "lo" accept/ { lo = NR }
+  /tcp dport (\{ )?8080( \})? .*drop/ { dr = NR }
+  END { print (lo && dr && lo < dr) ? "sim" : "nao" }
+' <<<"$fw_nft")"
+limpa_netns_fw() {
+  [ -n "${pid_fw_sim:-}" ] && kill "$pid_fw_sim" 2>/dev/null && wait "$pid_fw_sim" 2>/dev/null || true
+  pid_fw_sim=""
+  ip netns del ar-ci-ns 2>/dev/null || true
+  ip link del veth-ar-h 2>/dev/null || true
+}
+pid_fw_sim=""
+limpa_netns_fw
+trap limpa_netns_fw EXIT INT TERM
+if command -v ip >/dev/null && ip netns add ar-ci-ns 2>/dev/null; then
+  if ip link add veth-ar-h type veth peer name veth-ar-n 2>/dev/null &&
+     ip link set veth-ar-n netns ar-ci-ns 2>/dev/null &&
+     ip addr add 192.0.2.1/30 dev veth-ar-h 2>/dev/null &&
+     ip link set veth-ar-h up 2>/dev/null &&
+     ip netns exec ar-ci-ns ip link set lo up 2>/dev/null &&
+     ip netns exec ar-ci-ns ip addr add 192.0.2.2/30 dev veth-ar-n 2>/dev/null &&
+     ip netns exec ar-ci-ns ip link set veth-ar-n up 2>/dev/null; then
+    nohup python3 "$RAIZ/testes/ci/esus_simulado.py" 8080 192.0.2.1 >/dev/null 2>&1 &
+    pid_fw_sim=$!
+    c_host_veth=""
+    for _ in $(seq 20); do
+      c_host_veth="$(curl -s --noproxy '*' -m 1 -o /dev/null -w '%{http_code}' http://192.0.2.1:8080/ 2>/dev/null || true)"
+      [ "$c_host_veth" = 200 ] && break
+      sleep 0.25
+    done
+    confere "firewall: ouvinte temporário ativo na veth (host)" 200 "$c_host_veth"
+    if command -v ping >/dev/null; then
+      for _ in $(seq 10); do
+        ip netns exec ar-ci-ns ping -c 1 -W 1 192.0.2.1 >/dev/null 2>&1 && break
+        sleep 0.2
+      done
+    fi
+    c_fora_veth="$(ip netns exec ar-ci-ns curl -s --noproxy '*' -m 3 -o /dev/null -w '%{http_code}' http://192.0.2.1:8080/ 2>/dev/null || true)"
+    [ -n "$c_fora_veth" ] || c_fora_veth=000
+    c_lo="$(curl -s --noproxy '*' -m 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/ 2>/dev/null || true)"
+    confere "firewall: porta 8080 bloqueada fora de lo (netns/veth)" 000 "$c_fora_veth"
+    confere "firewall: 127.0.0.1:8080 segue respondendo (lo)" 200 "$c_lo"
+  else
+    echo "  [AVISO ] veth indisponível neste ambiente; teste real por netns pulado"
+  fi
+  limpa_netns_fw
+else
+  echo "  [AVISO ] ip netns indisponível neste ambiente (sem CAP_NET_ADMIN); validado via nft/systemd"
+fi
+trap - EXIT INT TERM
 
 secao "3. Rede interna - de DENTRO"
 PORTAS_INTERNAS="" bash "$TRAB/repo/testes/testar.sh" "$DOM" interno 127.0.0.1; confere "testar.sh interno: todos os casos" 0 $?
@@ -786,6 +841,8 @@ confere "desinstalar --sim (o desinstalador)" 0 "$r"
 [ "$r" = 0 ] || anota error "desinstalar" "$(tail -25 <<<"$s")"
 confere "desinstalado: ferramenta, .env em uso, contas e conta do painel" "nao nao nao nao" \
   "$([ -e /usr/local/sbin/acesso-restrito ] && echo sim || echo nao) $([ -e /etc/sentinela-lite/sentinela.env ] && echo sim || echo nao) $([ -e /var/lib/sentinela-painel/painel.db ] && echo sim || echo nao) $(id sentinela-painel >/dev/null 2>&1 && echo sim || echo nao)"
+confere "desinstalado: firewall de portas internas removido" "nao nao" \
+  "$(nft list table inet acesso_restrito >/dev/null 2>&1 && echo sim || echo nao) $(systemctl is-enabled acesso-restrito-firewall.service >/dev/null 2>&1 && echo sim || echo nao)"
 ult="$(ls -1d "$BKR"/sentinela/2*-desinstalacao* 2>/dev/null | sort | tail -1)"
 confere "backup da desinstalação (com .env e contas do painel)" "sim sim sim" \
   "$([ "$(ndes)" -gt "$n1" ] && echo sim || echo nao) $([ -f "$ult/sentinela.env" ] && echo sim || echo nao) $([ -f "$ult/painel/painel.db" ] && echo sim || echo nao)"

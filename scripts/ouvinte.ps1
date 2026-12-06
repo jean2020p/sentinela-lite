@@ -52,6 +52,7 @@ $AutoLimite = [Math]::Min([Math]::Max($AutoLimite, 5), 1000); $AutoHoras = [Math
 $AUTO_JANELA = 600; $AUTO_MAX_HORA = 30; $SUSPEITAS = @('DESCONHECIDO', 'FALHA', 'REPETIDO')
 $suspeitos = @{}; $tentados = @{}; $bloqHora = New-Object System.Collections.Generic.List[int64]; $autoProcs = New-Object System.Collections.ArrayList
 $FERRAMENTA = Join-Path $Pasta 'acesso-restrito.ps1'; $BLQ = Join-Path $L 'bloqueados.conf'
+$REDES = Join-Path $Pasta 'redes-confiaveis.ps1'; $script:redesPendente = $false
 $PS = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 
 function Write-Log([string]$m) {   # nada de quebra de linha forjada no log
@@ -84,12 +85,18 @@ function Write-Evento([string]$cat, [string]$ip, [string]$un = '', [string]$det 
     Write-EventoLinha ([ordered]@{ quando = $agora; cat = $cat; ip = $ip; unidade = $un; det = $det })
 }
 # ---- bloqueio automatico ----------------------------------------------------------------
-function Start-Ferramenta([string[]]$argumentos, $info) {   # em segundo plano; o laco confere o fim
+function Start-Ferramenta([string[]]$argumentos, $info, [string]$script = $FERRAMENTA) {   # em segundo plano; o laco confere o fim
     $out = [IO.Path]::GetTempFileName(); $err = [IO.Path]::GetTempFileName()
-    $a = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "`"$FERRAMENTA`"") + $argumentos
+    $a = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"") + $argumentos
     $p = Start-Process $PS -ArgumentList $a -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
     $null = $p.Handle   # sem isto o PowerShell 5.1 perde o ExitCode do processo
     [void]$autoProcs.Add(@{ p = $p; out = $out; err = $err; info = $info })
+}
+function Request-Redes {   # atualiza o firewall em segundo plano, coalescendo pedidos concorrentes
+    if (-not (Test-Path $REDES)) { return }
+    if (@($autoProcs | Where-Object { $_.info.tipo -eq 'redes' }).Count) { $script:redesPendente = $true; return }
+    $script:redesPendente = $false
+    try { Start-Ferramenta @('aplicar', '-Automatico') @{ tipo = 'redes' } $REDES } catch { Write-Log "ERRO`tredes-confiaveis: $($_.Exception.Message)" }
 }
 function Add-Suspeito([string]$cat, [string]$ip) {
     if ($AutoBloqueio -ne 1 -or $SUSPEITAS -notcontains $cat -or -not $ip -or $ip -eq '?' -or -not (Get-IpNormal $ip)) { return }
@@ -115,6 +122,7 @@ function Update-Ferramenta {   # confere os bloqueios automaticos em andamento
         # WaitForExit() acerta; se ainda vier vazio, confere na propria lista
         try { $x.p.WaitForExit() } catch { }
         $cod = $x.p.ExitCode
+        try { $x.p.Dispose() } catch { }
         if ($null -eq $cod -and $x.info.tipo -eq 'bloquear') {
             $cod = $(if ((Test-Path $BLQ) -and ([IO.File]::ReadAllText($BLQ, $utf8) -match ('(?m)^' + [regex]::Escape($x.info.ip) + '\s.*automatico'))) { 0 } else { 1 })
         }
@@ -122,7 +130,10 @@ function Update-Ferramenta {   # confere os bloqueios automaticos em andamento
         $txt = ($txt -split '\s+' | Where-Object { $_ }) -join ' '; if ($txt.Length -gt 200) { $txt = $txt.Substring(0, 200) }
         Remove-Item $x.out, $x.err -Force -ErrorAction SilentlyContinue
         $i = $x.info
-        if ($i.tipo -eq 'expirar') {
+        if ($i.tipo -eq 'redes') {
+            if ($null -ne $cod -and $cod -ne 0) { Write-Log "ERRO`tredes-confiaveis (codigo $cod): $txt" }
+            if ($script:redesPendente) { Request-Redes }
+        } elseif ($i.tipo -eq 'expirar') {
             if ($cod -eq 0) { Write-Log "EXPIROU`t-`tbloqueio(s) com validade vencida removido(s)"; Write-Evento 'BLOQUEIO_EXPIROU' '-' '' 'validade vencida' 0 }
             else { Write-Log "ERRO`tnao consegui tirar os bloqueios vencidos: $txt" }
         } elseif ($cod -eq 0) {
@@ -242,13 +253,40 @@ function Invoke-Aplicar($e) {   # grava e recarrega; volta a lista se o nginx re
     if (-not (Update-ArNginx $Pasta)) {
         Write-TextoAtomico $DIN $anterior; Write-Log 'ERRO	nginx recusou a lista dinamica; mantida a anterior'; return $false
     }
-    $rem = Join-Path $Pasta 'redes-confiaveis.ps1'
-    if (Test-Path $rem) { & powershell -NoProfile -ExecutionPolicy Bypass -File $rem aplicar -Automatico | Out-Null }
+    Request-Redes
     return $true
 }
 function Send-Resposta($ctx, [int]$cod, [string]$texto, [string]$tipo = 'text/plain') {
     $b = $utf8.GetBytes($texto); $ctx.Response.StatusCode = $cod; $ctx.Response.ContentType = $tipo
     $ctx.Response.ContentLength64 = $b.Length; $ctx.Response.OutputStream.Write($b, 0, $b.Length); $ctx.Response.Close()
+}
+function Read-CorpoLimite([IO.Stream]$stream, [int]$maxBytes = 4096, [int]$timeoutMs = 5000) {
+    if ($null -eq $stream) { return $null }
+    $ms = New-Object IO.MemoryStream
+    $cts = New-Object Threading.CancellationTokenSource
+    $buf = New-Object byte[] 1024
+    $total = 0
+    try {
+        while ($true) {
+            $pedir = [Math]::Min($buf.Length, ($maxBytes + 1) - $total)
+            $t = $stream.ReadAsync($buf, 0, $pedir, $cts.Token)
+            if (-not $t.Wait($timeoutMs)) {
+                try { $cts.Cancel() } catch { }
+                return $null
+            }
+            $lido = $t.Result
+            if ($lido -le 0) { break }
+            $total += $lido
+            if ($total -gt $maxBytes) { return $null }
+            $ms.Write($buf, 0, $lido)
+        }
+        return , $ms.ToArray()
+    } catch {
+        return $null
+    } finally {
+        $cts.Dispose()
+        $ms.Dispose()
+    }
 }
 function Invoke-Sinal($ctx) {
     $r = $ctx.Request; $rota = $r.Url.AbsolutePath
@@ -256,7 +294,11 @@ function Invoke-Sinal($ctx) {
     $origemBruta = [string]$r.Headers['X-Real-IP']; $origem = Get-IpNormal $origemBruta; $un = [string]$r.Headers['X-AR-Unidade']
     $negar = { param($cat, $det) Write-Evento $cat $(if ($origem) { $origem } else { $origemBruta }) $un $det; Send-Resposta $ctx 404 "nao encontrado`n" }
     if ($r.ContentLength64 -le 0 -or $r.ContentLength64 -gt 4096) { return & $negar 'DESCONHECIDO' 'corpo vazio ou grande demais' }
-    $ms = New-Object IO.MemoryStream; $r.InputStream.CopyTo($ms); $corpo = $ms.ToArray()
+    $corpo = Read-CorpoLimite $r.InputStream 4096 5000
+    if ($null -eq $corpo -or $corpo.Length -eq 0 -or $corpo.Length -gt 4096) {
+        $ctx.Response.KeepAlive = $false
+        return & $negar 'DESCONHECIDO' 'corpo invalido, grande demais ou tempo esgotado'
+    }
     $ts = [string]$r.Headers['X-AR-Ts']; $sig = [string]$r.Headers['X-AR-Assinatura']
     if ($un -cnotmatch '^[A-Z][A-Z0-9_]{1,30}$' -or $ts -notmatch '^\d{9,12}$' -or $sig -cnotmatch '^[0-9a-f]{64}$' -or -not $origem) { return & $negar 'DESCONHECIDO' 'cabecalhos ausentes ou invalidos' }
     $tok = (Get-Tokens)[$un]

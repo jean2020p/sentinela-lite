@@ -81,6 +81,10 @@ public static class ArGeo {
 $lista = @($Paises.ToUpper() -split '[,;\s]+' | Where-Object { $_ } | Sort-Object -Unique)
 if (-not $lista.Count -or @($lista | Where-Object { $_ -notmatch '^[A-Z]{2}$' }).Count) { Write-Host 'ERRO: GEO_PAISES invalido (use codigos de 2 letras, ex.: BR ou BR,PT)'; exit 2 }
 $perm = Join-Path $Listas 'paises-permitidos.conf'; $db = Join-Path $Listas 'paises.db'
+# o nginx roda como LocalService: precisa ler a lista (o arquivo novo herdaria so administradores)
+function Set-AclLista([string]$caminho) {
+    try { & icacls $caminho /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F' '*S-1-5-19:R' | Out-Null } catch { }
+}
 try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $todas = New-Object 'System.Collections.Generic.List[ArFaixa]'
@@ -98,7 +102,7 @@ try {
         $todas.AddRange($itens)
     }
 } catch {
-    if (-not (Test-Path $perm)) { [IO.File]::WriteAllText($perm, $liberaTudo, $utf8) }
+    if (-not (Test-Path $perm)) { [IO.File]::WriteAllText($perm, $liberaTudo, $utf8); Set-AclLista $perm }
     Write-Host "ERRO: $($_.Exception.Message). Nada foi trocado (continua a lista anterior)."; exit 1
 }
 $faixas = [ArGeo]::Juntar($todas)
@@ -121,15 +125,14 @@ $corpo = { param($t) (($t -split "`n") | Where-Object { $_ -and -not $_.StartsWi
 if ((& $corpo $antigo) -eq (& $corpo $textoPerm)) { Write-Host "OK: lista de paises sem mudanca ($($permitidas.Count) faixas de $($lista -join ', '))."; exit 0 }
 if (Test-Path $perm) { Copy-Item $perm "$perm.anterior" -Force }
 [IO.File]::WriteAllText("$perm.novo", $textoPerm, $utf8); Move-Item "$perm.novo" $perm -Force
-# o nginx roda como LocalService: precisa ler a lista (o arquivo novo herdaria so administradores)
-try { & icacls $perm /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F' '*S-1-5-19:R' | Out-Null } catch { }
+Set-AclLista $perm
 if (-not $SemRecarregar -and (Test-Path (Join-Path $Nginx 'nginx.exe'))) {
     Push-Location $Nginx
     try {
         $ErrorActionPreference = 'Continue'
         & .\nginx.exe -t *> $null
         if ($LASTEXITCODE -ne 0) {
-            if (Test-Path "$perm.anterior") { Move-Item "$perm.anterior" $perm -Force }
+            if (Test-Path "$perm.anterior") { Move-Item "$perm.anterior" $perm -Force; Set-AclLista $perm }
             Write-Host 'ERRO: o nginx recusou a lista nova; a anterior voltou.'; exit 1
         }
         $tarefa = Get-ScheduledTask -TaskName 'nginx-acesso-restrito-recarregar' -ErrorAction SilentlyContinue

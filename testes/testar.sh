@@ -77,7 +77,7 @@ if [ "$MODO" = externo ]; then
   confere "GraphQL autorizarContraChave (PEC 5.6.5)"      bloqueia POST /api/graphql '{"query":"mutation A($input: AutorizarContraChaveInput!) { autorizarContraChave(input: $input) }"}'
   confere "GraphQL redefinirSenhaAdministrador (5.6.5)"   bloqueia POST /api/graphql '{"query":"mutation R($input: RedefinirSenhaAdministradorInput!) { redefinirSenhaAdministrador(input: $input) }"}'
   confere "GraphQL contraChaveAtivacaoMunicipio"          bloqueia POST /api/graphql '{"query":"query C { contraChaveAtivacaoMunicipio }"}'
-  confere "GraphQL nome escondido com \\u escape"         bloqueia POST /api/graphql '{"query":"query { validateResetAdmin(input: {}) }"}'
+  confere "GraphQL nome escondido com \\u escape"         bloqueia POST /api/graphql '{"query":"query { \u0076alidateResetAdmin(input: {}) }"}'
   confere "GraphQL via GET"                               bloqueia GET  "/api/graphql?query=%7B__typename%7D"
   confere "GraphQL com Content-Type não JSON"             bloqueia POST /api/graphql "$NORMAL" "text/plain"
   confere "GraphQL com Content-Encoding"                  bloqueia POST /api/graphql "$NORMAL" "application/json" -H "Content-Encoding: gzip"

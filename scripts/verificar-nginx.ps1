@@ -23,40 +23,54 @@ $p = [Diagnostics.Process]::Start($psi); $texto = $p.StandardError.ReadToEnd(); 
 if ($texto -notmatch '(\d+\.\d+\.\d+)') { Write-Host "Versao nao identificada: $texto"; exit 1 }
 $v = $Matches[1]
 
-$afetam = @(); $html = $null
+$afetam = @(); $html = $null; $respostaOnline = $false; $onlineOk = $false
 if (-not $Offline) {
     try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         $html = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 'https://nginx.org/en/security_advisories.html').Content
+        $respostaOnline = $true
     } catch { $html = $null }
 }
-if ($html) {
-    Write-Host "nginx instalado: $v   (avisos: nginx.org online)"
-    foreach ($linha in ($html -split "`n" | Where-Object { $_ -match '^<li><p>.*Vulnerable:' })) {
-        $campos = ($linha -replace '<br>', '|' -replace '<[^>]+>', '').Split('|')
-        $cve = ''; $nv = ''; $vu = ''
-        foreach ($c in $campos) {
-            if ($c -match '^CVE-') { $cve = $c.Trim() }
-            elseif ($c -match '^Not vulnerable:\s*(.*)$') { $nv = $Matches[1] }
-            elseif ($c -cmatch '^Vulnerable:\s*(.*)$') { $vu = $Matches[1] }
+if ($respostaOnline) {
+    $cvesLidas = 0
+    if ($html) {
+        foreach ($linha in ($html -split "`n" | Where-Object { $_ -match '^<li><p>.*Vulnerable:' })) {
+            $campos = ($linha -replace '<br>', '|' -replace '<[^>]+>', '').Split('|')
+            $cve = ''; $nv = ''; $vu = ''
+            foreach ($c in $campos) {
+                $c = $c.Trim()
+                if ($c -match '^CVE-') { $cve = $c }
+                elseif ($c -match '^Not vulnerable:\s*(.*)$') { $nv = $Matches[1].Trim() }
+                elseif ($c -cmatch '^Vulnerable:\s*(.*)$') { $vu = $Matches[1].Trim() }
+            }
+            if (-not $cve -or -not $vu) { continue }
+            $cvesLidas++
+            if ($vu -eq 'all') { continue }
+            $afetado = $false
+            foreach ($f in ($vu -split ',\s*')) {
+                $f = $f -replace '^nginx/Windows\s*', ''          # avisos so do Windows valem aqui
+                $ab = $f.Split('-'); if ($ab.Count -eq 1) { $ab = @($ab[0], $ab[0]) }
+                if ($ab[0] -notmatch '^[\d.]+$' -or $ab[1] -notmatch '^[\d.]+$') { continue }
+                if ((Get-Num $v) -ge (Get-Num $ab[0]) -and (Get-Num $v) -le (Get-Num $ab[1])) { $afetado = $true }
+            }
+            if (-not $afetado) { continue }
+            $oks = @($nv -split ',\s*' | Where-Object { $_ -match '^[\d.]+\+$' } | ForEach-Object { $_.TrimEnd('+') })
+            $maior = 0; foreach ($x in $oks) { if ((Get-Num $x) -gt $maior) { $maior = Get-Num $x } }
+            foreach ($x in $oks) {
+                if (((Get-Ramo $x) -eq (Get-Ramo $v) -and (Get-Num $v) -ge (Get-Num $x)) -or ((Get-Num $x) -eq $maior -and (Get-Num $v) -ge (Get-Num $x))) { $afetado = $false }
+            }
+            if ($afetado) { $afetam += $cve }
         }
-        if (-not $cve -or -not $vu -or $vu -eq 'all') { continue }
-        $afetado = $false
-        foreach ($f in ($vu -split ',\s*')) {
-            $f = $f -replace '^nginx/Windows\s*', ''          # avisos so do Windows valem aqui
-            $ab = $f.Split('-'); if ($ab.Count -eq 1) { $ab = @($ab[0], $ab[0]) }
-            if ($ab[0] -notmatch '^[\d.]+$' -or $ab[1] -notmatch '^[\d.]+$') { continue }
-            if ((Get-Num $v) -ge (Get-Num $ab[0]) -and (Get-Num $v) -le (Get-Num $ab[1])) { $afetado = $true }
-        }
-        if (-not $afetado) { continue }
-        $oks = @($nv -split ',\s*' | Where-Object { $_ -match '^[\d.]+\+$' } | ForEach-Object { $_.TrimEnd('+') })
-        $maior = 0; foreach ($x in $oks) { if ((Get-Num $x) -gt $maior) { $maior = Get-Num $x } }
-        foreach ($x in $oks) {
-            if (((Get-Ramo $x) -eq (Get-Ramo $v) -and (Get-Num $v) -ge (Get-Num $x)) -or ((Get-Num $x) -eq $maior -and (Get-Num $v) -ge (Get-Num $x))) { $afetado = $false }
-        }
-        if ($afetado) { $afetam += $cve }
     }
-} else {
+    if ($cvesLidas -gt 0) {
+        $onlineOk = $true
+        Write-Host "nginx instalado: $v   (avisos: nginx.org online)"
+    } else {
+        $afetam = @()
+        Write-Host 'AVISO: consulta a nginx.org retornou resposta sem avisos CVE reconheciveis (formato alterado ou portal cativo); usando lista local.'
+    }
+}
+if (-not $onlineOk) {
     $cfg = @{}
     foreach ($f in (Join-Path $PSScriptRoot 'conf\acesso-restrito\versoes-seguras.conf'), (Join-Path $PSScriptRoot 'versoes-seguras.conf')) {
         if (Test-Path $f) { foreach ($l in Get-Content $f) { if ($l -match '^(\w+)=(.+)$') { $cfg[$Matches[1]] = $Matches[2].Trim() } }; break }

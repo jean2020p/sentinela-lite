@@ -27,36 +27,46 @@ distro() {
 # ignorado (CVE-2009-4487: não há versão corrigida). "nginx/Windows" só vale no Windows.
 afetam=""; fonte=""
 if [ "${VERIFICAR_OFFLINE:-0}" != 1 ] && command -v curl >/dev/null; then
-  html="$(curl -fsS -m 20 "$URL_AVISOS" 2>/dev/null)" && fonte="nginx.org (online)"
+  if html="$(curl -fsS -m 20 "$URL_AVISOS" 2>/dev/null)"; then
+    if afetam="$(printf '%s\n' "$html" | grep -E '^<li><p>.*Vulnerable:' | sed -E 's/\r$//; s/<br>/|/g; s/<[^>]+>//g' | \
+      awk -F'|' -v V="$v" '
+        function n(x,  a) { split(x, a, "."); return a[1]*100000000 + a[2]*10000 + a[3] }
+        function ramo(x,  a) { split(x, a, "."); return a[1] "." a[2] }
+        BEGIN { cves = 0 }
+        {
+          cve = ""; nv = ""; vu = ""
+          for (i = 1; i <= NF; i++) {
+            if ($i ~ /^CVE-/) cve = $i
+            else if ($i ~ /^Not vulnerable:/) { nv = $i; sub(/^Not vulnerable: */, "", nv) }
+            else if ($i ~ /^Vulnerable:/)     { vu = $i; sub(/^Vulnerable: */, "", vu) }
+          }
+          if (cve == "" || vu == "") next
+          cves++
+          if (vu == "all") next
+          afetado = 0; k = split(vu, fx, /, */)
+          for (j = 1; j <= k; j++) {
+            f = fx[j]; if (f ~ /^nginx\/Windows/) continue
+            if (split(f, ab, "-") == 1) ab[2] = ab[1]
+            if (n(V) >= n(ab[1]) && n(V) <= n(ab[2])) afetado = 1
+          }
+          if (!afetado) next
+          maior = 0; k = split(nv, ok, /, */)
+          for (j = 1; j <= k; j++) { x = ok[j]; sub(/\+$/, "", x); if (x ~ /^[0-9.]+$/ && n(x) > maior) maior = n(x) }
+          for (j = 1; j <= k; j++) {
+            x = ok[j]; if (x !~ /\+$/) continue; sub(/\+$/, "", x)
+            if ((ramo(x) == ramo(V) && n(V) >= n(x)) || (n(x) == maior && n(V) >= n(x))) afetado = 0
+          }
+          if (afetado) print cve
+        }
+        END { if (cves == 0) exit 2 }')"; then
+      fonte="nginx.org (online)"
+    else
+      afetam=""
+      echo "AVISO: resposta de nginx.org sem avisos CVE reconhecíveis (formato alterado ou portal cativo); usando lista local."
+    fi
+  fi
 fi
 if [ -n "$fonte" ]; then
-  afetam="$(printf '%s\n' "$html" | grep -E '^<li><p>.*Vulnerable:' | sed -E 's/<br>/|/g; s/<[^>]+>//g' | \
-    awk -F'|' -v V="$v" '
-      function n(x,  a) { split(x, a, "."); return a[1]*100000000 + a[2]*10000 + a[3] }
-      function ramo(x,  a) { split(x, a, "."); return a[1] "." a[2] }
-      {
-        cve = ""; nv = ""; vu = ""
-        for (i = 1; i <= NF; i++) {
-          if ($i ~ /^CVE-/) cve = $i
-          else if ($i ~ /^Not vulnerable:/) { nv = $i; sub(/^Not vulnerable: */, "", nv) }
-          else if ($i ~ /^Vulnerable:/)     { vu = $i; sub(/^Vulnerable: */, "", vu) }
-        }
-        if (cve == "" || vu == "" || vu == "all") next
-        afetado = 0; k = split(vu, fx, /, */)
-        for (j = 1; j <= k; j++) {
-          f = fx[j]; if (f ~ /^nginx\/Windows/) continue
-          if (split(f, ab, "-") == 1) ab[2] = ab[1]
-          if (n(V) >= n(ab[1]) && n(V) <= n(ab[2])) afetado = 1
-        }
-        if (!afetado) next
-        maior = 0; k = split(nv, ok, /, */)
-        for (j = 1; j <= k; j++) { x = ok[j]; sub(/\+$/, "", x); if (x ~ /^[0-9.]+$/ && n(x) > maior) maior = n(x) }
-        for (j = 1; j <= k; j++) {
-          x = ok[j]; if (x !~ /\+$/) continue; sub(/\+$/, "", x)
-          if ((ramo(x) == ramo(V) && n(V) >= n(x)) || (n(x) == maior && n(V) >= n(x))) afetado = 0
-        }
-        if (afetado) print cve
-      }')"
   echo "nginx instalado: $v   (avisos: $fonte)"
 else
   # ---- 2) lista local (sem internet) ----------------------------------------

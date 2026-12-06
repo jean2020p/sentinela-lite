@@ -165,14 +165,18 @@ def _ip_chave(ip):
     return ip
 
 
-def _chaves(ip, interna):
-    return [(_ip_chave(ip), ESPERA_DEPOIS_DE)] + ([] if interna else [(FORA, FORA_DEPOIS_DE)])
+def _pares(login, ip, interna):
+    p = [(login, _ip_chave(ip), ESPERA_DEPOIS_DE)]
+    if not interna:
+        p.append(("*", _ip_chave(ip), ESPERA_DEPOIS_DE))
+        p.append(("*", FORA, FORA_DEPOIS_DE))
+    return p
 
 
 def espera_restante(banco, login, ip, interna=True):
     resta = 0
-    for k, _ in _chaves(ip, interna):
-        r = banco.um("SELECT ate FROM esperas_login WHERE login = ? AND ip = ?", login, k)
+    for lg, k, _ in _pares(login, ip, interna):
+        r = banco.um("SELECT ate FROM esperas_login WHERE login = ? AND ip = ?", lg, k)
         resta = max(resta, (r["ate"] if r else 0) - _agora())
     return resta
 
@@ -194,8 +198,8 @@ def reservar(banco, login, ip, interna=True):
         resta = espera_restante(banco, login, ip, interna)
         if resta:
             return resta
-        for k, depois in _chaves(ip, interna):
-            _somar(banco, login, k, depois)
+        for lg, k, depois in _pares(login, ip, interna):
+            _somar(banco, lg, k, depois)
     return 0
 
 
@@ -203,8 +207,10 @@ def _minutos(resta):
     return max(1, resta // 60 + (1 if resta % 60 else 0))
 
 
-def _acertou(banco, login, ip):
+def _acertou(banco, login, ip, interna=True):
     banco.exec("DELETE FROM esperas_login WHERE login = ? AND ip IN (?, ?, ?)", login, ip, _ip_chave(ip), FORA)
+    if not interna:
+        banco.exec("DELETE FROM esperas_login WHERE login = '*' AND ip IN (?, ?)", _ip_chave(ip), FORA)
 
 
 def falha_na_sessao(banco, token):
@@ -285,7 +291,7 @@ def conferir_segundo_fator(banco, mestra, usuario_id, codigo, ip, interna=True):
             p = totp.conferir(segredo, c, atual)
             if p is not None:
                 banco.exec("UPDATE usuarios SET totp_ultimo_passo = ? WHERE id = ?", p, usuario_id)
-                _acertou(banco, a["login"], ip)
+                _acertou(banco, a["login"], ip, interna)
                 return True
     elif any(ch.isalpha() for ch in c):
         h = totp.hash_recuperacao(c, mestra)
@@ -295,7 +301,7 @@ def conferir_segundo_fator(banco, mestra, usuario_id, codigo, ip, interna=True):
                 banco.exec("UPDATE codigos_recuperacao SET usado_em = ? WHERE rowid = ?", _agora(), r["rowid"])
                 restam = banco.um("SELECT COUNT(*) n FROM codigos_recuperacao WHERE usuario_id = ? AND usado_em IS NULL", usuario_id)["n"]
                 auditoria.registrar(banco, "codigo-recuperacao-usado", "ok", usuario=quem, ip=ip, detalhes={"restam": restam})
-                _acertou(banco, a["login"], ip)
+                _acertou(banco, a["login"], ip, interna)
                 return True
     _tentativa(banco, ip, a["login"], False, "código")
     auditoria.registrar(banco, "login", "falha", usuario=quem, ip=ip, detalhes={"motivo": "código do 2FA"})

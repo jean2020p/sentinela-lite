@@ -3,10 +3,12 @@ recusa das senhas mais comuns. Formato guardado: scrypt$n$r$p$sal_hex$hash_hex."
 import hashlib
 import hmac
 import os
+import threading
 
 N, R, P, TAM = 2 ** 15, 8, 1, 32
 MINIMO = 12
 _MAXMEM = 64 * 1024 * 1024
+_SEMAFORO_SCRYPT = threading.BoundedSemaphore(4)
 
 # As mais usadas (e variações óbvias) que passam de 12 caracteres. A lista é curta de
 # propósito: o tamanho mínimo já elimina a maioria; isto pega as "longas e bobas".
@@ -36,9 +38,17 @@ def problema(senha, login=""):
     return ""
 
 
+def _scrypt(senha, sal, n, r, p, dklen):
+    with _SEMAFORO_SCRYPT:
+        return hashlib.scrypt(
+            (senha or "").encode("utf-8"),
+            salt=sal, n=n, r=r, p=p, dklen=dklen, maxmem=_MAXMEM,
+        )
+
+
 def gerar_hash(senha):
     sal = os.urandom(16)
-    h = hashlib.scrypt(senha.encode("utf-8"), salt=sal, n=N, r=R, p=P, dklen=TAM, maxmem=_MAXMEM)
+    h = _scrypt(senha, sal, N, R, P, TAM)
     return f"scrypt${N}${R}${P}${sal.hex()}${h.hex()}"
 
 
@@ -57,8 +67,7 @@ def conferir(senha, guardado):
         real = True
     try:
         _, n, r, p, sal, h = guardado.split("$")
-        calc = hashlib.scrypt((senha or "").encode("utf-8"), salt=bytes.fromhex(sal), n=int(n), r=int(r), p=int(p),
-                              dklen=len(h) // 2, maxmem=_MAXMEM)
+        calc = _scrypt(senha, bytes.fromhex(sal), int(n), int(r), int(p), len(h) // 2)
         return real and hmac.compare_digest(calc.hex(), h)
     except (ValueError, TypeError):
         return False

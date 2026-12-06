@@ -15,8 +15,8 @@ import json
 import re
 import time
 
-from . import executor, hora, senhas
-from .paginas import cartao, e, form, icone, oculto, selo, tabela
+from . import contas, executor, hora, senhas
+from .paginas import campo, cartao, e, form, icone, oculto, selo, tabela
 from .telas_config import _pagina, _u
 
 NOMES = {"esus": "e-SUS PEC", "sais": "SAIS", "sentinela": "Sentinela Lite"}
@@ -149,6 +149,11 @@ def backups_get(h):
 
     # 4) migração
     if h.interna:
+        u = _u(h)
+        cod2 = (campo("codigo", "Código do autenticador",
+                      extra="inputmode=text autocomplete=one-time-code required maxlength=20",
+                      ajuda="Aplicativo ou código reserva.")
+                if u and u["totp_segredo_cifrado"] else "")
         exportar = form("/backups/exportar", cs,
                         '<div class="linha-form">'
                         '<label><span>Senha do pacote</span><input type="password" name="senha" minlength="10" maxlength="200" '
@@ -157,7 +162,8 @@ def backups_get(h):
                         '<label><span>Repita a senha do pacote</span><input type="password" name="senha2" minlength="10" '
                         'maxlength="200" required autocomplete="new-password"></label>'
                         '<label><span>Sua senha do painel</span><input type="password" name="senha_conta" required '
-                        'autocomplete="current-password"><small>Confirma que é você.</small></label></div>',
+                        'autocomplete="current-password"><small>Confirma que é você.</small></label>'
+                        + cod2 + '</div>',
                         "Baixar pacote de migração", botao_classe="azul")
         importar = (f'<form method="post" action="/backups/importar" enctype="multipart/form-data" data-confirmar="'
                     f'{e("Restaurar o pacote neste servidor? A configuração do Sentinela, as listas e as contas do painel passam a ser as do pacote (o estado atual é guardado antes). Leva alguns minutos; depois, entre com uma conta do servidor antigo.")}">'
@@ -167,7 +173,8 @@ def backups_get(h):
                     '<label><span>Senha do pacote</span><input type="password" name="senha" maxlength="200" required '
                     'autocomplete="off"></label>'
                     '<label><span>Sua senha do painel</span><input type="password" name="senha_conta" required '
-                    'autocomplete="current-password"></label></div>'
+                    'autocomplete="current-password"></label>'
+                    + cod2 + '</div>'
                     '<div class="form-acoes"><button type="submit" class="perigo-leve">Restaurar o pacote neste servidor</button></div></form>')
         mig = (f'<h3>Levar para outro servidor</h3><p>Gera um arquivo único com o backup do Sentinela e os backups dos '
                f'sistemas (o original e o mais recente), <strong>cifrado com a senha que você escolher</strong>. Guarde-o '
@@ -218,18 +225,49 @@ def restaurar_post(h):
     h.ir("/backups")
 
 
-def _conta_ok(h):
-    return senhas.conferir(h.f.get("senha_conta", ""), _u(h)["senha_hash"])
+def _falhou_conta(h, acao, motivo, msg):
+    b = h.painel.banco
+    tok = h.cookies.get(h.ck, "")
+    h.audit(acao, "negado", "", {"motivo": motivo})
+    if contas.falha_na_sessao(b, tok):
+        contas.encerrar(b, tok)
+        h.cookie(h.ck, "", 0)
+        h.ir("/login")
+        return True
+    h.avisar(erro=msg)
+    h.ir("/backups")
+    return True
+
+
+def _confirmar_conta(h, acao):
+    """Confirma senha do painel (com espera e limite na sessão) e, se ligado, o 2FA.
+    Devolve True se já respondeu com erro/redirecionamento."""
+    u = _u(h)
+    b = h.painel.banco
+    resta = contas.reservar(b, u["login"], h.ip, h.interna)
+    if resta:
+        return _falhou_conta(h, acao, "em espera",
+                             f"Muitas tentativas erradas; tente de novo em {contas._minutos(resta)} min.")
+    if not senhas.conferir(h.f.get("senha_conta", ""), u["senha_hash"]):
+        return _falhou_conta(h, acao, "senha da conta", "Sua senha do painel não confere.")
+    contas._acertou(b, u["login"], h.ip)
+    if u["totp_segredo_cifrado"]:
+        try:
+            ok = contas.conferir_segundo_fator(b, h.painel.mestra, u["id"], h.f.get("codigo", ""), h.ip, h.interna)
+        except contas.ErroConta as x:
+            msg = str(x)
+            return _falhou_conta(h, acao, "2FA em espera", msg[:1].upper() + msg[1:] + ".")
+        if not ok:
+            return _falhou_conta(h, acao, "código do 2FA", "Código do autenticador inválido.")
+    return False
 
 
 def exportar_post(h):
     f = h.f
     if not h.interna:
         return h.erro(403)
-    if not _conta_ok(h):
-        h.audit("backups-exportar", "negado", "", {"motivo": "senha da conta"})
-        h.avisar(erro="Sua senha do painel não confere.")
-        return h.ir("/backups")
+    if _confirmar_conta(h, "backups-exportar"):
+        return
     if f.get("senha", "") != f.get("senha2", ""):
         h.avisar(erro="As duas senhas do pacote não são iguais.")
         return h.ir("/backups")
@@ -248,10 +286,8 @@ def importar_post(h):
     f = h.f
     if not h.interna:
         return h.erro(403)
-    if not _conta_ok(h):
-        h.audit("backups-importar", "negado", "", {"motivo": "senha da conta"})
-        h.avisar(erro="Sua senha do painel não confere.")
-        return h.ir("/backups")
+    if _confirmar_conta(h, "backups-importar"):
+        return
     pacote = (getattr(h, "arquivos", {}) or {}).get("pacote") or b""
     _executar(h, "backups-importar", {"senha": f.get("senha", ""), "pacote": pacote},
               "Pacote recebido: a restauração do Sentinela começou. Leva alguns minutos; depois, entre com uma conta do "

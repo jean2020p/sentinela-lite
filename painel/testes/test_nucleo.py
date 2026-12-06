@@ -61,6 +61,35 @@ class Senhas(unittest.TestCase):
         self.assertFalse(senhas.conferir(SENHA + "x", h))
         self.assertFalse(senhas.conferir(SENHA, None))   # login inexistente: roda o hash falso e nega
 
+    def test_semaforo_scrypt_limita_concorrencia(self):
+        import concurrent.futures
+        import hashlib
+        import threading
+        from unittest import mock
+
+        h = senhas.gerar_hash(SENHA)
+        ativos, maximo, trava = 0, 0, threading.Lock()
+        orig = hashlib.scrypt
+
+        def scrypt_lento(*args, **kwargs):
+            nonlocal ativos, maximo
+            with trava:
+                ativos += 1
+                maximo = max(maximo, ativos)
+            try:
+                time.sleep(0.03)
+                return orig(*args, **kwargs)
+            finally:
+                with trava:
+                    ativos -= 1
+
+        with mock.patch("sentinela.senhas.hashlib.scrypt", side_effect=scrypt_lento):
+            with concurrent.futures.ThreadPoolExecutor(10) as ex:
+                resultados = list(ex.map(lambda _: senhas.conferir(SENHA, h), range(10)))
+        self.assertTrue(all(resultados))
+        self.assertLessEqual(maximo, 4)
+        self.assertGreaterEqual(maximo, 2)
+
 
 class Totp(unittest.TestCase):
     def test_rfc6238(self):

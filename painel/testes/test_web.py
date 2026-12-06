@@ -328,6 +328,20 @@ class Web(unittest.TestCase):
         self.assertIn("tente de novo", r.texto)
         self.assertEqual(Cliente(self.porta).entrar().status, 303)   # de dentro continua entrando
 
+    def test_spray_de_logins_externo_cai_na_espera_global(self):
+        for i in range(contas.FORA_DEPOIS_DE):
+            Cliente(self.porta, fora=f"198.51.101.{i + 1}").entrar(f"usuario{i + 1}", "errada-errada-1")
+        r = Cliente(self.porta, fora="198.51.101.200").entrar("admin", SENHA)
+        self.assertIn("tente de novo", r.texto)
+        self.assertEqual(Cliente(self.porta).entrar().status, 303)   # de dentro continua entrando
+
+    def test_spray_mesmo_ip_externo_bloqueia_ip(self):
+        fora = "203.0.113.99"
+        for i in range(contas.ESPERA_DEPOIS_DE):
+            Cliente(self.porta, fora=fora).entrar(f"tentativa{i + 1}", "errada-errada-1")
+        r = Cliente(self.porta, fora=fora).entrar("admin", SENHA)
+        self.assertIn("tente de novo", r.texto)
+
     def test_sessao_sem_2fa_nao_vale_de_fora(self):
         cl = Cliente(self.porta)
         cl.entrar()

@@ -38,6 +38,19 @@ $Pasta = $PSScriptRoot
 $cfg = Join-Path $Pasta 'conf\acesso-restrito'
 $L = Join-Path $cfg 'listas'; $ZON = Join-Path $L 'zonas.conf'; $BLQ = Join-Path $L 'bloqueados.conf'; $LOG = Join-Path $L 'alteracoes.log'
 $utf8 = New-Object Text.UTF8Encoding($false)
+function Get-HoraDesvio {
+    $arq = Join-Path $L 'hora-desvio'
+    $d = 0
+    if (Test-Path $arq) {
+        try {
+            $p = ([IO.File]::ReadAllText($arq, $utf8).Trim() -split '\s+')[0]
+            if ($p -match '^-?\d{1,9}$') { $d = [int]$p }
+        } catch { }
+    }
+    $script:HoraDesvio = $d
+    return $d
+}
+function Get-AgoraUnix { [int64]([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) + (Get-HoraDesvio) }
 
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) {
@@ -231,8 +244,9 @@ function Invoke-Bloquear([string]$ip, [string]$com) {
     }
     $com = Get-Limpo $com; if (-not $com) { $com = 'sem motivo' }
     if ($cfm.Count) { $c1 = $cfm[0]; if ($c1.Length -gt 60) { $c1 = $c1.Substring(0, 60) }; $com = Get-Limpo "$com (confirmado apesar de: $c1)" }
+    $agora = Get-AgoraUnix
     $fim = ''   # validade: "[expira 03/12/2026 14:05 exp=<unix>]" no fim do comentario (igual ao Linux)
-    if ($seg -gt 0) { $ex = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + $seg; $fim = " [expira $([DateTimeOffset]::FromUnixTimeSeconds($ex).ToOffset([TimeSpan]::FromHours(-3)).ToString('dd/MM/yyyy HH:mm', [Globalization.CultureInfo]::InvariantCulture)) exp=$ex]" }
+    if ($seg -gt 0) { $ex = $agora + $seg; $fim = " [expira $([DateTimeOffset]::FromUnixTimeSeconds($ex).ToOffset([TimeSpan]::FromHours(-3)).ToString('dd/MM/yyyy HH:mm', [Globalization.CultureInfo]::InvariantCulture)) exp=$ex]" }
     $b = Get-SemIp $BLQ $ip
     $b += ('{0,-22} 1;   # {1} {2}: {3}{4}' -f $ip, (Get-HoraBr 'dd/MM/yyyy HH:mm'), $script:quem, $com, $fim)
     Invoke-Aplicar 'bloquear' $ip ([IO.File]::ReadAllLines($ZON, $utf8)) $b "$com$fim"
@@ -278,7 +292,7 @@ function Invoke-Expirar {   # tira os bloqueios vencidos (o ouvinte chama a cada
     $script:BLQ = $orig; $script:Cliente = ''
 }
 function Invoke-ExpirarLista {
-    $agora = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $agora = Get-AgoraUnix
     $venc = @(Get-Entradas $BLQ | Where-Object { $_.Comentario -match 'exp=(\d{1,12})\]' -and [int64]$Matches[1] -le $agora } | ForEach-Object { $_.Rede })
     if (-not $venc.Count) { return }
     $b = @([IO.File]::ReadAllLines($BLQ, $utf8) | Where-Object { -not ($_ -match '^\s*(\S+)\s' -and $venc -contains $Matches[1]) })
@@ -296,7 +310,7 @@ function Show-Bloqueios {   # lista geral e a de cada cliente
     if ((Test-Path $IGN) -and @([IO.File]::ReadAllLines($IGN, $utf8) | Where-Object { $_ -notmatch '^\s*(#|$)' }).Count) { Invoke-FalsoPositivo 'listar' '' }
 }
 function Show-BloqueiosLista([string]$cl) {
-    $agora = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $agora = Get-AgoraUnix
     if ($cl) { Write-Host "BLOQUEADOS SO NO CLIENTE $cl ($BLQ):" } else { Write-Host "BLOQUEADOS EM TODOS OS SISTEMAS ($BLQ):" }
     $b = @(Get-Entradas $BLQ)
     if (-not $b) { Write-Host '  (nenhum)' }
@@ -472,7 +486,7 @@ function Invoke-Agente([string]$sub, [string]$un) {
             # Situacao (mesma regra do Linux): Conectado = sinal nos ultimos 10 min (2 x intervalo
             # do agente); Atrasado = ate AGENTE_EXPIRA sem sinal (IP ainda liberado); Sem sinal = o
             # IP ja saiu; Nunca conectou; Problema = recusa recente (token, outra maquina, relogio).
-            $agora = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); $INTERVALO = 300
+            $agora = Get-AgoraUnix; $INTERVALO = 300
             $ultOk = @{}; $ultProb = @{}
             $evt = Join-Path (Split-Path $AGT -Parent) 'agentes-eventos.jsonl'
             if (Test-Path $evt) {

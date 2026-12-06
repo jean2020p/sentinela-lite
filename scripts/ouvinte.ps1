@@ -30,7 +30,7 @@ $JANELA = 300; $nonces = @{}; $falhas = @{}
 # Hora oficial (internet; Get-HoraOficial em acesso-restrito-backup.ps1): o relogio deste Windows
 # pode estar errado e a janela das assinaturas usa a hora oficial. Medida em segundo plano (nao
 # trava os sinais) no inicio e a cada 6 h; sem consenso, tenta de novo em 5 min.
-$script:HoraDesvio = 0; $script:horaProx = Get-Date; $script:horaTarefa = $null
+$script:HoraDesvio = 0; $script:horaGravado = $null; $script:horaProx = Get-Date; $script:horaTarefa = $null
 function Update-HoraOficial {
     if ($script:horaTarefa) {
         if (-not $script:horaTarefa[1].IsCompleted) { return }
@@ -41,6 +41,10 @@ function Update-HoraOficial {
                 Write-Log ("RELOGIO`to relogio deste servidor esta {0} s {1} em relacao a hora oficial ({2} de {3} fontes); compensado nas assinaturas" -f [Math]::Abs($h.desvio), $(if ($h.desvio -gt 0) { 'atrasado' } else { 'adiantado' }), $h.fontes, $h.total)
             }
             $script:HoraDesvio = [int]$h.desvio; $script:horaProx = (Get-Date).AddHours(6)
+            $hdArq = Join-Path $L 'hora-desvio'
+            if ($script:HoraDesvio -ne $script:horaGravado -or -not (Test-Path $hdArq)) {
+                try { Write-TextoAtomico $hdArq "$($script:HoraDesvio)`n"; $script:horaGravado = $script:HoraDesvio } catch { }
+            }
         } else { $script:horaProx = (Get-Date).AddMinutes(5) }
         return
     }

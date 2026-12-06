@@ -292,7 +292,8 @@ class Simulado:
 
     def _ler(self, n):
         try:
-            return open(self._a(n), encoding="utf-8").read()
+            with open(self._a(n), encoding="utf-8") as f:
+                return f.read()
         except OSError:
             return ""
 
@@ -486,7 +487,8 @@ class Simulado:
             if _sobrepoe(ip, i["ip"]):
                 c.append(f"{i['ip']}: a zona {i['valor']} (liberada para os sistemas dela)")
         try:
-            interna = open(os.path.join(self.conf, "ips-liberados.conf"), encoding="utf-8").read()
+            with open(os.path.join(self.conf, "ips-liberados.conf"), encoding="utf-8") as f:
+                interna = f.read()
         except OSError:
             interna = ""
         for i in listas.ler_conf(interna):
@@ -589,17 +591,19 @@ class Simulado:
     def _ler_env(self, arq):
         d = {}
         try:
-            for l in open(arq, encoding="utf-8"):
-                m = re.match(r"^\s*([A-Z_][A-Z0-9_]*)\s*=(.*)$", l.rstrip("\r\n"))
-                if m:
-                    d[m.group(1)] = m.group(2).strip().strip('"')
+            with open(arq, encoding="utf-8") as f:
+                for l in f:
+                    m = re.match(r"^\s*([A-Z_][A-Z0-9_]*)\s*=(.*)$", l.rstrip("\r\n"))
+                    if m:
+                        d[m.group(1)] = m.group(2).strip().strip('"')
         except OSError:
             pass
         return d
 
     def _pendente(self):
         try:
-            return json.load(open(self._c("config-pendente.json"), encoding="utf-8"))
+            with open(self._c("config-pendente.json"), encoding="utf-8") as f:
+                return json.load(f)
         except (OSError, ValueError):
             return None
 
@@ -613,9 +617,11 @@ class Simulado:
         h = self._c(os.path.join("config-historico", f"painel-{ident}.env"))
         if not os.path.isfile(h):
             raise ErroAcao(f"versão {ident} não encontrada no histórico")
-        t = open(h, encoding="utf-8").read()
+        with open(h, encoding="utf-8") as f:
+            t = f.read()
         if t.strip():
-            open(self._c("painel.env"), "w", encoding="utf-8", newline="\n").write(t)
+            with open(self._c("painel.env"), "w", encoding="utf-8", newline="\n") as f:
+                f.write(t)
         elif os.path.exists(self._c("painel.env")):
             os.remove(self._c("painel.env"))
         saida = self._gerar(self._c("painel.env") if t.strip() else None)
@@ -633,20 +639,42 @@ class Simulado:
                 return b
         return shutil.which("bash") if os.name != "nt" else None
 
+    @staticmethod
+    def _gerador():
+        raiz = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        if os.name == "nt":
+            ps = shutil.which("powershell.exe") or shutil.which("powershell")
+            if ps and os.path.isfile(os.path.join(raiz, "gerar.ps1")):
+                return ([ps, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "./gerar.ps1"], "gerar.ps1")
+        bash = Simulado._bash()
+        if bash and os.path.isfile(os.path.join(raiz, "gerar.sh")):
+            return ([bash, "./gerar.sh"], "gerar.sh")
+        return None
+
     def _gerar(self, painel_env):
         """Roda o gerador do projeto (se houver) com o .env da demonstração + painel.env; devolve a
         pasta saida/linux/acesso-restrito ou None (sem gerador). ErroAcao se a configuração não passar."""
         raiz = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        bash = self._bash()
-        if not (bash and os.path.isfile(os.path.join(raiz, "gerar.sh"))):
+        g = self._gerador()
+        if not g:
             return None
+        cmd, script = g
         tmp = tempfile.mkdtemp(prefix="sentinela-demo-")
-        for i in ("gerar.sh", "templates", "scripts", "VERSION", "versoes-seguras.conf"):
+        for i in (script, "templates", "scripts", "VERSION", "versoes-seguras.conf"):
             o = os.path.join(raiz, i)
             (shutil.copytree if os.path.isdir(o) else shutil.copy)(o, os.path.join(tmp, i))
-        env = dict(os.environ, AR_PAINEL_ENV=(painel_env or os.path.join(tmp, "nenhum.env")).replace("\\", "/"))
-        r = subprocess.run([bash, "./gerar.sh", self._c("sentinela.env").replace("\\", "/")], cwd=tmp, env=env,
-                           capture_output=True, timeout=180, stdin=subprocess.DEVNULL)
+        p_env = painel_env or os.path.join(tmp, "nenhum.env")
+        s_env = self._c("sentinela.env")
+        if script == "gerar.sh":
+            p_env = p_env.replace("\\", "/")
+            s_env = s_env.replace("\\", "/")
+        env = dict(os.environ, AR_PAINEL_ENV=p_env)
+        try:
+            r = subprocess.run(cmd + [s_env], cwd=tmp, env=env,
+                               capture_output=True, timeout=180, stdin=subprocess.DEVNULL)
+        except Exception:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise
         if r.returncode != 0:
             msg = next((l[6:] for l in (r.stdout + r.stderr).decode("utf-8", "replace").splitlines() if l.startswith("ERRO:")),
                        "o gerador recusou a configuração")
@@ -696,17 +724,23 @@ class Simulado:
                 time.sleep(1)
                 ident = time.strftime("%Y%m%d%H%M%S", hora.local())
             os.makedirs(self._c("config-historico"), exist_ok=True)
-            anterior = open(self._c("painel.env"), encoding="utf-8").read() if os.path.isfile(self._c("painel.env")) else ""
-            open(self._c(os.path.join("config-historico", f"painel-{ident}.env")), "w", encoding="utf-8", newline="\n").write(anterior)
-            open(self._c("painel.env"), "w", encoding="utf-8", newline="\n").write(
-                f"# Configuração feita pelo painel administrativo (demonstração)\n# {time.strftime('%d/%m/%Y %H:%M:%S', hora.local())} por {quem}\n" + texto)
+            if os.path.isfile(self._c("painel.env")):
+                with open(self._c("painel.env"), encoding="utf-8") as f:
+                    anterior = f.read()
+            else:
+                anterior = ""
+            with open(self._c(os.path.join("config-historico", f"painel-{ident}.env")), "w", encoding="utf-8", newline="\n") as f:
+                f.write(anterior)
+            with open(self._c("painel.env"), "w", encoding="utf-8", newline="\n") as f:
+                f.write(f"# Configuração feita pelo painel administrativo (demonstração)\n# {time.strftime('%d/%m/%Y %H:%M:%S', hora.local())} por {quem}\n" + texto)
             if saida:
                 self._instalar_demo(saida)
             self._log(quem, "config-aplicada", ident)
             r = ""
             if "--confirmar-em" in a:
                 ate = int(hora.agora()) + int(a[a.index("--confirmar-em") + 1])
-                json.dump({"id": ident, "ate": ate}, open(self._c("config-pendente.json"), "w", encoding="utf-8"))
+                with open(self._c("config-pendente.json"), "w", encoding="utf-8") as f:
+                    json.dump({"id": ident, "ate": ate}, f)
                 r = f"PENDENTE {ident} {ate}\n"
             return r + f"OK: configuração aplicada ({ident}). (demonstração)"
         if sub == "confirmar":

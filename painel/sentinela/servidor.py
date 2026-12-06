@@ -29,9 +29,10 @@ def conf_dir_padrao():
         return os.path.join(PASTA_WINDOWS, "conf", "acesso-restrito")
     est = os.path.join(os.environ.get("AR_BACKUPS", "/var/backups/acesso-restrito"), "estado.env")
     try:
-        for linha in open(est, encoding="utf-8"):
-            if linha.startswith("CONF_DIR=") and linha.strip()[9:]:
-                return linha.strip()[9:]
+        with open(est, encoding="utf-8") as f:
+            for linha in f:
+                if linha.startswith("CONF_DIR=") and linha.strip()[9:]:
+                    return linha.strip()[9:]
     except OSError:
         pass
     return "/etc/nginx/acesso-restrito"

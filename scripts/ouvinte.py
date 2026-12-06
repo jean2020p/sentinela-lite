@@ -55,6 +55,7 @@ ESTADO, LOG, TRAVA = os.path.join(L, "agentes-estado.json"), os.path.join(L, "ag
 VINCULOS = os.path.join(L, "agentes-maquinas.json")   # unidade -> máquina vinculada
 REMOTO = os.path.join(CONF_DIR, "redes-confiaveis.sh")
 EVENTOS = os.path.join(L, "agentes-eventos.jsonl")
+HORA_DESVIO = os.path.join(L, "hora-desvio")
 EVENTOS_MAX = int(os.environ.get("AGENTE_EVENTOS_MAX_MB", "20")) * 1024 * 1024   # depois disso, gira (.1)
 RX_UN = re.compile(r"^[A-Z][A-Z0-9_]{1,30}$")
 JANELA = 300
@@ -136,6 +137,7 @@ def local(ts=None):
 
 
 def hora_oficial():
+    gravado = None
     while True:
         try:
             d, n, total = medir()
@@ -146,6 +148,12 @@ def hora_oficial():
                 registrar(f"RELOGIO\to relógio deste servidor está {abs(d)} s {'atrasado' if d > 0 else 'adiantado'} "
                           f"em relação à hora oficial ({n} de {total} fontes); compensado nas assinaturas")
             DESVIO[0] = d
+            if d != gravado or not os.path.exists(HORA_DESVIO):
+                try:
+                    gravar(HORA_DESVIO, f"{int(d)}\n")
+                    gravado = d
+                except OSError:
+                    pass
         time.sleep(6 * 3600 if d is not None else 300)
 
 

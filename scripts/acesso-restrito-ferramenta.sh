@@ -89,6 +89,14 @@ if [ -f "$AR_BACKUPS/estado.env" ]; then
 fi
 L="$CONF_DIR/listas"; ZON="$L/zonas.conf"; BLQ="$L/bloqueados.conf"; LOG="$L/alteracoes.log"
 DIN="$L/zonas-dinamicas.conf"; AGT="$L/agentes.conf"; EST="$L/agentes-estado.json"
+hora_desvio() {
+  local d
+  d="$(awk 'NR==1 && $1 ~ /^-?[0-9]{1,9}$/ {print $1 + 0; exit}' "$L/hora-desvio" 2>/dev/null)"
+  echo "${d:-0}"
+}
+hora_agora() {
+  echo $(( $(date +%s) + $(hora_desvio) ))
+}
 QUEM="${SUDO_USER:-$(id -un)}"
 # pelo painel administrativo: quem entrou no painel (o sudoers repassa só AR_QUEM e AR_IP_ADMIN)
 [[ "${AR_QUEM:-}" =~ ^painel/[A-Za-z0-9_.@-]{1,30}$ ]] && QUEM="$AR_QUEM"
@@ -264,10 +272,11 @@ cmd_bloquear() {
   fi
   [ -n "$confirma" ] && com="${com:-sem motivo} (confirmado apesar de: $(head -1 <<<"$confirma" | cut -c1-60))"
   com="$(limpa "$com")"
-  local fim=""   # validade: "[expira 03/12/2026 14:05 exp=<unix>]" no fim do comentário
-  [ -n "$seg" ] && fim=" [expira $(date -d "@$(( $(date +%s) + seg ))" '+%d/%m/%Y %H:%M') exp=$(( $(date +%s) + seg ))]"
+  local agora fim=""   # validade: "[expira 03/12/2026 14:05 exp=<unix>]" no fim do comentário
+  agora="$(hora_agora)"
+  [ -n "$seg" ] && fim=" [expira $(date -d "@$(( agora + seg ))" '+%d/%m/%Y %H:%M') exp=$(( agora + seg ))]"
   local nz nb; nz="$(mktemp)"; cp "$ZON" "$nz"; nb="$(sem_ip "$BLQ" "$ip")"
-  printf '%-22s 1;   # %s %s: %s%s\n' "$ip" "$(date '+%d/%m/%Y %H:%M')" "$QUEM" "${com:-sem motivo}" "$fim" >> "$nb"
+  printf '%-22s 1;   # %s %s: %s%s\n' "$ip" "$(date -d "@$agora" '+%d/%m/%Y %H:%M')" "$QUEM" "${com:-sem motivo}" "$fim" >> "$nb"
   aplicar bloquear "$ip" "$nz" "$nb" "$com${fim}"
 }
 cmd_remover() {
@@ -325,7 +334,7 @@ cmd_expirar() {
   done
 }
 _expirar_lista() {
-  local agora r n=0 nz nb; agora="$(date +%s)"
+  local agora r n=0 nz nb; agora="$(hora_agora)"
   nb="$(mktemp)"; cp "$BLQ" "$nb"
   while read -r r; do
     local t; t="$(sem_ip "$nb" "$r")"; mv "$t" "$nb"; n=$((n+1))
@@ -347,7 +356,7 @@ cmd_bloqueios() {
   return 0
 }
 _bloqueios_lista() {
-  local r v c quando por motivo exp agora n=0 auto=0 cl="${1:-}"; agora="$(date +%s)"
+  local r v c quando por motivo exp agora n=0 auto=0 cl="${1:-}"; agora="$(hora_agora)"
   if [ -n "$cl" ]; then echo "BLOQUEADOS SÓ NO CLIENTE $cl ($BLQ):"; else echo "BLOQUEADOS EM TODOS OS SISTEMAS ($BLQ):"; fi
   if [ -z "$(entradas "$BLQ")" ]; then echo "  (nenhum)"; else
     printf '  %-22s %-17s %-12s %-22s %s\n' "IP/FAIXA" "DESDE" "POR" "VALIDADE" "MOTIVO"
@@ -464,14 +473,21 @@ cmd_agente() {
       echo "Para o sistema aceitar a unidade: <SISTEMA>_ZONAS=TODAS (ou incluir $un) no .env."
       ;;
     listar)
-      python3 - "$AGT" "$EST" "${AGENTE_EXPIRA:-1800}" "$L/agentes-maquinas.json" "$L/agentes-eventos.jsonl" <<'PY'
+      python3 - "$AGT" "$EST" "${AGENTE_EXPIRA:-1800}" "$L/agentes-maquinas.json" "$L/agentes-eventos.jsonl" "$L/hora-desvio" <<'PY'
 import json, re, sys, time
 from collections import deque
-agt, est, exp, vin, evt = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5]
+agt, est, exp, vin, evt, desv = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5], sys.argv[6]
 INTERVALO = 300   # o agente confirma a cada 5 min (mesmo sem mudar o IP)
 def ler(a):
     try: return json.load(open(a))
     except Exception: return {}
+def ler_desvio(a):
+    try:
+        with open(a, encoding="utf-8") as f:
+            p = f.read().split()
+        return int(p[0]) if p and re.fullmatch(r"-?[0-9]{1,9}", p[0]) else 0
+    except Exception:
+        return 0
 e, v = ler(est), ler(vin)
 uns = [m.group(1) for m in (re.match(r"^\s*([A-Z][A-Z0-9_]{1,30})\s+[0-9a-f]{64}", l) for l in open(agt)) if m]
 # últimos eventos por unidade (só o final do arquivo: o suficiente para "agora")
@@ -491,7 +507,7 @@ def ha(s):
     if s < 3600: return f"há {s // 60} min"
     if s < 172800: return f"há {s // 3600} h {s % 3600 // 60:02d} min"
     return f"há {s // 86400} dias"
-agora = time.time()
+agora = time.time() + ler_desvio(desv)
 if not uns: print("  (nenhum agente cadastrado)")
 else: print(f"  {'UNIDADE':<16} {'SITUAÇÃO':<15} {'ÚLTIMO SINAL':<22} {'IP':<22} {'AGENTE':<12} MÁQUINA")
 cont = {}

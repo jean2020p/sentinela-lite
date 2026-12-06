@@ -154,18 +154,22 @@ try {
     & icacls $Pasta /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-19:(OI)(CI)RX' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
     foreach ($d in 'logs', 'temp') { & icacls (Join-Path $Pasta $d) /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-19:(OI)(CI)M' | Out-Null }
     & icacls (Join-Path $Pasta 'ssl') /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-19:(OI)(CI)R' | Out-Null
-    # Segredos (tokens dos agentes, estado, .env, chaves nos backups): usuarios comuns nao leem.
+    # Segredos (tokens dos agentes, estado, .env, painel.env, chaves nos backups): usuarios comuns nao leem.
     # O nginx (LocalService) so precisa LER as listas de rede (nao agentes.conf nem os JSONs).
     $soAdm = @('*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F')
     $soAdmArq = @('*S-1-5-32-544:F', '*S-1-5-18:F')
-    if (Test-Path $envArq) { & icacls $envArq /inheritance:r /grant:r @soAdmArq | Out-Null }
-    foreach ($d in 'backup-acesso-restrito', 'proxy\saida') {
+    foreach ($arqEnv in $envArq, $pnlArq) {
+        if (Test-Path $arqEnv) { & icacls $arqEnv /inheritance:r /grant:r @soAdmArq | Out-Null }
+    }
+    foreach ($d in 'backup-acesso-restrito', 'proxy\saida', 'proxy\painel-historico') {
         $p = Join-Path $Pasta $d; if (Test-Path $p) { & icacls $p /inheritance:r /grant:r @soAdm | Out-Null }
     }
     $p = Join-Path $Pasta 'conf\acesso-restrito\listas'
     if (Test-Path $p) {
         & icacls $p /inheritance:r /grant:r @soAdm '*S-1-5-19:RX' | Out-Null
-        foreach ($arqNginx in 'zonas.conf', 'bloqueados.conf', 'zonas-dinamicas.conf') {
+        # o nginx (LocalService) le as listas; inclui paises-permitidos.conf e a lista de bloqueio de cada cliente
+        $nginxLe = @('zonas.conf', 'bloqueados.conf', 'zonas-dinamicas.conf', 'paises-permitidos.conf') + @(Get-ChildItem $p -Filter 'bloqueados-*.conf' -File | ForEach-Object { $_.Name })
+        foreach ($arqNginx in $nginxLe) {
             $fp = Join-Path $p $arqNginx
             if (Test-Path $fp) { & icacls $fp /inheritance:r /grant:r @soAdmArq '*S-1-5-19:R' | Out-Null }
         }

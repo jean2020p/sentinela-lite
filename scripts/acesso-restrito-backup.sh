@@ -7,7 +7,7 @@
 
 AR_BACKUPS="${AR_BACKUPS:-/var/backups/acesso-restrito}"   # onde ficam os backups
 AR_MANTER="${AR_MANTER:-15}"                                # quantos backups manter
-AR_UNIDADES="acesso-restrito-firewall.service acesso-restrito-verificar.timer acesso-restrito-ouvinte.service acesso-restrito-redes.service"
+AR_UNIDADES="acesso-restrito-firewall.service acesso-restrito-verificar.timer acesso-restrito-geo.timer acesso-restrito-geo.service acesso-restrito-ouvinte.service acesso-restrito-redes.service"
 AR_DROPIN=/etc/systemd/system/nginx.service.d/acesso-restrito-confinamento.conf
 
 # Caminhos gerenciados para um estado (CONF_DIR, WWW_DIR, CONFD, CONF_NOME)
@@ -16,7 +16,11 @@ ar_caminhos() {
     "${CONFD:-/etc/nginx/conf.d}/${CONF_NOME:-acesso-restrito.conf}" \
     /etc/systemd/system/acesso-restrito-firewall.service \
     /etc/systemd/system/acesso-restrito-verificar.service \
-    /etc/systemd/system/acesso-restrito-verificar.timer     /etc/systemd/system/acesso-restrito-ouvinte.service     /etc/systemd/system/acesso-restrito-redes.service \
+    /etc/systemd/system/acesso-restrito-verificar.timer \
+    /etc/systemd/system/acesso-restrito-geo.service \
+    /etc/systemd/system/acesso-restrito-geo.timer \
+    /etc/systemd/system/acesso-restrito-ouvinte.service \
+    /etc/systemd/system/acesso-restrito-redes.service \
     "$AR_DROPIN" \
     /etc/systemd/system/sentinela-painel.service /etc/sudoers.d/sentinela-painel \
     /etc/apt/apt.conf.d/52acesso-restrito-nginx \
@@ -133,6 +137,7 @@ ar_restaurar() {
     nft delete table inet acesso_restrito 2>/dev/null || true
   fi
   [ -f /etc/systemd/system/acesso-restrito-verificar.timer ] && systemctl enable --now acesso-restrito-verificar.timer >/dev/null 2>&1
+  [ -f /etc/systemd/system/acesso-restrito-geo.timer ] && systemctl enable --now acesso-restrito-geo.timer >/dev/null 2>&1
   if [ -f /etc/systemd/system/acesso-restrito-ouvinte.service ]; then systemctl enable acesso-restrito-ouvinte.service >/dev/null 2>&1; systemctl restart acesso-restrito-ouvinte.service; fi
   # painel: só liga se estiver parado (a reversão pode estar rodando DENTRO dele: reiniciar a interromperia)
   if [ -f /etc/systemd/system/sentinela-painel.service ]; then

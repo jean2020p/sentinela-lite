@@ -5,8 +5,8 @@
 #   .\reverter.ps1                  lista os backups
 #   .\reverter.ps1 -Ultimo          volta ao estado anterior a ultima instalacao
 #   .\reverter.ps1 -Backup <nome>   volta a um backup especifico
-#   .\reverter.ps1 -Remover         remove a proxy (volta o nginx.conf original, tira a
-#                                   regra de firewall e a tarefa de atualizacao)
+#   .\reverter.ps1 -Remover         remove a proxy (volta o nginx.conf original, tira
+#                                   servicos auxiliares, firewall e tarefas agendadas)
 param([string]$Pasta = $PSScriptRoot, [switch]$Ultimo, [string]$Backup = '', [switch]$Remover)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'acesso-restrito-backup.ps1')
@@ -32,11 +32,35 @@ $seg = New-ArBackup $Pasta 'antes-de-reverter'
 Write-Host "Estado atual guardado em: $seg"
 if ($Remover) { Write-Host 'Removendo a proxy...' } else { Write-Host "Voltando para: $(Split-Path $alvo -Leaf)" }
 
+# Restore-ArBackup executa antes da limpeza para ainda usar a tarefa de recarga graciosa
+# e manter o servico base nginx-acesso-restrito servindo o nginx.conf original (como no Linux).
 if (Restore-ArBackup $Pasta $alvo) {
     if ($Remover) {
+        $nssm = Join-Path $Pasta 'nssm.exe'
+        foreach ($svc in @('nginx-acesso-restrito-ouvinte', 'nginx-acesso-restrito-painel')) {
+            if (Get-Service $svc -ErrorAction SilentlyContinue) {
+                try { Stop-Service $svc -Force -ErrorAction SilentlyContinue } catch { }
+                if (Test-Path $nssm) { try { & $nssm remove $svc confirm | Out-Null } catch { } }
+                if (Get-Service $svc -ErrorAction SilentlyContinue) {
+                    try { & sc.exe delete $svc | Out-Null } catch { }
+                }
+            }
+        }
         $pp = Join-Path $Pasta 'proteger-portas.ps1'
         if (Test-Path $pp) { try { & $pp -Remover | Out-Null } catch { } }
-        try { Unregister-ScheduledTask -TaskName 'nginx-acesso-restrito-atualizar' -Confirm:$false -ErrorAction Stop } catch { }
+        $rc = Join-Path $Pasta 'redes-confiaveis.ps1'
+        if (Test-Path $rc) { try { & $rc abrir | Out-Null } catch { } }
+        try { Get-NetFirewallRule -DisplayName 'nginx-acesso-restrito-ip:*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue } catch { }
+        try { Get-ScheduledTask -TaskName 'nginx-acesso-restrito-*', 'SentinelaConfigReverter-*' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false -ErrorAction SilentlyContinue } catch { }
+        try {
+            $pAbs = [IO.Path]::GetFullPath($Pasta).TrimEnd('\')
+            if ($pAbs.Length -gt 3) {
+                $pw = [Management.Automation.WildcardPattern]::Escape($pAbs)
+                Get-ScheduledTask -ErrorAction SilentlyContinue |
+                    Where-Object { (@($_.Actions | ForEach-Object { $_.Execute + ' ' + $_.Arguments }) -join ' ') -like "*$pw*" } |
+                    Unregister-ScheduledTask -Confirm:$false -ErrorAction SilentlyContinue
+            }
+        } catch { }
         Write-Host "OK: proxy removida. Para desfazer: .\reverter.ps1 -Backup $(Split-Path $seg -Leaf)"
     } else {
         Write-Host "OK: configuracao revertida. Para desfazer: .\reverter.ps1 -Backup $(Split-Path $seg -Leaf)"
